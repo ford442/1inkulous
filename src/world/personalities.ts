@@ -14,7 +14,7 @@ import type { AiSpec, PersonalityName } from './schema'
  *
  *   gentle   slow to think, never casts at a crowd, never bridges, marches
  *            only once it has four warriors: a first opponent
- *   steady   the AI as it always played: quick to send each warrior
+ *   steady   breeds at home and is quick to send each warrior
  *   builder  grows first — more huts, braves kept home breeding — and
  *            marches late in a body of five
  *   raider   thinks fast, small village, marches in pairs, casts at any two
@@ -22,7 +22,7 @@ import type { AiSpec, PersonalityName } from './schema'
  *            marches in fours
  */
 export const PERSONALITIES: Readonly<Record<PersonalityName, AiWeights>> = {
-  gentle: { ...DEFAULT_AI_WEIGHTS, thinkSeconds: 4, hutCap: 3, patch: 0, muster: 4, settle: 0, bridges: false },
+  gentle: { ...DEFAULT_AI_WEIGHTS, thinkSeconds: 4, hutCap: 3, patch: 0, muster: 4, settle: 1, bridges: false },
   steady: DEFAULT_AI_WEIGHTS,
   builder: { ...DEFAULT_AI_WEIGHTS, thinkSeconds: 2, hutCap: 6, patch: 4, muster: 5, settle: 3 },
   raider: { ...DEFAULT_AI_WEIGHTS, thinkSeconds: 1.5, hutCap: 3, buildReach: 0.3, patch: 2, muster: 2, settle: 2 },

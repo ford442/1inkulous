@@ -153,6 +153,9 @@ void TribeAi::step(double dt_seconds) {
 }
 
 AiAction TribeAi::think(std::int32_t tribe, Mind& mind) {
+  if (stop_breeding(tribe, mind)) {
+    return AiAction::kSettle;
+  }
   if (shaman_idle(tribe)) {
     if (try_bridge(tribe)) {
       // try_bridge says which of the two it did by whether she is casting.
@@ -618,7 +621,34 @@ std::int32_t TribeAi::open_dwelling(std::int32_t tribe) const {
   return best;
 }
 
+bool TribeAi::stop_breeding(std::int32_t tribe, const Mind& mind) {
+  if (shamans_->population(tribe) < kAiPopulationTarget) {
+    return false;
+  }
+
+  ids_.clear();
+  for (std::int32_t f = 0; f < followers_->count(); ++f) {
+    const std::int32_t hut = followers_->hut(f);
+    if (followers_->tribe(f) == tribe && hut >= 0 && huts_->tribe(hut) == tribe &&
+        huts_->kind(hut) == static_cast<std::int32_t>(HutKind::kDwelling)) {
+      ids_.push_back(f);
+    }
+  }
+  bool changed = !ids_.empty() &&
+                 followers_->order_move(ids_, mind.home[0], mind.home[1], mind.home[2]) > 0;
+  for (std::int32_t h = 0; h < huts_->count(); ++h) {
+    if (huts_->tribe(h) == tribe &&
+        huts_->kind(h) == static_cast<std::int32_t>(HutKind::kDwelling)) {
+      changed = huts_->eject(h) > 0 || changed;
+    }
+  }
+  return changed;
+}
+
 bool TribeAi::try_settle(std::int32_t tribe) {
+  if (shamans_->population(tribe) >= kAiPopulationTarget) {
+    return false;
+  }
   const std::int32_t wanted = personality(tribe).settle - housed(tribe);
   if (wanted <= 0) {
     return false;

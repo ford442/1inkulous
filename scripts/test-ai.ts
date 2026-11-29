@@ -4,12 +4,13 @@
  *
  * First on the core alone, on a flat planet with no planet module, mesh or
  * renderer: an AI village with a few trees planted round it chops, builds,
- * trains a warrior and sends him at the other shaman. Then the crossing: a
+ * grows its population, trains a warrior and sends him at the other shaman.
+ * Then the crossing: a
  * strait between the warrior and his target is bridged when the tribe can
  * pay and left alone when it cannot. Then Swamp on a crowd of enemies, and
  * not on one with her own people in it. Then the ending: a shaman cut down
- * by a warrior, her people deaf to orders, the AI stopped and the HUD saying
- * who fell. Last, the world the game opens on (the campaign's first): two
+ * by a warrior, her people deaf to orders and the HUD saying who fell.
+ * Last, the world the game opens on (the campaign's first): two
  * shamans, one planet.
  *
  * Run: npm run test:ai   (after npm run build:wasm)
@@ -22,7 +23,7 @@ import { matchOutcome } from '../src/world/match.ts'
 import { openingWorld } from './worlds.ts'
 import { PLAYER_TRIBE } from '../src/game/shaman.ts'
 import { MAX_WALKABLE_SLOPE } from '../src/game/terrain.ts'
-import { AiAction } from '../src/sim/ai.ts'
+import { AiAction, DEFAULT_AI_WEIGHTS } from '../src/sim/ai.ts'
 import { HutKind, Role, Spell, SpellResult, createSimulation, type Simulation } from '../src/sim/simulation.ts'
 import { roleOfFlags } from '../src/sim/role.ts'
 import { matchBanner, opponentLine, type MatchReadout } from '../src/ui/hud.ts'
@@ -183,6 +184,7 @@ function digMoat(sim: Simulation, centre: Vec3, a: Vec3, b: Vec3, radius: number
     core.aiActions(ENEMY_TRIBE) <= core.aiThinks(ENEMY_TRIBE), watch.seen.join(','))
   check('core: a hut appears — the free first dwelling, on level ground',
     hutsOf(core, ENEMY_TRIBE, HutKind.dwelling) === 1 && watch.seen.includes(AiAction.build))
+  for (let i = 0; i < 10 * 20 && core.wood(ENEMY_TRIBE) === 0; i += 1) watch.tick()
   check('core: and wood increases', core.wood(ENEMY_TRIBE) > 0 && watch.seen.includes(AiAction.chop),
     `${core.wood(ENEMY_TRIBE)} wood, ${core.treeCount} trees left`)
 
@@ -201,6 +203,54 @@ function digMoat(sim: Simulation, centre: Vec3, a: Vec3, b: Vec3, radius: number
   const gap = angle(positionOf(core, members(core, ENEMY_TRIBE, Role.warrior)[0]), target)
   check('core: closing on her', gap < startGap - 0.1, `${startGap.toFixed(2)} -> ${gap.toFixed(2)} rad`)
   check('core: the flat ground never needed a Flatten', core.lastSpellEnd(ENEMY_TRIBE).count === 0)
+}
+
+// --- breeding reaches a steady population and resumes after losses ---------
+
+{
+  const core = await flatCore()
+  core.spawnShaman(home, ENEMY_TRIBE)
+  const hut = core.placeHut(along(home, north, 0.2), east, ENEMY_TRIBE, HutKind.dwelling)
+  for (const dir of [east, north, west, [0, -1, 0] as Vec3]) {
+    core.spawnFollower(along(home, dir, 0.05), ENEMY_TRIBE)
+  }
+  check('growth: a dwelling was placed', hut >= 0)
+  check('growth: default personality houses braves', DEFAULT_AI_WEIGHTS.settle > 0 &&
+    core.aiWeights(ENEMY_TRIBE).settle === DEFAULT_AI_WEIGHTS.settle)
+  core.configureAi(ENEMY_TRIBE, { ...DEFAULT_AI_WEIGHTS, hutCap: 1 })
+  core.enableAi(ENEMY_TRIBE)
+  const initial = 5
+  const watch = watchActions(core, ENEMY_TRIBE)
+  for (let i = 0; i < 400 * 20 && core.population(ENEMY_TRIBE) < 24; i += 1) watch.tick()
+  check('growth: idle braves enter and births increase population',
+    watch.seen.includes(AiAction.settle) && core.population(ENEMY_TRIBE) >= 24 &&
+    core.population(ENEMY_TRIBE) > initial, `${core.population(ENEMY_TRIBE)} people`)
+  seconds(core, 4)
+  const capped = core.population(ENEMY_TRIBE)
+  check('growth: dwellings are emptied at the population target', core.hutOccupants(hut) === 0)
+  seconds(core, 120)
+  check('growth: population stays steady at the target', core.population(ENEMY_TRIBE) === capped,
+    `${capped} -> ${core.population(ENEMY_TRIBE)}`)
+
+  const victim = members(core, ENEMY_TRIBE).find((id) => id !== core.shamanId(ENEMY_TRIBE))
+  if (victim !== undefined) core.setFollowerHealth(victim, 0)
+  core.tick(50)
+  const afterLoss = core.population(ENEMY_TRIBE)
+  tickUntil(core, 80, () => core.population(ENEMY_TRIBE) > afterLoss)
+  check('growth: breeding resumes after a loss', afterLoss === capped - 1 &&
+    core.population(ENEMY_TRIBE) > afterLoss)
+}
+
+{
+  const core = await flatCore()
+  core.spawnShaman(home, ENEMY_TRIBE)
+  const hut = core.placeHut(along(home, north, 0.2), east, ENEMY_TRIBE, HutKind.dwelling)
+  for (const dir of [east, north, west]) core.spawnFollower(along(home, dir, 0.05), ENEMY_TRIBE)
+  core.configureAi(ENEMY_TRIBE, { ...DEFAULT_AI_WEIGHTS, hutCap: 1, settle: 0 })
+  core.enableAi(ENEMY_TRIBE)
+  seconds(core, 80)
+  check('growth: a personality can opt out of settling',
+    core.hutOccupants(hut) === 0 && core.population(ENEMY_TRIBE) === 4)
 }
 
 // --- a strait in the way: bridged if she can pay, left alone if not --------
@@ -308,11 +358,12 @@ async function islandMatch() {
   const took = tickUntil(core, 20, () => core.shamanId(PLAYER_TRIBE) < 0)
   check('core: a warrior next to her kills the player\'s shaman', core.shamanId(PLAYER_TRIBE) < 0 &&
     core.shamanFallen(PLAYER_TRIBE), `in ${took.toFixed(1)}s`)
-  check('core: and the match is lost', core.matchOver && core.matchWinner === ENEMY_TRIBE &&
+  check('core: the scenario is lost while the surviving shaman keeps the core match running',
+    !core.matchOver && core.matchWinner === -1 &&
     matchOutcome(core, PLAYER_TRIBE) === 'lost')
   const thinks = core.aiThinks(ENEMY_TRIBE)
   seconds(core, 3 * core.aiThinkSeconds)
-  check('core: the AI gives no further orders once it is over', core.aiThinks(ENEMY_TRIBE) === thinks)
+  check('core: the surviving tribe continues thinking', core.aiThinks(ENEMY_TRIBE) > thinks)
 }
 
 {
@@ -328,8 +379,10 @@ async function islandMatch() {
   seconds(core, 2)
   core.setFollowerHealth(core.shamanId(ENEMY_TRIBE), 0)
   core.tick(50)
-  check('core: killing the enemy shaman wins', core.shamanFallen(ENEMY_TRIBE) && !core.shamanFallen(PLAYER_TRIBE) &&
-    core.matchOver && core.matchWinner === PLAYER_TRIBE && matchOutcome(core, PLAYER_TRIBE) === 'won')
+  check('core: killing the enemy shaman wins conquest while the core match continues',
+    core.shamanFallen(ENEMY_TRIBE) && !core.shamanFallen(PLAYER_TRIBE) &&
+    !core.matchOver && core.matchWinner === -1 &&
+    matchOutcome(core, PLAYER_TRIBE, [{ kind: 'conquest' }], [ENEMY_TRIBE]) === 'won')
   const left = members(core, ENEMY_TRIBE)
   check('core: her people stop where they are and drop out of the selection',
     left.length === 3 && left.every((id) => !walking(core, id)) && core.selectedFollowerCount === 0)
@@ -342,7 +395,7 @@ async function islandMatch() {
 
   const readout: MatchReadout = {
     playerTribe: PLAYER_TRIBE,
-    outcome: matchOutcome(core, PLAYER_TRIBE),
+    outcome: matchOutcome(core, PLAYER_TRIBE, [{ kind: 'conquest' }], [ENEMY_TRIBE]),
     objective: 'Defeat every rival shaman',
     opponents: [{
       tribe: ENEMY_TRIBE, name: 'Red', shamanStanding: false, population: 3, mana: 10, income: 3, wood: 0,
@@ -381,6 +434,10 @@ async function islandMatch() {
     opponentLine(match.opponents[0]!))
   check('game: the HUD counts the player\'s followers, not the enemy\'s',
     game.followers.count === members(simulation, PLAYER_TRIBE).length)
+  const startingPopulation = simulation.population(ENEMY_TRIBE)
+  tickUntil(simulation, 180, () => simulation.population(ENEMY_TRIBE) > startingPopulation)
+  check('game: the opening enemy grows too', simulation.population(ENEMY_TRIBE) > startingPopulation,
+    `${startingPopulation} -> ${simulation.population(ENEMY_TRIBE)}`)
 }
 
 if (failures.length > 0) {

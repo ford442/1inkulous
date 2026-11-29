@@ -224,6 +224,33 @@ async function scenarios(onWorker: boolean) {
       seen.indexOf(landed[0]!) > seen.indexOf(cast[0]!), `${landed.length}`)
   }
 
+  // --- lightning damage and death travel through the ordinary event path -----
+  {
+    const shamanId = sim.shamanId(tribe)
+    const data = sim.followerInstances()
+    const base = shamanId * sim.followerInstanceFloats
+    const home = unit([data[base]!, data[base + 1]!, data[base + 2]!])
+    const victim = braves().find((one) => dist(unit(one.at), home) < 0.25)!
+    const target = unit(victim.at)
+    await sim.setMana(tribe, sim.manaMax)
+    await sim.setSpellUnlock(tribe, Spell.lightning, -1)
+    await pump(100)
+    check(`${label}: lightning lock reaches the snapshot`, sim.spellUnlockAt(tribe, Spell.lightning) === -1)
+    await sim.setSpellUnlock(tribe, Spell.lightning, 0)
+    await sim.setFollowerHealth(victim.id, 20)
+    await pump(100)
+    const before = seen.length
+    const result = await sim.castSpell(Spell.lightning, tribe, target)
+    check(`${label}: lightning begins`, result === SpellResult.ok, `result ${result}`)
+    await pump(sim.spellRules[Spell.lightning]!.castSeconds * 1000 + 500)
+    const landed = since(before, 'spellLanded') as Extract<GameEvent, { type: 'spellLanded' }>[]
+    const deaths = since(before, 'death') as Extract<GameEvent, { type: 'death' }>[]
+    check(`${label}: lightning lands once`, landed.length === 1 && landed[0]!.spell === Spell.lightning)
+    check(`${label}: lightning produces one ordinary death event`, deaths.length === 1 && deaths[0]!.tribe === tribe &&
+      deaths[0]!.position !== null && dist(deaths[0]!.position, victim.at) < 0.06)
+    check(`${label}: lightning cooldown reaches the snapshot`, sim.spellCooldown(tribe, Spell.lightning) > 0)
+  }
+
   worker?.dispose()
   channel.port1.close()
   channel.port2.close()

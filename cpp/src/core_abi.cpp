@@ -584,6 +584,14 @@ INKULOUS_EXPORT int core_shaman_fallen(int tribe) {
   return simulation().followers().fallen(tribe) ? 1 : 0;
 }
 
+INKULOUS_EXPORT void core_shaman_set_reincarnation_steps(int steps) {
+  simulation().shamans().set_reincarnation_steps(steps);
+}
+
+INKULOUS_EXPORT int core_shaman_return_steps(int tribe) {
+  return simulation().shamans().return_steps(tribe);
+}
+
 INKULOUS_EXPORT int core_match_over(void) { return simulation().shamans().match_over() ? 1 : 0; }
 
 INKULOUS_EXPORT int core_match_winner(void) { return simulation().shamans().winner(); }

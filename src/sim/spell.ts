@@ -9,11 +9,12 @@ export const Spell = {
   blast: 1,
   flatten: 2,
   swamp: 3,
+  lightning: 4,
 } as const
 export type Spell = (typeof Spell)[keyof typeof Spell]
 
 /** Every spell, in id order. */
-export const SPELLS: readonly Spell[] = [Spell.landBridge, Spell.blast, Spell.flatten, Spell.swamp]
+export const SPELLS: readonly Spell[] = [Spell.landBridge, Spell.blast, Spell.flatten, Spell.swamp, Spell.lightning]
 
 export const SpellResult = {
   ok: 0,
@@ -26,7 +27,7 @@ export const SpellResult = {
   dry: 5,
   noMana: 6,
   cooling: 7,
-  /** The ground is already what the spell would make it. */
+  /** The spell has no effect at the target. */
   nothing: 8,
   /** Flatten: the centre is under water. */
   wet: 9,

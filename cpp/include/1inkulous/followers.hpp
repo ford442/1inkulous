@@ -205,12 +205,18 @@ class FollowerSet {
   // Makes follower `id` its tribe's shaman. False for a bad id.
   bool make_shaman(std::int32_t id);
 
-  // Whether `tribe`'s shaman has been killed this match. Her people stop
+  // Whether `tribe`'s shaman is down. Her people stop
   // taking orders from that step on: they are deselected and stopped, a
   // selection or an order that names them passes them over, and no order
-  // call (move, enter, chop, eject) moves them again. Cleared with the set.
+  // call (move, enter, chop, eject) moves them again until she returns.
   bool fallen(std::int32_t tribe) const {
     return valid_tribe(tribe) && fallen_[static_cast<std::size_t>(tribe)];
+  }
+  // Restore a tribe's ability to accept orders when its shaman returns.
+  void restore_tribe(std::int32_t tribe) {
+    if (valid_tribe(tribe)) {
+      fallen_[static_cast<std::size_t>(tribe)] = false;
+    }
   }
   // Whether follower `id` still answers to orders: in range, and of a tribe
   // whose shaman stands (or never had one).

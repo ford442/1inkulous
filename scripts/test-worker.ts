@@ -171,6 +171,23 @@ async function run(shared: boolean) {
   }
   same('both sculpted worlds agree')
 
+  // The return timer and the command configuring it must survive both
+  // snapshot transports and replay identically on the reference.
+  worker.setReincarnationSteps(4)
+  reference.setReincarnationSteps(4)
+  worker.setFollowerHealth(worker.shamanId(tribe), 0)
+  reference.setFollowerHealth(reference.shamanId(tribe), 0)
+  await worker.flush()
+  await step(STEP)
+  check(`${label}: the fallen shaman's return timer crosses the snapshot`,
+    worker.shamanFallen(tribe) && worker.shamanReturnSteps(tribe) === 4 &&
+      reference.shamanReturnSteps(tribe) === 4)
+  await step(4 * STEP)
+  check(`${label}: the shaman returns on both cores`,
+    !worker.shamanFallen(tribe) && worker.shamanId(tribe) >= 0 &&
+      worker.shamanReturnSteps(tribe) === -1 && reference.shamanId(tribe) >= 0)
+  same('reincarnation matches the reference')
+
   // The host carried the log on: the setup, then every command it took, on
   // the step it took it. Played back on a fresh core, it is the same match.
   const replay = await worker.exportReplay()

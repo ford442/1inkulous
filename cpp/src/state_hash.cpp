@@ -112,7 +112,12 @@ void TreeSet::hash(StateHash& out) const {
 }
 
 void Shamans::hash(StateHash& out) const {
+  out.add(reincarnation_steps_);
   for (std::size_t tribe = 0; tribe < static_cast<std::size_t>(kMaxTribes); ++tribe) {
+    out.add3(homes_[tribe].data());
+    out.add(started_[tribe]);
+    out.add(down_seen_[tribe]);
+    out.add(returns_[tribe]);
     out.add(mana_[tribe]);
     out.add(population_[tribe]);
     const Cast& cast = casts_[tribe];

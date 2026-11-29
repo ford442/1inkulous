@@ -1,5 +1,6 @@
 import type { StampedCommand } from './replay'
 import type { Simulation } from './simulation'
+import { SPELLS } from './spell'
 
 /**
  * What crosses between the main thread and the core's worker.
@@ -40,6 +41,7 @@ export const COMMAND_OPS = [
   'orderChop',
   'plantTree',
   'spawnShaman',
+  'setReincarnationSteps',
   'setMana',
   'castSpell',
   'cancelSpell',
@@ -128,7 +130,7 @@ export const MAX_FOLLOWERS = 1024
 export const MAX_HUTS = 256
 export const MAX_TREES = 512
 export const MAX_TRIBES = 4
-export const SPELL_COUNT = 4
+export const SPELL_COUNT = SPELLS.length
 export const HUT_KIND_COUNT = 2
 
 /** Header slots, as Float64 indices. */
@@ -192,7 +194,8 @@ export const T = {
   hutCosts: 19 + SPELL_COUNT,
   /** Each spell's unlock threshold: 0 unlocked, -1 never, or a population to reach. */
   unlocks: 19 + SPELL_COUNT + HUT_KIND_COUNT,
-  size: 19 + 2 * SPELL_COUNT + HUT_KIND_COUNT,
+  returnSteps: 19 + 2 * SPELL_COUNT + HUT_KIND_COUNT,
+  size: 20 + 2 * SPELL_COUNT + HUT_KIND_COUNT,
 } as const
 
 /** Per-hut fields in the hut table. */

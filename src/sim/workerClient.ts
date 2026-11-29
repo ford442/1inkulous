@@ -486,6 +486,8 @@ export function connectWorkerSimulation(
         tribe >= 0 && tribe < MAX_TRIBES ? tribeField(tribe, T.unlocks + spell) : -1,
 
       shamanFallen: (tribe: number) => tribeField(tribe, T.fallen) !== 0,
+      setReincarnationSteps: (steps: number) => command('setReincarnationSteps', [steps], false),
+      shamanReturnSteps: (tribe: number) => tribeField(tribe, T.returnSteps),
       get matchOver() {
         return header(H.matchOver) !== 0
       },

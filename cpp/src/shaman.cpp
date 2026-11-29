@@ -53,8 +53,20 @@ std::int32_t Shamans::spawn(double x, double y, double z, std::int32_t tribe) {
   const std::int32_t id = followers_->spawn(x, y, z, tribe);
   if (id >= 0) {
     followers_->make_shaman(id);
+    const auto t = static_cast<std::size_t>(tribe);
+    const double* point = followers_->direction(id);
+    homes_[t] = {point[0], point[1], point[2]};
+    started_[t] = true;
   }
   return id;
+}
+
+void Shamans::set_reincarnation_steps(std::int32_t steps) {
+  reincarnation_steps_ = std::max(steps, 0);
+}
+
+std::int32_t Shamans::return_steps(std::int32_t tribe) const {
+  return valid_tribe(tribe) ? returns_[static_cast<std::size_t>(tribe)] : -1;
 }
 
 double Shamans::mana(std::int32_t tribe) const {
@@ -81,12 +93,13 @@ bool Shamans::match_over() const {
     return false;
   }
   bool anyone_fell = false;
-  std::int32_t standing = 0;
   for (std::int32_t tribe = 0; tribe < kMaxTribes; ++tribe) {
     anyone_fell = anyone_fell || followers_->fallen(tribe);
-    standing += followers_->shaman(tribe) >= 0 ? 1 : 0;
+    if (followers_->shaman(tribe) >= 0 || return_steps(tribe) >= 0) {
+      return false;
+    }
   }
-  return anyone_fell && standing <= 1;
+  return anyone_fell;
 }
 
 std::int32_t Shamans::winner() const {
@@ -222,6 +235,25 @@ bool Shamans::anyone_within(const double centre[3], double angle) const {
   return false;
 }
 
+std::int32_t Shamans::lightning_target(const double centre[3], const double* shaman_at,
+                                       double angle) const {
+  std::int32_t target = -1;
+  double nearest = angle;
+  for (std::int32_t f = 0; f < followers_->count(); ++f) {
+    if (followers_->health(f) <= 0.0 ||
+        angle_between(shaman_at, followers_->direction(f)) >
+            spell_rules(Spell::kLightning).range / grid_->planet_radius()) {
+      continue;
+    }
+    const double distance = angle_between(centre, followers_->direction(f));
+    if (distance < nearest) {
+      target = f;
+      nearest = distance;
+    }
+  }
+  return target;
+}
+
 SpellResult Shamans::judge(Spell spell, const double* shaman_at, const SpellTarget& target) const {
   // She has to be able to reach the target from where she stands; for a
   // bridge, both ends of it.
@@ -257,6 +289,9 @@ SpellResult Shamans::judge(Spell spell, const double* shaman_at, const SpellTarg
       return terrain_->would_flatten(target.at, angle, 0.0, kSpellFlattenRate)
                  ? SpellResult::kOk
                  : SpellResult::kNothing;
+    case Spell::kLightning:
+      return lightning_target(target.at, shaman_at, angle) >= 0 ? SpellResult::kOk
+                                                               : SpellResult::kNothing;
     default:
       return SpellResult::kUnknownSpell;
   }
@@ -377,7 +412,7 @@ CastEnd Shamans::last_end(std::int32_t tribe) const {
   return valid_tribe(tribe) ? ends_[static_cast<std::size_t>(tribe)] : CastEnd{};
 }
 
-void Shamans::apply(Spell spell, const SpellTarget& target) {
+void Shamans::apply(Spell spell, const double* shaman_at, const SpellTarget& target) {
   const double angle = spell_angle(spell);
   switch (spell) {
     case Spell::kLandBridge: {
@@ -403,6 +438,13 @@ void Shamans::apply(Spell spell, const SpellTarget& target) {
       followers_->strand(target.at, angle);
       followers_->reroute_across(target.at, angle);
       break;
+    case Spell::kLightning: {
+      const std::int32_t victim = lightning_target(target.at, shaman_at, angle);
+      if (victim >= 0) {
+        followers_->set_health(victim, followers_->health(victim) - kLightningDamage);
+      }
+      break;
+    }
   }
 }
 
@@ -474,6 +516,48 @@ std::int32_t Shamans::unlock_at(std::int32_t tribe, Spell spell) const {
 }
 
 void Shamans::step(double dt_seconds) {
+  for (std::int32_t tribe = 0; tribe < kMaxTribes; ++tribe) {
+    const auto t = static_cast<std::size_t>(tribe);
+    if (!followers_ || !started_[t] || !followers_->fallen(tribe)) {
+      continue;
+    }
+    if (!down_seen_[t]) {
+      down_seen_[t] = true;
+      returns_[t] = reincarnation_steps_ > 0 ? reincarnation_steps_ : -1;
+      continue;
+    }
+    if (returns_[t] < 0) {
+      continue;
+    }
+    if (returns_[t] > 0) {
+      --returns_[t];
+    }
+    if (returns_[t] > 0) {
+      continue;
+    }
+    const double* point = homes_[t].data();
+    double best = -2.0;
+    if (huts_ != nullptr) {
+      for (std::int32_t hut = 0; hut < huts_->count(); ++hut) {
+        if (huts_->tribe(hut) != tribe) {
+          continue;
+        }
+        const double* candidate = huts_->direction(hut);
+        const double proximity = dot3(homes_[t].data(), candidate);
+        if (proximity > best) {
+          best = proximity;
+          point = candidate;
+        }
+      }
+    }
+    const std::int32_t id = followers_->spawn(point[0], point[1], point[2], tribe);
+    if (id >= 0) {
+      followers_->make_shaman(id);
+      followers_->restore_tribe(tribe);
+      down_seen_[t] = false;
+      returns_[t] = -1;
+    }
+  }
   count_population();
   // A tribe that has grown to a spell's threshold has it from now on.
   for (std::size_t tribe = 0; tribe < unlock_.size(); ++tribe) {
@@ -531,13 +615,18 @@ void Shamans::step(double dt_seconds) {
       mana_[t] -= spell_rules(cast.spell).cost;
       cooldowns_[t][static_cast<std::size_t>(cast.spell)] =
           spell_rules(cast.spell).cooldown_seconds;
-      apply(cast.spell, cast.target);
+      apply(cast.spell, at, cast.target);
     }
     end(tribe, result);
   }
 }
 
 void Shamans::clear() {
+  reincarnation_steps_ = 0;
+  homes_.fill({});
+  started_.fill(false);
+  down_seen_.fill(false);
+  returns_.fill(-1);
   mana_.fill(0.0);
   population_.fill(0);
   casts_.fill(Cast{});

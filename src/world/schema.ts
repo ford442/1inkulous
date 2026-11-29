@@ -129,7 +129,7 @@ const TreesSchema = v.strictObject({
 
 // --- rules ------------------------------------------------------------------
 
-export const SPELL_KEYS = ['landBridge', 'blast', 'flatten', 'swamp'] as const
+export const SPELL_KEYS = ['landBridge', 'blast', 'flatten', 'swamp', 'lightning'] as const
 export type SpellKey = (typeof SPELL_KEYS)[number]
 
 /** "now", "never", or the population the tribe must first reach. */
@@ -144,6 +144,7 @@ const SpellsSchema = v.strictObject({
   blast: v.optional(UnlockSchema),
   flatten: v.optional(UnlockSchema),
   swamp: v.optional(UnlockSchema),
+  lightning: v.optional(UnlockSchema),
 })
 export type SpellsSpec = v.InferOutput<typeof SpellsSchema>
 
@@ -162,8 +163,10 @@ const VictorySchema = v.variant(
 export type VictorySpec = v.InferOutput<typeof VictorySchema>
 
 const RulesSchema = v.strictObject({
-  /** Any one of these wins. Losing your shaman always loses. Default: conquest. */
+  /** Any one of these wins. Default: conquest. */
   victory: v.optional(v.pipe(v.array(VictorySchema), v.minLength(1, 'victory needs at least one condition'))),
+  /** Fixed steps until a fallen shaman returns; 0 (the default) disables return. */
+  reincarnationSteps: v.optional(whole(0, 2147483647, 'reincarnationSteps')),
   /** Spell unlocks for every tribe; a tribe's own `spells` override these. */
   spells: v.optional(SpellsSchema),
   /** How villages placed with `home: "auto"` are spread round the planet. */

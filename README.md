@@ -77,7 +77,7 @@ emcc -v   # confirm
 | `npm run test:shaman` | Shaman, mana and the four spells — cast, cancelled, short of mana, cooling down, and one enemy shaman — first on the core alone (no planet module), then aimed and cast through the game module |
 | `npm run test:terrain` | The core owns the ground: the brush moves core, graph, feet and mesh together, and a pick agrees with a path |
 | `npm run test:economy` | Chopping, what huts cost, eject, training a warrior and a kill: on the core alone, then through the game modules |
-| `npm run test:ai` | The enemy tribe on its own: on a flat core with a few planted trees it chops, builds, trains a warrior and sends him at the player's shaman; bridges a strait only when it can pay; swamps a crowd but not its own people; then a shaman killed by a warrior ending the match, her people deaf to orders and the AI stopped; and the world the game opens on |
+| `npm run test:ai` | The enemy tribe grows, chops, builds, trains and attacks; bridges when it can pay; swamps a crowd; and stops taking orders while its shaman is down. Scenario outcomes and the opening game are checked too |
 | `npm run test:memory` | The core's heap holds the opening world and a full tribe without growing, and the module declares a ceiling |
 | `npm run test:worker` | The core moved to a worker over a MessageChannel, both transports: the log replays to the same world and state hash, commands and queries answer, and the host's replay plays back to the same hash |
 | `npm run test:scenarios` | Worlds as data: every shipped world and the catalogue parse; a broken world is refused saying where (a typo, two shamans, a height field the wrong length, …); canonical text reads back as itself; a seed and parameters generate the same ground to the bit, with the land asked for; every shipped world builds as its file says, and its baked copy is the same world to the state hash; the editor's edits survive export → import → export byte for byte and build the world it showed; every shipped world, all tribes on the AI, finishes; the campaign remembers wins, whatever storage does |
@@ -649,7 +649,7 @@ host until the clock reaches it), and a peer to compare checkpoints with.
 | Hold `C` + wheel, `[` `]` | Brush size, brush strength |
 | `F` | Select the shaman and centre the view on her |
 | `L` | Aim a Land Bridge (`L`, `Esc`, `B` or right-click puts it away) |
-| `X` / `V` / `M` | Aim Blast / Flatten / Swamp (the same key, `Esc`, `B` or right-click puts it away; another spell's key switches) |
+| `X` / `V` / `M` / `G` | Aim Blast / Flatten / Swamp / Lightning (the same key, `Esc`, `B` or right-click puts it away; another spell's key switches) |
 | Click, while aiming | Cast there: a disc spell on the click, a bridge from the shaman to it (Shift keeps aiming) |
 | Drag, while aiming a bridge | Raise land from where the drag began to where it ends |
 | Order the shaman, while she casts | Cancels the cast; so does casting another spell |
@@ -981,6 +981,7 @@ anything the input code knows:
 | Blast | `X` | 200 | 0.1 | 1s | 4s | Raises a hill 0.02 high, the way the brush does, and throws everyone standing on it out past the rim |
 | Flatten | `V` | 150 | 0.16 | 1s | 3s | Pulls the disc to the height at its centre: a pad `B` accepts, even for a click a little off it |
 | Swamp | `M` | 250 | 0.12 | 1.5s | 5s | Drops the disc to sea level, so its nodes are water and routes go round |
+| Lightning | `G` | 200 | 0.04 | 1s | 4s | Strikes one follower for 20 health, the warrior's damage number |
 
 Every target must be within 0.3 of her (a few cells), and a bridge's both
 ends. A cast takes its cast time: she stops where she stands and carries
@@ -1016,6 +1017,10 @@ What each spell asks of the target, in `Shamans::judge`:
 - **Swamp**: ground that is not water already. A follower caught on it is set
   down on the nearest dry node and stops; anyone walking a route over it is
   routed round, or stopped if there is no longer a way.
+- **Lightning**: a living follower within the target disc, including friendly
+  followers and shamans, within the caster's range. The nearest to the aim
+  point is struck (ties go to the lowest follower id). It reselects at landing, and fizzles without cost
+  if nobody remains. Damage and deaths use the ordinary combat path.
 
 While aiming, the cursor disc marks the spell's disc — a bridge's far end at
 the strip's width — green where the core would cast it and red where it would
@@ -1034,10 +1039,8 @@ the HUD row, a cancel, and the mesh matching the core after each cast.
 
 ### Not done yet
 
-- Reincarnation, spell unlocks and the vault. A shaman's death ends the match.
-- Lightning, swarm, earthquake, erode, volcano, hypnotise, angel of death.
-  Lightning wants the damage path; it comes once warriors can die from
-  something other than a warrior.
+- The vault.
+- Swarm, earthquake, erode, volcano, hypnotise, angel of death.
 - Spells are sculpted earth like any other, so the brush can undo them, and
   followers standing on a bridge's path are lifted with the ground. Blast
   moves the people it throws in one step, not along an arc; there are no
@@ -1090,19 +1093,24 @@ Every one of these is the call the player's input reaches: `Shamans::cast`,
 `FollowerSet::order_move`.
 
 **A shaman can die** from warrior damage like anyone else. When she does, her
-tribe has fallen (`core_shaman_fallen`): its people stop and drop out of the
-selection, and no order call moves them again. The core's match is over once
-a shaman has fallen and at most one still stands (`core_match_over`,
-`core_match_winner`). For the player (`matchOutcome`, `src/world/match.ts`)
-losing is always their own shaman falling, even with two rivals still
-fighting; winning is any of the world's `rules.victory` — conquest (the core's
-own ending), holding out for a time, or growing to a headcount. Then the
-rivals' AI stops, and a panel offers the next campaign world, the same one
-again, or the menu.
+tribe has fallen (`core_shaman_fallen`): its people stop, drop out of the
+selection and refuse orders. A scenario can set `rules.reincarnationSteps`:
+after that many fixed steps she returns at the nearest owned hut to her
+initial point, or at that point if there is no hut, and her tribe answers
+orders again. Zero or omission makes death permanent. Saltmarsh uses 200 steps
+(10 seconds at the default 50 ms step) and population or survival victory.
+
+The core's match is over when all shamans are down and none can return
+(`core_match_over`). The legacy `core_match_winner` remains available for ABI
+compatibility but reports -1 under this rule; scenario outcomes name the
+winner. Scenario rules can end the match earlier: conquest requires
+every rival to be permanently down, survival requires the player's shaman
+to stand at the target time, and population requires the target headcount.
+A temporarily fallen player has not lost; a permanently fallen player has.
+The return timer and its configuration are included in the state hash.
 
 ### Not done yet
 
-- Reincarnation and a timer to bring her back. Death is final.
 - Boats and balloons. Land Bridge is the only crossing, so a village across
   an ocean too wide to bridge never reaches the player.
 - A dwelling is only filled by a personality that `settle`s; the others do
@@ -1147,8 +1155,9 @@ did.
 | `planet.terrain` | `{ "kind": "generated", "seed", …parameters }`, `{ "kind": "heights", "encoding": "f32-base64", "data" }` (every node's height, exactly), or `{ "kind": "flat", "height" }` |
 | `trees` | `scatter` (how many, drawn from the seed), `groves` (trees each village is sure of nearby), `at` (each as `[x, y, z]` or `[x, y, z, size, turn]`) |
 | `tribes[]` | `tribe` (colour slot 0–3), `name`, `control` (`player`, `ai`, `none`), `ai` (a personality, or one with weights changed), `home` (a direction or `"auto"`), `shaman`, `braves`, `warriors`, `units[]` (`{ role, at }`), `huts[]` (`{ kind, at?, door? }`), `wood`, `mana`, `spells` |
-| `rules.victory` | Any of `{ "kind": "conquest" }`, `{ "kind": "survive", "seconds" }`, `{ "kind": "population", "count" }`; conquest always wins |
-| `rules.spells` | Per spell (`landBridge`, `blast`, `flatten`, `swamp`): `"now"`, `"never"`, or the population that unlocks it. A tribe's own `spells` override it |
+| `rules.victory` | Any of `{ "kind": "conquest" }`, `{ "kind": "survive", "seconds" }`, `{ "kind": "population", "count" }` |
+| `rules.reincarnationSteps` | Whole fixed steps before a fallen shaman returns; `0` or omitted makes death permanent. Use a non-conquest victory when all shamans can return indefinitely |
+| `rules.spells` | Per spell (`landBridge`, `blast`, `flatten`, `swamp`, `lightning`): `"now"`, `"never"`, or the population that unlocks it. A tribe's own `spells` override it |
 | `rules.placement` | For `"auto"` homes: `apart` (fewest radians between villages), `walkable` (all on the first village's landmass, the default) or `separate` (each on a landmass of its own) |
 
 Directions are from the planet's centre and need not be unit length. The
@@ -1199,7 +1208,7 @@ teaches:
 | --- | --- | --- |
 | Ember Shoal | Wood, huts and warriors. Blast unlocks at 22 people; win by conquest or by holding out ten minutes | the Reedfolk (gentle) |
 | The Narrows | Land Bridge: two continents across a strait, each village on its own | the Cinder Clan (steady) |
-| Saltmarsh | Spells that unlock as you grow: Swamp at 24 people, for both sides; or win by growing to 50 | the Mirewalkers (raider) |
+| Saltmarsh | Spells that unlock as you grow: Swamp and Lightning at 24 people, for both sides; or win by growing to 50 | the Mirewalkers (raider) |
 | Three Fires | Three tribes and every spell | the Stonebinders (builder) and the Ashen Host (warlord) |
 
 The names, places and story are this game's own. Progress — the worlds won —

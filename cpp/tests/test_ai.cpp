@@ -56,7 +56,7 @@ TEST_CASE("it thinks every few seconds and does at most one thing each time") {
   CHECK(world.sim.ai().actions(1) >= 1);
   const auto last = static_cast<std::int32_t>(world.sim.ai().last_action(1));
   CHECK(last >= static_cast<std::int32_t>(AiAction::kWait));
-  CHECK(last <= static_cast<std::int32_t>(AiAction::kAttack));
+  CHECK(last <= static_cast<std::int32_t>(AiAction::kSettle));
 }
 
 TEST_CASE("it builds its first hut and fells trees for wood") {
@@ -79,4 +79,32 @@ TEST_CASE("handing a tribe back stops its thinking") {
   CHECK_FALSE(world.sim.ai().enabled(1));
   world.run(10.0);
   CHECK(world.sim.ai().thinks(1) == thinks);
+}
+
+TEST_CASE("at the population target the AI empties dwellings and cancels incoming braves") {
+  World world(24);
+  world.sim.shamans().spawn(kHome[0], kHome[1], kHome[2], 1);
+  const Vec3 pad = step_towards(kHome, {0.0, 1.0, 0.0}, 0.3);
+  const std::int32_t hut = world.sim.huts().place(
+      pad[0], pad[1], pad[2], 1.0, 0.0, 0.0, 1, inkulous::HutKind::kDwelling);
+  REQUIRE(hut >= 0);
+  const auto first = world.sim.followers().spawn(kHome[0], kHome[1], kHome[2], 1);
+  REQUIRE(world.sim.huts().order_enter({first}, hut) == 1);
+  world.run_until(20.0, [&] { return world.sim.huts().occupants(hut) == 1; });
+  REQUIRE(world.sim.huts().occupants(hut) == 1);
+  const auto incoming = world.sim.followers().spawn(kHome[0], kHome[1], kHome[2], 1);
+  REQUIRE(world.sim.huts().order_enter({incoming}, hut) == 1);
+  for (int i = 3; i < inkulous::kAiPopulationTarget; ++i) {
+    world.sim.followers().spawn(kHome[0], kHome[1], kHome[2], 1);
+  }
+  inkulous::AiPersonality weights;
+  weights.hut_cap = 1;
+  REQUIRE(world.sim.ai().configure(1, weights));
+  REQUIRE(world.sim.ai().enable(1));
+  world.run(inkulous::kAiThinkSeconds);
+  CHECK(world.sim.shamans().population(1) == inkulous::kAiPopulationTarget);
+  CHECK(world.sim.huts().occupants(hut) == 0);
+  CHECK(world.sim.huts().incoming(hut) == 0);
+  world.run(60.0);
+  CHECK(world.sim.shamans().population(1) == inkulous::kAiPopulationTarget);
 }

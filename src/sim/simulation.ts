@@ -377,11 +377,15 @@ export type Simulation = {
   /** 0 unlocked, SPELL_NEVER, or the population still to reach. */
   spellUnlockAt: (tribe: number, spell: Spell) => number
 
-  /** True once the tribe's shaman has been killed: its people take no more orders. */
+  /** True while the tribe's shaman is down: its people take no orders. */
   shamanFallen: (tribe: number) => boolean
-  /** True once a shaman has fallen and at most one still stands. */
+  /** Set the reincarnation delay in fixed steps; 0 disables reincarnation. */
+  setReincarnationSteps: (steps: number) => void
+  /** Steps until return, or -1 if this tribe has no pending return. */
+  shamanReturnSteps: (tribe: number) => number
+  /** True when all started shamans are down and none has a pending return. */
   readonly matchOver: boolean
-  /** The tribe whose shaman is left standing once the match is over; -1 until then. */
+  /** The core reports no winner (-1); scenario victory is decided separately. */
   readonly matchWinner: number
 
   /**
@@ -436,6 +440,7 @@ type DeferredOp =
   | 'orderChop'
   | 'plantTree'
   | 'spawnShaman'
+  | 'setReincarnationSteps'
   | 'castSpell'
   | 'enableAi'
   | 'generateTerrain'
@@ -961,6 +966,14 @@ export async function createSimulation(
 
     shamanFallen(tribe: number) {
       return module._core_shaman_fallen(tribe) !== 0
+    },
+
+    setReincarnationSteps(steps: number) {
+      module._core_shaman_set_reincarnation_steps(steps)
+    },
+
+    shamanReturnSteps(tribe: number) {
+      return module._core_shaman_return_steps(tribe)
     },
 
     get matchOver() {

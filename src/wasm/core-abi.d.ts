@@ -493,8 +493,12 @@ export type CoreExports = {
   _core_land_bridge_stamp_count: () => number
   _core_land_bridge_stamps: () => Ptr
   _core_land_bridge_height: () => number
-  /** 1 once `tribe`'s shaman has been killed this match. */
+  /** 1 while `tribe`'s shaman is down. */
   _core_shaman_fallen: (tribe: number) => number
+  /** Configure the return delay in fixed steps; 0 makes death permanent. */
+  _core_shaman_set_reincarnation_steps: (steps: number) => void
+  /** Remaining steps until return, or -1 if there is no pending return. */
+  _core_shaman_return_steps: (tribe: number) => number
   /**
    * 1 once the match is decided; and the tribe whose shaman is left standing,
    * or -1 while it goes on (or if the last two fell together).

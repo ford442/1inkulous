@@ -25,7 +25,7 @@ export const AI_ACTION_TEXT: Readonly<Record<AiAction, string>> = {
   [AiAction.chop]: 'chopping',
   [AiAction.train]: 'training a warrior',
   [AiAction.attack]: 'attacking',
-  [AiAction.settle]: 'settling braves to breed',
+  [AiAction.settle]: 'managing dwellings',
 }
 
 /**
@@ -50,7 +50,7 @@ export type AiWeights = {
   readonly bridges: boolean
 }
 
-/** The core's own defaults: the AI as it played before it had personalities. */
+/** The core's own defaults. */
 export const DEFAULT_AI_WEIGHTS: AiWeights = {
   thinkSeconds: 2,
   hutCap: 4,
@@ -58,6 +58,6 @@ export const DEFAULT_AI_WEIGHTS: AiWeights = {
   forageReach: 0.6,
   patch: 3,
   muster: 1,
-  settle: 0,
+  settle: 2,
   bridges: true,
 }

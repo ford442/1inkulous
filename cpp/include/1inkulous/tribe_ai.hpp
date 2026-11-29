@@ -18,21 +18,22 @@
 // looks at the world and does at most one thing, the first of these that
 // applies:
 //
-//   1. the shaman is idle, and a spell is legal and useful: cast it
+//   1. at the population target, empty dwellings and cancel incoming settlers
+//   2. the shaman is idle, and a spell is legal and useful: cast it
 //        - Land Bridge, only when water cuts the tribe's warriors off from
 //          the enemy shaman and a strait narrow enough to span is in reach;
 //          she walks to the near shore first, and goes nowhere if the tribe
 //          cannot pay for the bridge
 //        - Swamp, else Blast, on a patch of enemies in her range with none
 //          of her own people on it
-//   2. the wood allows a hut and the village has fewer than kAiHutCap:
+//   3. the wood allows a hut and the village has fewer than kAiHutCap:
 //      place one on level ground near home, or, with none level, have the
 //      shaman Flatten a pad for it (the hut goes up on a later think)
-//   3. fewer braves are housed than the tribe means to keep breeding, and
+//   4. fewer braves are housed than the tribe means to keep breeding, and
 //      a dwelling has room: send idle braves in (a personality's `settle`)
-//   4. braves are idle and a tree is near: send them to chop
-//   5. a training hut has room and the wood allows: send a brave in
-//   6. warriors are idle: send them at the enemy shaman — those at home
+//   5. braves are idle and a tree is near: send them to chop
+//   6. a training hut has room and the wood allows: send a brave in
+//   7. warriors are idle: send them at the enemy shaman — those at home
 //      once there are `muster` of them, those already out at once
 //
 // How it weighs all that is a personality (AiPersonality): how often it
@@ -54,6 +55,10 @@ namespace inkulous {
 constexpr double kAiThinkSeconds = 2.0;
 // Huts of either kind a tribe's AI stops building at.
 constexpr std::int32_t kAiHutCap = 4;
+// At this population, stop breeding until losses bring the tribe below it.
+// Births between thinks can take the population slightly above the target.
+constexpr std::int32_t kAiPopulationTarget = 24;
+constexpr std::int32_t kAiDefaultSettle = 2;
 // How far from home, in world units along the ground, it will put a hut.
 constexpr double kAiBuildReach = 0.35;
 // How far from home it sends braves for wood.
@@ -63,8 +68,7 @@ constexpr std::int32_t kAiPatch = 3;
 
 // The weights a tribe's AI plays by. Data, not code: a scenario names a
 // personality and TypeScript hands its numbers in through core_ai_configure.
-// Every default is the constant above, so an unconfigured tribe plays as the
-// AI always has.
+// The defaults also apply to an unconfigured tribe.
 struct AiPersonality {
   // Seconds between thinks: lower is quicker to react, and harder.
   double think_seconds = kAiThinkSeconds;
@@ -79,7 +83,7 @@ struct AiPersonality {
   // are always sent on. 1 sends each as soon as he is trained.
   std::int32_t muster = 1;
   // Braves it keeps inside its dwellings to breed. 0 keeps none.
-  std::int32_t settle = 0;
+  std::int32_t settle = kAiDefaultSettle;
   // Whether it raises Land Bridges for its warriors.
   bool bridges = true;
 };
@@ -105,7 +109,7 @@ enum class AiAction : std::int32_t {
   kTrain = 6,
   // Warriors were sent at the enemy shaman.
   kAttack = 7,
-  // Braves were sent into a dwelling to breed.
+  // Dwelling occupants or incoming settlers were managed.
   kSettle = 8,
 };
 
@@ -181,6 +185,7 @@ class TribeAi {
   // room left (-1 if none has any).
   std::int32_t housed(std::int32_t tribe) const;
   std::int32_t open_dwelling(std::int32_t tribe) const;
+  bool stop_breeding(std::int32_t tribe, const Mind& mind);
   bool try_settle(std::int32_t tribe);
   bool try_train(std::int32_t tribe);
   bool try_attack(std::int32_t tribe, const Mind& mind);

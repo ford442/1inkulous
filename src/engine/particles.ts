@@ -131,6 +131,10 @@ export function burstsForLanding(
       return [
         { ...at, color: [0.86, 0.78, 0.55], size: 0.009 * r, count: 320, speed: 0.16 * r, life: 1.5, spread: 0.5, variation: 0.3 },
       ]
+    case Spell.lightning:
+      return [
+        { ...at, color: [2.4, 3.2, 4.0], size: 0.008 * r, count: 240, speed: 0.38 * r, life: 0.8, spread: 0.8, variation: 0.4 },
+      ]
     default:
       return []
   }

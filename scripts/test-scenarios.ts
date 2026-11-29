@@ -141,6 +141,8 @@ const ids = catalog.campaign.worlds.map((world) => world.id)
     ['an unknown terrain', (d) => (d.planet = { resolution: 8, terrain: { kind: 'lava' } }), /terrain\.kind/],
     ['a height field the wrong length', (d) => (d.planet = { resolution: 8, terrain: { kind: 'heights', encoding: 'f32-base64', data: 'AAAAAAAAAAA=' } }), /2 heights for a resolution-8 planet, which has 386 nodes/],
     ['an unlock nobody understands', (d) => (d.rules = { spells: { blast: 'soon' } }), /rules\.spells\.blast/],
+    ['a fractional reincarnation delay', (d) => (d.rules = { reincarnationSteps: 1.5 }), /rules\.reincarnationSteps/],
+    ['a negative reincarnation delay', (d) => (d.rules = { reincarnationSteps: -1 }), /rules\.reincarnationSteps/],
     ['an unknown personality', (d) => (d.tribes = [{ tribe: 0, control: 'player' }, { tribe: 1, control: 'ai', ai: 'sneaky' }]), /tribes\[1\]\.ai/],
     ['more trees than the core holds', (d) => (d.trees = { scatter: 600 }), /trees\.scatter/],
   ]
@@ -150,6 +152,15 @@ const ids = catalog.campaign.worlds.map((world) => world.id)
     const problems = refusal(doc)
     check(`refused: ${what}, saying where`, problems !== null && problems.some((p) => expect.test(p)), problems?.join(' | ') ?? 'accepted')
   }
+  const reincarnation = parseScenario({ ...minimal(), rules: { reincarnationSteps: 4 } })
+  const sim = await createSimulation()
+  buildWorld(sim, reincarnation)
+  sim.setFollowerHealth(sim.shamanId(0), 0)
+  sim.runSteps(1)
+  check('scenario: reincarnation delay reaches the core as whole fixed steps',
+    sim.shamanFallen(0) && sim.shamanReturnSteps(0) === 4)
+  sim.runSteps(4)
+  check('scenario: the configured shaman returns', !sim.shamanFallen(0) && sim.shamanId(0) >= 0)
   check('JSON that is not JSON is refused as such', (() => {
     try {
       readScenario('{ "format": 1,', 'broken.json')
@@ -210,7 +221,7 @@ async function groundOf(params: Parameters<Simulation['generateTerrain']>[0]): P
 
 // --- the builder ------------------------------------------------------------------
 
-const UNLOCK = { landBridge: Spell.landBridge, blast: Spell.blast, flatten: Spell.flatten, swamp: Spell.swamp } as const
+const UNLOCK = { landBridge: Spell.landBridge, blast: Spell.blast, flatten: Spell.flatten, swamp: Spell.swamp, lightning: Spell.lightning } as const
 
 for (const id of ids) {
   const scenario = shippedWorld(id)
@@ -224,7 +235,7 @@ for (const id of ids) {
       got.length === wanted && got.filter((p) => p.shaman).length === 1 &&
         hutsOf(sim, spec.tribe).length === (spec.huts?.length ?? 0) && sim.wood(spec.tribe) === (spec.wood ?? 0),
       `${got.length} people, ${hutsOf(sim, spec.tribe).length} huts`)
-    for (const key of ['landBridge', 'blast', 'flatten', 'swamp'] as const) {
+    for (const key of ['landBridge', 'blast', 'flatten', 'swamp', 'lightning'] as const) {
       const unlock = spec.spells?.[key] ?? scenario.rules?.spells?.[key] ?? 'now'
       const expected = unlock === 'now' ? 0 : unlock === 'never' ? -1 : unlock
       if (sim.spellUnlockAt(spec.tribe, UNLOCK[key]) !== expected) {
@@ -368,11 +379,23 @@ for (const id of ids) {
 
 {
   const reads = (over: Partial<Parameters<typeof matchOutcome>[0]>) => ({
-    matchOver: false, matchWinner: -1, elapsedMs: 0, population: () => 5, shamanFallen: () => false, ...over,
+    matchOver: false, matchWinner: -1, elapsedMs: 0, population: () => 5, shamanFallen: () => false,
+    shamanReturnSteps: () => -1, ...over,
   })
   check('rules: nothing decided is still playing', matchOutcome(reads({}), 0) === 'playing')
   check('rules: the player\'s shaman fallen is lost, even with two rivals fighting on',
     matchOutcome(reads({ shamanFallen: (t: number) => t === 0 }), 0) === 'lost')
+  check('rules: a temporary fall is not defeat',
+    matchOutcome(reads({ shamanFallen: (t: number) => t === 0, shamanReturnSteps: () => 2 }), 0) === 'playing')
+  check('rules: a returning rival is not conquered',
+    matchOutcome(reads({ shamanFallen: (t: number) => t === 1, shamanReturnSteps: () => 2 }),
+      0, [{ kind: 'conquest' }], [1]) === 'playing')
+  check('rules: a permanently fallen rival can be conquered',
+    matchOutcome(reads({ shamanFallen: (t: number) => t === 1 }),
+      0, [{ kind: 'conquest' }], [1]) === 'won')
+  check('rules: survival requires the player shaman to stand',
+    matchOutcome(reads({ shamanFallen: (t: number) => t === 0, shamanReturnSteps: () => 2, elapsedMs: 600_000 }),
+      0, [{ kind: 'survive', seconds: 600 }]) === 'playing')
   check('rules: the last shaman standing wins', matchOutcome(reads({ matchOver: true, matchWinner: 0 }), 0) === 'won')
   check('rules: holding out wins only once the time is up',
     matchOutcome(reads({ elapsedMs: 599_000 }), 0, [{ kind: 'survive', seconds: 600 }]) === 'playing' &&

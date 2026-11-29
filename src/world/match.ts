@@ -8,11 +8,10 @@ import type { VictorySpec } from './schema'
  * The match a world is played as: who the player is, who they are up
  * against, and how it is going.
  *
- * Losing is always the same: the player's shaman falls. Winning is any of the
+ * A permanently fallen player loses. Winning is any of the
  * world's `rules.victory`:
  *
- *   conquest    every rival shaman fallen — the core's own end of the match,
- *               so it always wins, listed or not
+ *   conquest    every rival shaman fallen without a return pending
  *   survive     the player's shaman still standing that many seconds in
  *   population  the player's tribe grown to that many
  *
@@ -61,9 +60,11 @@ export function clock(seconds: number): string {
 }
 
 export function describeVictory(victory: readonly VictorySpec[]): string {
-  const parts = ['defeat every rival shaman']
+  const parts: string[] = []
   for (const condition of victory) {
-    if (condition.kind === 'survive') {
+    if (condition.kind === 'conquest') {
+      parts.push('defeat every rival shaman')
+    } else if (condition.kind === 'survive') {
       parts.push(`hold out for ${clock(condition.seconds)}`)
     } else if (condition.kind === 'population') {
       parts.push(`grow to ${condition.count} people`)
@@ -75,7 +76,7 @@ export function describeVictory(victory: readonly VictorySpec[]): string {
 
 type OutcomeReads = Pick<
   Simulation,
-  'matchOver' | 'matchWinner' | 'shamanFallen' | 'elapsedMs' | 'population'
+  'matchOver' | 'matchWinner' | 'shamanFallen' | 'shamanReturnSteps' | 'elapsedMs' | 'population'
 >
 
 /** Where the match stands for `playerTribe`. Pure over the core's answers. */
@@ -83,19 +84,25 @@ export function matchOutcome(
   simulation: OutcomeReads,
   playerTribe: number,
   victory: readonly VictorySpec[] = DEFAULT_VICTORY,
+  rivals: readonly number[] = [],
 ): MatchOutcome {
   if (playerTribe < 0) {
     return simulation.matchOver ? 'draw' : 'playing'
-  }
-  if (simulation.shamanFallen(playerTribe)) {
-    return 'lost'
   }
   if (simulation.matchOver) {
     const winner = simulation.matchWinner
     return winner < 0 ? 'draw' : winner === playerTribe ? 'won' : 'lost'
   }
+  const fallen = simulation.shamanFallen(playerTribe)
+  if (fallen && simulation.shamanReturnSteps(playerTribe) < 0) {
+    return 'lost'
+  }
   for (const condition of victory) {
-    if (condition.kind === 'survive' && simulation.elapsedMs >= condition.seconds * 1000) {
+    if (condition.kind === 'conquest' && !fallen && rivals.length > 0 &&
+        rivals.every((tribe) => simulation.shamanFallen(tribe) && simulation.shamanReturnSteps(tribe) < 0)) {
+      return 'won'
+    }
+    if (condition.kind === 'survive' && !fallen && simulation.elapsedMs >= condition.seconds * 1000) {
       return 'won'
     }
     if (condition.kind === 'population' && simulation.population(playerTribe) >= condition.count) {
@@ -118,7 +125,7 @@ export function createMatch(world: Pick<World, 'scenario' | 'tribes'>, simulatio
     victory,
     objective: describeVictory(victory),
     get outcome() {
-      return matchOutcome(simulation, playerTribe, victory)
+      return matchOutcome(simulation, playerTribe, victory, rivals.map((tribe) => tribe.tribe))
     },
     get opponents() {
       return rivals.map((tribe) => ({

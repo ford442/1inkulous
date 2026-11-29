@@ -49,6 +49,8 @@ export type HutReadout = {
 /** The slice of the shaman the HUD reports on. */
 export type ShamanReadout = {
   readonly id: number
+  readonly fallen: boolean
+  readonly returnSteps: number
   readonly mana: number
   readonly manaMax: number
   readonly income: number
@@ -226,6 +228,11 @@ export function shamanLine(shaman: ShamanReadout): string {
     `mana ${Math.floor(shaman.mana)}/${shaman.manaMax} ` +
     `(+${shaman.income.toFixed(0)}/s) · wood ${shaman.wood}`
   if (shaman.id < 0) {
+    if (shaman.fallen) {
+      return shaman.returnSteps >= 0
+        ? `${head} · shaman has fallen — returning in ${shaman.returnSteps} steps`
+        : `${head} · shaman has fallen`
+    }
     return `${head} · ${shaman.notice ?? 'no shaman'}`
   }
   if (shaman.notice) {
@@ -404,7 +411,7 @@ export function createHud(): Hud {
       <p class="hint">P opens the world menu: the campaign, a random world, a world file, and the editor</p>
       <p class="hint">K mutes sound · the slider sets its volume (remembered between visits)</p>
       <p class="hint">N turns the day: the sun stops following the camera and the night side goes dark · N again brings it back</p>
-      <p class="hint">X Blast raises a hill and throws people off it · V Flatten levels a hut pad · M Swamp sinks the ground · a cast takes a moment: move her or cast again to cancel</p>
+      <p class="hint">X Blast raises a hill and throws people off it · V Flatten levels a hut pad · M Swamp sinks the ground · G Lightning strikes one follower · a cast takes a moment: move her or cast again to cancel</p>
     </div>
   `
 

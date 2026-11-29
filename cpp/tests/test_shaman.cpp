@@ -146,6 +146,101 @@ TEST_CASE("a cast that runs out of mana before it lands is refused then") {
   CHECK(shamans.cooldown(0, Spell::kBlast) == 0.0);
 }
 
+TEST_CASE("lightning strikes one nearest follower including warriors and uses combat death") {
+  Shaman fixture;
+  auto& world = fixture.world;
+  auto& shamans = world.sim.shamans();
+  auto& followers = world.sim.followers();
+  const Vec3 point = step_towards(kHome, {1.0, 0.0, 0.0}, 0.2);
+  const auto warrior = followers.spawn(point[0], point[1], point[2], 1);
+  REQUIRE(warrior >= 0);
+  followers.set_role(warrior, inkulous::Role::kWarrior);
+  const auto other = followers.spawn(point[0], point[1], point[2], 1);
+  REQUIRE(other >= 0);
+  followers.set_health(warrior, inkulous::kLightningDamage);
+  const Vec3 aim = world.where(warrior);
+  const double height = world.sim.terrain().height_at(aim.data());
+
+  shamans.set_unlock(0, Spell::kLightning, 3);
+  CHECK(shamans.check(Spell::kLightning, 0, at(aim)) == SpellResult::kLocked);
+  shamans.set_unlock(0, Spell::kLightning, 0);
+  CHECK(shamans.check(Spell::kLightning, 0, at(kHome)) == SpellResult::kOk);
+  REQUIRE(shamans.cast(Spell::kLightning, 0, at(aim)) == SpellResult::kOk);
+  shamans.step(inkulous::spell_rules(Spell::kLightning).cast_seconds);
+  CHECK(shamans.last_end(0).result == SpellResult::kOk);
+  CHECK(followers.health(warrior) == 0.0);
+  CHECK(followers.health(other) == inkulous::kFollowerHealth);
+  CHECK(shamans.cooldown(0, Spell::kLightning) > 0.0);
+  CHECK(shamans.mana(0) == doctest::Approx(1000.0 - inkulous::spell_rules(Spell::kLightning).cost));
+  CHECK(world.sim.terrain().height_at(aim.data()) == height);
+  world.run(0.1);
+  CHECK(followers.count() == 2);
+}
+
+TEST_CASE("lightning deals warrior damage to a healthy follower") {
+  Shaman fixture;
+  auto& world = fixture.world;
+  auto& shamans = world.sim.shamans();
+  auto& followers = world.sim.followers();
+  const Vec3 point = step_towards(kHome, {1.0, 0.0, 0.0}, 0.2);
+  const auto victim = followers.spawn(point[0], point[1], point[2], 1);
+  REQUIRE(victim >= 0);
+  const Vec3 aim = world.where(victim);
+  REQUIRE(shamans.cast(Spell::kLightning, 0, at(aim)) == SpellResult::kOk);
+  shamans.step(inkulous::spell_rules(Spell::kLightning).cast_seconds);
+  CHECK(followers.health(victim) == doctest::Approx(
+      inkulous::kFollowerHealth - inkulous::role_stats(inkulous::Role::kWarrior).damage_per_second));
+}
+
+TEST_CASE("lightning cannot hit a follower beyond the caster's range") {
+  World world(24);
+  auto& shamans = world.sim.shamans();
+  auto& followers = world.sim.followers();
+  REQUIRE(shamans.spawn(kHome[0], kHome[1], kHome[2], 0) >= 0);
+  shamans.set_mana(0, 1000.0);
+  const Vec3 point = step_towards(kHome, {1.0, 0.0, 0.0}, 0.33);
+  const auto victim = followers.spawn(point[0], point[1], point[2], 1);
+  REQUIRE(victim >= 0);
+  const Vec3 victim_at = world.where(victim);
+  const double distance = angle(kHome, victim_at);
+  REQUIRE(distance > inkulous::spell_rules(Spell::kLightning).range);
+  const Vec3 aim = step_towards(kHome, victim_at, distance - 0.035);
+  REQUIRE(angle(kHome, aim) < inkulous::spell_rules(Spell::kLightning).range);
+  CHECK(shamans.check(Spell::kLightning, 0, at(aim)) == SpellResult::kNothing);
+}
+
+TEST_CASE("lightning rechecks its target and spends nothing when it has gone") {
+  Shaman fixture;
+  auto& shamans = fixture.world.sim.shamans();
+  auto& followers = fixture.world.sim.followers();
+  const Vec3 point = step_towards(kHome, {1.0, 0.0, 0.0}, 0.2);
+  const auto victim = followers.spawn(point[0], point[1], point[2], 1);
+  REQUIRE(victim >= 0);
+  const Vec3 aim = fixture.world.where(victim);
+  REQUIRE(shamans.cast(Spell::kLightning, 0, at(aim)) == SpellResult::kOk);
+  followers.set_health(victim, 0.0);
+  shamans.step(inkulous::spell_rules(Spell::kLightning).cast_seconds);
+  CHECK(shamans.last_end(0).result == SpellResult::kNothing);
+  CHECK(shamans.mana(0) == 1000.0);
+  CHECK(shamans.cooldown(0, Spell::kLightning) == 0.0);
+}
+
+TEST_CASE("lightning killing a shaman leaves a permanently fallen tribe") {
+  Shaman fixture;
+  auto& world = fixture.world;
+  auto& shamans = world.sim.shamans();
+  const Vec3 point = step_towards(kHome, {1.0, 0.0, 0.0}, 0.2);
+  const auto enemy = shamans.spawn(point[0], point[1], point[2], 1);
+  REQUIRE(enemy >= 0);
+  world.sim.followers().set_health(enemy, inkulous::kLightningDamage);
+  const Vec3 aim = world.where(enemy);
+  REQUIRE(shamans.cast(Spell::kLightning, 0, at(aim)) == SpellResult::kOk);
+  world.run_until(3.0, [&] { return world.sim.followers().fallen(1); });
+  CHECK_FALSE(shamans.match_over());
+  CHECK(shamans.winner() == -1);
+  CHECK(world.sim.followers().fallen(1));
+}
+
 TEST_CASE("Swamp floods a disc and Flatten levels one") {
   Shaman fixture;
   auto& world = fixture.world;
@@ -193,7 +288,7 @@ TEST_CASE("a Land Bridge opens a route across a moat, and not across dry land") 
   CHECK(nav.find_path(from, to, route));
 }
 
-TEST_CASE("the match ends when a shaman is killed and at most one stands") {
+TEST_CASE("the match ends when all shamans are down and none can return") {
   World world;
   auto& shamans = world.sim.shamans();
   const std::int32_t red = shamans.spawn(kHome[0], kHome[1], kHome[2], 1);
@@ -207,9 +302,69 @@ TEST_CASE("the match ends when a shaman is killed and at most one stands") {
   // A warrior of blue's by red's shaman.
   const std::int32_t warrior = world.sim.followers().spawn(kHome[0], kHome[1], kHome[2], 0);
   world.sim.followers().set_role(warrior, inkulous::Role::kWarrior);
-  world.run_until(15.0, [&] { return shamans.match_over(); });
-  CHECK(shamans.match_over());
-  CHECK(shamans.winner() == 0);
+  world.run_until(15.0, [&] { return world.sim.followers().fallen(1); });
+  CHECK_FALSE(shamans.match_over());
+  CHECK(shamans.winner() == -1);
   CHECK(world.sim.followers().fallen(1));
   CHECK_FALSE(world.sim.followers().fallen(0));
+  world.sim.followers().set_health(world.sim.followers().shaman(0), 0);
+  world.sim.run_steps(1);
+  CHECK(shamans.match_over());
+  CHECK(shamans.winner() == -1);
+}
+
+TEST_CASE("reincarnation waits fixed steps, hashes its timer and restores orders") {
+  World world;
+  auto& shamans = world.sim.shamans();
+  auto& followers = world.sim.followers();
+  shamans.set_reincarnation_steps(4);
+  REQUIRE(shamans.spawn(kHome[0], kHome[1], kHome[2], 0) >= 0);
+  REQUIRE(followers.spawn(0.3, 0.0, 1.0, 0) >= 0);
+  const auto enemy = followers.spawn(kHome[0], kHome[1], kHome[2], 1);
+  REQUIRE(enemy >= 0);
+  followers.set_role(enemy, inkulous::Role::kWarrior);
+  followers.set_health(followers.shaman(0), 0.1);
+  world.run_until(3.0, [&] { return followers.fallen(0); });
+  REQUIRE(followers.fallen(0));
+  CHECK(shamans.return_steps(0) == 4);
+  CHECK_FALSE(shamans.match_over());
+  const auto brave = 0;
+  followers.set_selected(brave, true);
+  CHECK_FALSE(followers.selected(brave));
+  shamans.set_mana(0, inkulous::kMaxMana);
+  shamans.set_mana(1, inkulous::kMaxMana);
+  const auto before = world.sim.state_hash();
+  shamans.step(world.sim.step_ms() / 1000.0);
+  CHECK(shamans.return_steps(0) == 3);
+  CHECK(world.sim.state_hash() != before);
+  world.sim.run_steps(2);
+  CHECK(followers.fallen(0));
+  CHECK(shamans.return_steps(0) == 1);
+  world.sim.run_steps(1);
+  CHECK_FALSE(followers.fallen(0));
+  CHECK(shamans.return_steps(0) == -1);
+  REQUIRE(followers.shaman(0) >= 0);
+  CHECK(angle(world.where(followers.shaman(0)), kHome) < 0.1);
+  followers.set_selected(brave, true);
+  CHECK(followers.selected(brave));
+  CHECK(followers.order_move_selected(0.6, 0.0, 1.0) == 1);
+}
+
+TEST_CASE("reincarnation chooses the closest owned hut to the initial point") {
+  World world;
+  auto& shamans = world.sim.shamans();
+  auto& followers = world.sim.followers();
+  auto& huts = world.sim.huts();
+  shamans.set_reincarnation_steps(2);
+  REQUIRE(shamans.spawn(kHome[0], kHome[1], kHome[2], 0) >= 0);
+  const Vec3 far = step_towards(kHome, {1, 0, 0}, 1.0);
+  const Vec3 near = step_towards(kHome, {1, 0, 0}, 0.5);
+  world.sim.stores().set_wood(0, 1000);
+  REQUIRE(huts.place(far[0], far[1], far[2], 0, 1, 0, 0, inkulous::HutKind::kDwelling) >= 0);
+  const auto nearest = huts.place(near[0], near[1], near[2], 0, 1, 0, 0, inkulous::HutKind::kDwelling);
+  REQUIRE(nearest >= 0);
+  followers.set_health(followers.shaman(0), 0);
+  world.sim.run_steps(3);
+  REQUIRE(followers.shaman(0) >= 0);
+  CHECK(angle(followers.direction(followers.shaman(0)), huts.direction(nearest)) < 0.4);
 }

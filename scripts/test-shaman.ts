@@ -26,7 +26,7 @@ import { createShaman, PLAYER_TRIBE, SPELL_KEYS } from '../src/game/shaman.ts'
 import { createTerrain, MAX_WALKABLE_SLOPE } from '../src/game/terrain.ts'
 import type { InputSnapshot, PointerClick, PointerSnapshot } from '../src/input/input.ts'
 import { HutKind, HutSite } from '../src/sim/hutSite.ts'
-import { createSimulation, type Simulation } from '../src/sim/simulation.ts'
+import { createSimulation, Role, type Simulation } from '../src/sim/simulation.ts'
 import { Spell, SpellResult } from '../src/sim/spell.ts'
 import { shamanLine, spellLine } from '../src/ui/hud.ts'
 import { CANVAS_ASPECT } from '../src/viewport.ts'
@@ -201,6 +201,26 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
   core.navHeights().every((h, i) => h === snapshot[i])
 
 {
+  const core = await freshCore()
+  const warrior = core.spawnFollower(along(home, east, 0.2), 1)
+  core.setFollowerRole(warrior, Role.warrior)
+  core.setFollowerHealth(warrior, 20)
+  const target = positionOf(core, warrior)
+  core.setSpellUnlock(PLAYER_TRIBE, Spell.lightning, -1)
+  check('core: a locked Lightning is refused without starting',
+    core.castSpell(Spell.lightning, PLAYER_TRIBE, target) === SpellResult.locked &&
+      core.spellCasting(PLAYER_TRIBE) === null)
+  core.setSpellUnlock(PLAYER_TRIBE, Spell.lightning, 0)
+  check('core: unlocked Lightning starts at a warrior',
+    core.castSpell(Spell.lightning, PLAYER_TRIBE, target) === SpellResult.ok)
+  const end = waitCast(core)
+  core.tick(50)
+  check('core: Lightning kills the weakened warrior through combat',
+    end.result === SpellResult.ok && core.followerCount === 1 &&
+      core.spellCooldown(PLAYER_TRIBE, Spell.lightning) > 0)
+}
+
+{
   const core = await createSimulation()
   core.uploadNavGraph(graph, new Float32Array(graph.nodeCount).fill(LAND), {
     planetRadius: RADIUS,
@@ -210,8 +230,8 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
   check('core: the seed is the terrain, with nothing dirty', core.navReady &&
     core.takeTerrainDirty() === null && core.terrainHeightAt([0.3, 0.2, 0.9]) === Math.fround(LAND))
 
-  check('core: four spells, every one costing about what a bridge does',
-    core.spellRules.length === 4 &&
+  check('core: five spells, every one costing about what a bridge does',
+    core.spellRules.length === 5 &&
       core.spellRules.every((rules) => rules.cost >= 150 && rules.cost <= 250 && rules.range > 0),
     core.spellRules.map((rules) => rules.cost).join(', '))
   check('core: each takes long enough to cancel, and rests a few seconds after',
@@ -220,7 +240,7 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
     core.spellRules.map((rules) => `${rules.castSeconds}s/${rules.cooldownSeconds}s`).join(', '))
 
   check('core: with no shaman nothing is cast',
-    [Spell.landBridge, Spell.blast, Spell.flatten, Spell.swamp].every((spell) =>
+    [Spell.landBridge, Spell.blast, Spell.flatten, Spell.swamp, Spell.lightning].every((spell) =>
       core.checkSpell(spell, PLAYER_TRIBE, along(home, east, 0.1)) === SpellResult.noShaman))
   check('core: and an unknown spell is named as one',
     core.module._core_spell_check(9, PLAYER_TRIBE, ...home, 0, 0, 0) === SpellResult.unknownSpell)
@@ -673,12 +693,12 @@ check('F selects the shaman alone and looks at her',
 check('aiming starts off', !frame().targeting && shaman.preview === null && shaman.aiming === null)
 const row = spellLine(shaman)
 check('the HUD lists every spell: key, name and cost',
-  ['L Land Bridge 200', 'X Blast 200', 'V Flatten 150', 'M Swamp 250'].every((slot) => row.includes(slot)), row)
+  ['L Land Bridge 200', 'X Blast 200', 'V Flatten 150', 'M Swamp 250', 'G Lightning 200'].every((slot) => row.includes(slot)), row)
 const taken = ['KeyB', 'KeyC', 'KeyF', 'KeyT', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Home',
   'Digit0', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'BracketLeft', 'BracketRight', 'Escape']
 check('no spell key is a key something else already owns',
   Object.values(SPELL_KEYS).every((code) => !taken.includes(code)) &&
-    new Set(Object.values(SPELL_KEYS)).size === 4 && SPELL_KEYS[Spell.landBridge] === 'KeyL')
+    new Set(Object.values(SPELL_KEYS)).size === 5 && SPELL_KEYS[Spell.landBridge] === 'KeyL')
 
 frame(['KeyL'])
 check('L aims a Land Bridge from her to the cursor',
@@ -797,6 +817,11 @@ check('M switches to Swamp; out of her reach the row says so',
     spellLine(shaman).includes('✗ M Swamp 250: too far from the shaman'), spellLine(shaman))
 frame(['KeyM'])
 check('pressing it again puts it away', shaman.aiming === null && shaman.preview === null)
+frame(['KeyG'], { ndc: ndcOf(inland) })
+check('G aims Lightning and reports the target',
+ shaman.aiming === Spell.lightning && shaman.preview?.result === SpellResult.ok &&
+   spellLine(shaman).includes('click to strike a follower'), spellLine(shaman))
+frame(['KeyG'])
 frame(['KeyX'])
 frame(['KeyB'])
 check('and B, for a hut, puts a spell away too', shaman.aiming === null)
@@ -832,6 +857,30 @@ check('the next order takes her over it', routed === 1)
 seconds(simulation, 30)
 check('and she gets there', angle(shamanAt(), farShore) < 0.04,
   `${(angle(shamanAt(), farShore) * planet.radius).toFixed(3)} from the far shore`)
+
+{
+  const core = await freshCore()
+  core.setReincarnationSteps(4)
+  core.spawnFollower(along(home, east, 0.15), PLAYER_TRIBE)
+  const attacker = core.spawnFollower(home, 1)
+  core.setFollowerRole(attacker, Role.warrior)
+  core.setFollowerHealth(core.shamanId(PLAYER_TRIBE), 0.1)
+  const readout = createShaman(planet, core)
+  for (let i = 0; i < 20 && !core.shamanFallen(PLAYER_TRIBE); i += 1) core.runSteps(1)
+  check('reincarnation: a warrior kills the shaman and the HUD reports her fall',
+    core.shamanFallen(PLAYER_TRIBE) && core.shamanReturnSteps(PLAYER_TRIBE) === 4 &&
+      shamanLine(readout).includes('shaman has fallen'))
+  const brave = 0
+  core.setFollowerSelected(brave, true)
+  check('reincarnation: the tribe refuses selection while she is down', core.selectedFollowerCount === 0)
+  core.runSteps(3)
+  check('reincarnation: she stays down for the configured steps', core.shamanReturnSteps(PLAYER_TRIBE) === 1)
+  core.runSteps(1)
+  core.setFollowerSelected(brave, true)
+  check('reincarnation: she returns and her people take orders again',
+    core.shamanId(PLAYER_TRIBE) >= 0 && !core.shamanFallen(PLAYER_TRIBE) &&
+      core.orderFollowerMove(along(home, east, 0.5)) === 1 && !shamanLine(readout).includes('fallen'))
+}
 
 if (failures.length > 0) {
   console.error(`\n${failures.length} shaman check(s) failed`)

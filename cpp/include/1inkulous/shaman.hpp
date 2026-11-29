@@ -33,7 +33,7 @@
 // dirty range and the very next order walks the new ground. A refused cast,
 // at the start or at the end, spends nothing and writes no height.
 //
-// The spells so far all change the ground:
+// Spells change the ground or strike a follower:
 //
 //   Land Bridge  raises a strip along the great circle between two points,
 //                one of them by default where she stands
@@ -42,6 +42,7 @@
 //   Flatten      pulls a disc to the height at its centre: a hut pad
 //   Swamp        drops a disc to sea level, so it is water; anyone caught on
 //                it is set down on the nearest dry node and stops
+//   Lightning    strikes the nearest living follower to the aim point
 
 namespace inkulous {
 
@@ -57,8 +58,9 @@ enum class Spell : std::int32_t {
   kBlast = 1,
   kFlatten = 2,
   kSwamp = 3,
+  kLightning = 4,
 };
-constexpr std::int32_t kSpellCount = 4;
+constexpr std::int32_t kSpellCount = 5;
 
 inline bool valid_spell(std::int32_t spell) { return spell >= 0 && spell < kSpellCount; }
 
@@ -90,6 +92,8 @@ constexpr SpellRules kSpellRules[kSpellCount] = {
     // Swamp: a bog a few cells across, wide enough that a route has to go
     // round rather than cut across a corner of it.
     {250.0, 0.3, 0.12, 1.5, 5.0},
+    // Lightning: a small target area and one warrior-strength strike.
+    {200.0, 0.3, 0.04, 1.0, 4.0},
 };
 
 inline const SpellRules& spell_rules(Spell spell) {
@@ -110,6 +114,7 @@ constexpr double kBlastHeight = 0.02;
 // more than any height on the planet, so everything but the very rim lands
 // on the target exactly.
 constexpr double kSpellFlattenRate = 1.0;
+constexpr double kLightningDamage = kRoleStats[static_cast<std::int32_t>(Role::kWarrior)].damage_per_second;
 
 // Why a spell will or will not go ahead, or how a cast ended. Values cross
 // the ABI as ints.
@@ -220,10 +225,14 @@ class Shamans {
   // How `tribe`'s most recent cast ended. All zeros before the first.
   CastEnd last_end(std::int32_t tribe) const;
 
-  // The match: over once a shaman has been killed and at most one tribe's
-  // shaman still stands. The winner is that tribe, or -1 while the match goes
-  // on — or when the last two fell on the same step. Reincarnation is not in
-  // yet, so a shaman's death is final.
+  // Reincarnation delay in fixed steps, or 0 for permanent death. Configure
+  // before the match starts. A pending return reports its remaining steps;
+  // -1 means no return is pending.
+  void set_reincarnation_steps(std::int32_t steps);
+  std::int32_t return_steps(std::int32_t tribe) const;
+
+  // The core match is over when all shamans are down and none can return.
+  // Scenario victories are evaluated separately.
   bool match_over() const;
   std::int32_t winner() const;
 
@@ -272,7 +281,7 @@ class Shamans {
   // in from `shaman_at`. False if a direction is degenerate.
   bool resolve(Spell spell, const double* shaman_at, const SpellTarget& in, SpellTarget& out) const;
   // Writes the spell. Only after judge() said kOk.
-  void apply(Spell spell, const SpellTarget& target);
+  void apply(Spell spell, const double* shaman_at, const SpellTarget& target);
   // Ends `tribe`'s cast as `result` and clears her flag.
   void end(std::int32_t tribe, SpellResult result);
 
@@ -284,6 +293,8 @@ class Shamans {
   bool shore_near(const double dir[3], double out[3]) const;
   // Whether anyone stands within `angle` of `centre`.
   bool anyone_within(const double centre[3], double angle) const;
+  // Nearest living follower in the target disc, ties broken by follower id.
+  std::int32_t lightning_target(const double centre[3], const double* shaman_at, double angle) const;
   void count_population();
 
   // Lays a bridge's stamps on the terrain, in order, from `a` to `b`.
@@ -300,6 +311,11 @@ class Shamans {
   std::array<std::array<double, kSpellCount>, kMaxTribes> cooldowns_{};
   // Per tribe and spell: 0 unlocked, kSpellNever, or a population to reach.
   std::array<std::array<std::int32_t, kSpellCount>, kMaxTribes> unlock_{};
+  std::int32_t reincarnation_steps_ = 0;
+  std::array<std::array<double, 3>, kMaxTribes> homes_{};
+  std::array<bool, kMaxTribes> started_{};
+  std::array<bool, kMaxTribes> down_seen_{};
+  std::array<std::int32_t, kMaxTribes> returns_{{-1, -1, -1, -1}};
   std::vector<float> stamps_;
 };
 

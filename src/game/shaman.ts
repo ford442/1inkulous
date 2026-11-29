@@ -37,6 +37,7 @@ export const SPELL_KEYS: Readonly<Record<Spell, string>> = {
   [Spell.blast]: 'KeyX',
   [Spell.flatten]: 'KeyV',
   [Spell.swamp]: 'KeyM',
+  [Spell.lightning]: 'KeyG',
 }
 const CANCEL_KEYS = ['Escape', 'KeyB', 'KeyT']
 
@@ -45,6 +46,7 @@ export const SPELL_NAMES: Readonly<Record<Spell, string>> = {
   [Spell.blast]: 'Blast',
   [Spell.flatten]: 'Flatten',
   [Spell.swamp]: 'Swamp',
+  [Spell.lightning]: 'Lightning',
 }
 
 /** The key's letter, for the HUD: 'KeyX' -> 'X'. */
@@ -97,6 +99,8 @@ export type Shaman = {
   readonly tribe: number
   /** Her follower id right now, or -1. Ids shift as others go into huts. */
   readonly id: number
+  readonly fallen: boolean
+  readonly returnSteps: number
   readonly mana: number
   readonly manaMax: number
   /** Mana gained per second at the tribe's current size. */
@@ -197,6 +201,12 @@ export function createShaman(planet: Planet, simulation: SimulationClient): Sham
     get id() {
       return simulation.shamanId(tribe)
     },
+    get fallen() {
+      return simulation.shamanFallen(tribe)
+    },
+    get returnSteps() {
+      return simulation.shamanReturnSteps(tribe)
+    },
     get mana() {
       return simulation.mana(tribe)
     },
@@ -230,6 +240,10 @@ export function createShaman(planet: Planet, simulation: SimulationClient): Sham
     update(deltaMs: number, input: InputSnapshot, view: ShamanViewContext) {
       const consumed = new Set<PointerClick>()
       const pointer = input.pointer
+
+      if (simulation.shamanFallen(tribe)) {
+        aiming = null
+      }
 
       noticeMs -= deltaMs
       if (noticeMs <= 0) {
@@ -334,7 +348,9 @@ export function spellProblem(spell: Spell, result: SpellResult, cost: number): s
           ? 'click to blast the ground'
           : spell === Spell.flatten
             ? 'click to level a pad'
-            : 'click to sink the ground'
+            : spell === Spell.swamp
+              ? 'click to sink the ground'
+              : 'click to strike a follower'
     case SpellResult.noShaman:
       return 'the tribe has no shaman'
     case SpellResult.outOfRange:
@@ -352,7 +368,9 @@ export function spellProblem(spell: Spell, result: SpellResult, cost: number): s
         ? 'that is level already'
         : spell === Spell.swamp
           ? 'that is water already'
-          : 'nothing there to blast'
+          : spell === Spell.lightning
+            ? 'no follower there to strike'
+            : 'nothing there to blast'
     case SpellResult.wet:
       return 'that is under water'
     case SpellResult.cancelled:
@@ -374,7 +392,9 @@ export function castEnding(spell: Spell, result: SpellResult, cost: number): str
         ? 'the ground bursts up'
         : spell === Spell.flatten
           ? 'the ground lies level'
-          : 'the ground sinks into swamp'
+          : spell === Spell.swamp
+            ? 'the ground sinks into swamp'
+            : 'lightning strikes'
   }
   if (result === SpellResult.cancelled) {
     return `${name} cancelled`

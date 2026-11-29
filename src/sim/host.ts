@@ -104,6 +104,7 @@ export function serveCore(port: HostPort): void {
       header[at + T.population] = sim.population(tribe)
       header[at + T.shamanId] = sim.shamanId(tribe)
       header[at + T.fallen] = sim.shamanFallen(tribe) ? 1 : 0
+      header[at + T.returnSteps] = sim.shamanReturnSteps(tribe)
       header[at + T.aiEnabled] = sim.aiEnabled(tribe) ? 1 : 0
       header[at + T.aiLastAction] = sim.aiLastAction(tribe)
       header[at + T.aiActions] = sim.aiActions(tribe)

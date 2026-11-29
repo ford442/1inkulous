@@ -114,6 +114,7 @@ const SPELL_IDS: Readonly<Record<SpellKey, Spell>> = {
   blast: Spell.blast,
   flatten: Spell.flatten,
   swamp: Spell.swamp,
+  lightning: Spell.lightning,
 }
 
 // --- vectors ------------------------------------------------------------------
@@ -555,6 +556,7 @@ function populate(
   })
 
   // 7. Stores, spells and minds.
+  simulation.setReincarnationSteps(scenario.rules?.reincarnationSteps ?? 0)
   scenario.tribes.forEach((tribe) => {
     simulation.setWood(tribe.tribe, tribe.wood ?? 0)
     simulation.setMana(tribe.tribe, tribe.mana ?? 0)

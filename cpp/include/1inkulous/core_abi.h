@@ -369,7 +369,7 @@ double core_tree_chop_seconds(void);
 // through the follower calls. Mana is one number per tribe (0..3), filled
 // every fixed step by the tribe's population.
 //
-// Spells are ids (0 Land Bridge, 1 Blast, 2 Flatten, 3 Swamp; mirrors
+// Spells are ids (0 Land Bridge, 1 Blast, 2 Flatten, 3 Swamp, 4 Lightning; mirrors
 // inkulous::Spell) on one path: core_spell_check says whether one would go
 // ahead, core_spell_cast starts it. A cast takes the spell's cast time, during
 // which the shaman stands still with kFlagCasting set; a move order, another
@@ -460,14 +460,18 @@ double core_land_bridge_height(void);
 
 // --- the match and the tribes the core plays ----------------------------
 //
-// A shaman killed by warriors is gone for good. Her tribe has fallen: its
-// people are stopped and deselected, and no order call moves them again. The
-// match is over once a shaman has fallen and at most one still stands.
+// A fallen shaman's people are stopped and deselected and cannot take orders
+// until she returns. The core's match is over when all started shamans are
+// down and none has a pending return.
 
-// 1 once `tribe`'s shaman has been killed this match.
+// 1 while `tribe`'s shaman is down.
 int core_shaman_fallen(int tribe);
-// 1 once the match is decided; and the tribe whose shaman is left standing,
-// or -1 while it goes on (or if the last two fell together).
+// Configure the return delay in fixed steps; 0 makes death permanent.
+void core_shaman_set_reincarnation_steps(int steps);
+// Remaining steps until return, or -1 if there is no pending return.
+int core_shaman_return_steps(int tribe);
+// 1 when all started shamans are down and none has a pending return.
+// The core reports no winner (-1); scenario victory is decided separately.
 int core_match_over(void);
 int core_match_winner(void);
 

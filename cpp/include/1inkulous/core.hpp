@@ -93,6 +93,7 @@ class Simulation {
   Stockpile& stores() { return stores_; }
   TribeAi& ai() { return ai_; }
   MatchRandom& random() { return random_; }
+  const StepEvents& events() const { return events_; }
 
   // Seeds the match's generator. Call it once as the match starts, before
   // anything that draws from it (the forest).
@@ -133,6 +134,7 @@ class Simulation {
   std::int64_t step_count_ = 0;
   std::vector<Checkpoint> checkpoints_;
   MatchRandom random_;
+  StepEvents events_;
 
   NavGrid nav_;
   Terrain terrain_;

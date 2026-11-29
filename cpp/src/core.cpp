@@ -31,6 +31,7 @@ int core_version() { return kVersion; }
 Simulation::Simulation(double step_ms) : step_ms_(step_ms > 0.0 ? step_ms : kDefaultStepMs) {
   terrain_.attach(&nav_);
   followers_.set_grid(&nav_);
+  followers_.set_events(&events_);
   huts_.attach(&nav_, &followers_, &stores_);
   trees_.attach(&nav_, &followers_, &stores_);
   shamans_.attach(&nav_, &terrain_, &followers_, &huts_);
@@ -88,6 +89,7 @@ std::int32_t Simulation::run_steps(std::int32_t count) {
 void Simulation::step_once() {
   const double dt_seconds = step_ms_ / 1000.0;
   ++step_count_;
+  events_.begin();
   // Before anyone moves: the pose each follower is drawn from towards the one
   // this step leaves.
   followers_.mark_step();
@@ -103,6 +105,7 @@ void Simulation::step_once() {
   // After everything, so a tribe's AI decides on the world this step left:
   // a hut that has just gone up, a cast that has just landed.
   ai_.step(dt_seconds);
+  events_.end();
 
   if (step_count_ % kCheckpointEverySteps == 0 &&
       checkpoints_.size() < static_cast<std::size_t>(kMaxCheckpoints)) {
@@ -111,6 +114,7 @@ void Simulation::step_once() {
 }
 
 void Simulation::clear_world() {
+  events_.clear();
   // Huts first: they give their footprints back to the grid.
   huts_.clear();
   trees_.clear();
@@ -121,6 +125,7 @@ void Simulation::clear_world() {
 }
 
 void Simulation::reset() {
+  events_.clear();
   accumulator_ms_ = 0.0;
   step_count_ = 0;
   checkpoints_.clear();

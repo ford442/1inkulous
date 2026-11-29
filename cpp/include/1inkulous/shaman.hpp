@@ -281,7 +281,8 @@ class Shamans {
   // in from `shaman_at`. False if a direction is degenerate.
   bool resolve(Spell spell, const double* shaman_at, const SpellTarget& in, SpellTarget& out) const;
   // Writes the spell. Only after judge() said kOk.
-  void apply(Spell spell, const double* shaman_at, const SpellTarget& target);
+  void apply(Spell spell, std::int32_t tribe, std::int32_t shaman,
+             const double* shaman_at, const SpellTarget& target);
   // Ends `tribe`'s cast as `result` and clears her flag.
   void end(std::int32_t tribe, SpellResult result);
 

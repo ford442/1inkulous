@@ -18,6 +18,10 @@ extern "C" {
 // Encoded as MAJOR * 10000 + MINOR * 100 + PATCH.
 int core_version(void);
 
+// Latest completed step's packed events: 12 floats per event, at most 64.
+int core_event_count(void);
+const float* core_events(void);
+
 // Pointer to a static NUL-terminated version string, e.g. "0.1.0". Read it on
 // the JS side with UTF8ToString.
 const char* core_version_text(void);

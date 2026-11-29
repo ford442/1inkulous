@@ -1,5 +1,5 @@
 import type { InputSnapshot, PointerClick } from '../input/input'
-import type { Simulation } from '../sim/simulation'
+import type { SimEvent, Simulation } from '../sim/simulation'
 import { createCamera, type Camera } from './camera'
 import { createFollowers, type Followers } from './followers'
 import { createGameEvents, type GameEvent } from './gameEvents'
@@ -30,6 +30,8 @@ export type Game = {
   readonly match: Match
   /** The world as built: its scenario, every tribe's home, and the explicit copy the editor works on. */
   readonly world: World
+  /** Events from the latest completed simulation step (not a backlog). */
+  readonly stepEvents: SimEvent[]
   /**
    * Builds `scenario` again on the same planet, everything but the ground
    * cleared and laid out afresh: the editor, after every change. The match
@@ -143,6 +145,9 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
     get world() {
       return world
     },
+    get stepEvents() {
+      return simulation.stepEvents
+    },
     rebuild(next: Scenario) {
       const populated = rebuildWorld(simulation, terrain, next, buildOptions)
       world = { ...world, ...populated, scenario: next }
@@ -150,7 +155,7 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
       decided = false
       // Whatever the old world landed or said is not this one's.
       spellEvents.poll()
-      gameEvents.poll()
+      gameEvents.reset()
       landings = []
       events = []
     },

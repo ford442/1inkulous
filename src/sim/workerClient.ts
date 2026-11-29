@@ -3,6 +3,8 @@ import type { AiAction } from './ai'
 import { HutKind, HutSite } from './hutSite'
 import {
   H,
+  decodeStepEvents,
+  EVENT_FLOATS,
   HUT_META,
   MAX_TRIBES,
   stateDigest,
@@ -289,6 +291,9 @@ export function connectWorkerSimulation(
       },
       get stepCount() {
         return header(H.stepCount)
+      },
+      get stepEvents() {
+        return decodeStepEvents(floatsAt(shape.events, header(H.eventCount) * EVENT_FLOATS), header(H.stepCount))
       },
       get elapsedMs() {
         return header(H.elapsedMs)

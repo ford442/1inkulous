@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "1inkulous/events.hpp"
 #include "1inkulous/nav.hpp"
 #include "1inkulous/state_hash.hpp"
 #include "1inkulous/tribes.hpp"
@@ -83,6 +84,16 @@ struct RoleStats {
 // Health everyone starts with, whatever the role.
 constexpr double kFollowerHealth = 100.0;
 
+enum class DamageKind : std::int32_t { kMelee = 0, kSpell = 1, kBuilding = 2 };
+
+struct Damage {
+  std::int32_t target = -1;
+  std::int32_t source_tribe = -1;
+  std::int32_t source_id = -1;
+  DamageKind kind = DamageKind::kMelee;
+  double amount = 0.0;
+};
+
 constexpr RoleStats kRoleStats[kRoleCount] = {
     // Brave.
     {1.0, 0.0, 0.0},
@@ -111,6 +122,10 @@ constexpr std::int32_t kMaxFollowers = 1024;
 
 class FollowerSet {
  public:
+  void set_events(StepEvents* events) { events_ = events; }
+  StepEvents* events() const { return events_; }
+  // Applies simultaneous damage; deaths are removed on the next fight pass.
+  void apply_damage(const std::vector<Damage>& damage);
   // The grid is not owned; it must outlive the set.
   void set_grid(NavGrid* grid) { grid_ = grid; }
 
@@ -273,6 +288,7 @@ class FollowerSet {
     std::uint32_t orders = 0;
     Role role = Role::kBrave;
     double health = kFollowerHealth;
+    Damage fatal_damage;
 
     // Node nearest `dir`, followed as the follower moves.
     std::int32_t node = -1;
@@ -416,6 +432,7 @@ class FollowerSet {
   void for_each_near(std::int32_t id, double reach, Visit&& visit) const;
 
   NavGrid* grid_ = nullptr;
+  StepEvents* events_ = nullptr;
   std::vector<Follower> followers_;
   std::vector<float> instances_;
   double speed_ = kDefaultFollowerSpeed;
@@ -438,6 +455,7 @@ class FollowerSet {
   std::vector<std::int32_t> claim_order_;
   // fight: health each follower loses this step, by id.
   std::vector<double> damage_scratch_;
+  std::vector<Damage> blows_;
   std::uint32_t flood_generation_ = 0;
   // See fallen().
   std::array<bool, kMaxTribes> fallen_{};

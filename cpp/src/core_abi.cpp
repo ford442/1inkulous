@@ -63,6 +63,12 @@ extern "C" {
 
 INKULOUS_EXPORT int core_version(void) { return inkulous::core_version(); }
 
+INKULOUS_EXPORT int core_event_count(void) { return simulation().events().count(); }
+
+INKULOUS_EXPORT const float* core_events(void) {
+  return reinterpret_cast<const float*>(simulation().events().data());
+}
+
 INKULOUS_EXPORT const char* core_version_text(void) { return inkulous::core_version_string(); }
 
 INKULOUS_EXPORT void core_init(double step_ms) { simulation().set_step_ms(step_ms); }

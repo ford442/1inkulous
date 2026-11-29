@@ -4,7 +4,8 @@
 // gains state that decides what it does next, add it below.
 //
 // Left out on purpose: render instance buffers and the followers' previous
-// pose (drawing only), search and neighbour scratch (rebuilt before use),
+// pose, fatal damage attribution and step events (views only), search and
+// neighbour scratch (rebuilt before use),
 // terrain dirty ranges (bookkeeping for the mesh copy) and the clock's
 // accumulator (wall time, not simulated time).
 

@@ -15,6 +15,9 @@ export type Ptr = number
 export type CoreExports = {
   /** Encoded as MAJOR * 10000 + MINOR * 100 + PATCH. */
   _core_version: () => number
+  /** Latest completed step's packed events: 12 floats per event, at most 64. */
+  _core_event_count: () => number
+  _core_events: () => Ptr
   /**
    * Pointer to a static NUL-terminated version string, e.g. "0.1.0". Read it on
    * the JS side with UTF8ToString.
@@ -500,8 +503,8 @@ export type CoreExports = {
   /** Remaining steps until return, or -1 if there is no pending return. */
   _core_shaman_return_steps: (tribe: number) => number
   /**
-   * 1 once the match is decided; and the tribe whose shaman is left standing,
-   * or -1 while it goes on (or if the last two fell together).
+   * 1 when all started shamans are down and none has a pending return.
+   * The core reports no winner (-1); scenario victory is decided separately.
    */
   _core_match_over: () => number
   _core_match_winner: () => number

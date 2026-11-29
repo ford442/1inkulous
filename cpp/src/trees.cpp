@@ -321,6 +321,11 @@ void TreeSet::step(double dt_seconds) {
         if (stores_ != nullptr) {
           stores_->add_wood(followers_->tribe(f), kWoodPerTree);
         }
+        if (followers_->events() != nullptr) {
+          StepEvent event = make_event(EventType::kTreeFelled, followers_->tribe(f), tree.dir);
+          event.amount = static_cast<float>(kWoodPerTree);
+          followers_->events()->add(event);
+        }
         remove(id);
       }
       continue;

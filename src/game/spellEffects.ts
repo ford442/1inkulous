@@ -1,15 +1,12 @@
 import type { Vec3 } from '../engine/math'
-import type { SpellCast, SpellEnd } from '../sim/simulation'
+import type { SimEvent, SpellCast, SpellEnd } from '../sim/simulation'
 import { type Spell, SpellResult } from '../sim/spell'
 
 /**
  * Spells landing, as events the renderer can turn into effects.
  *
- * The core reports a cast two ways: the one a tribe has under way (where, how
- * wide) and a counter that goes up each time one ends, with how it ended. A
- * spell that landed is the second ticking over with `ok`; where it landed is
- * the last thing the first said before it cleared. So each tribe's cast is
- * remembered while it lasts, and handed on when its end comes in.
+ * The core's step events carry the exact target and radius. Legacy mock sources
+ * without step events use cast state and end counters instead.
  */
 export type SpellLanding = {
   readonly spell: Spell
@@ -22,6 +19,8 @@ export type SpellLanding = {
 
 /** The slice of the simulation this reads; a worker's client or the core itself. */
 export type SpellEventSource = {
+  readonly stepCount?: number
+  readonly stepEvents?: readonly SimEvent[]
   spellCasting: (tribe: number) => SpellCast | null
   lastSpellEnd: (tribe: number) => SpellEnd
 }
@@ -37,12 +36,22 @@ export function createSpellEvents(
 ): SpellEvents {
   const seen = new Map<number, number>()
   const underway = new Map<number, SpellCast>()
+  let lastStep = source.stepCount
   for (const tribe of tribes) {
     seen.set(tribe, source.lastSpellEnd(tribe).count)
   }
 
   return {
     poll() {
+      if (source.stepEvents !== undefined) {
+        if (source.stepCount !== undefined && source.stepCount === lastStep) return []
+        lastStep = source.stepCount
+        return source.stepEvents
+          .filter((event) => event.type === 'spellLanded')
+          .map((event) => ({
+            spell: event.kind as Spell, tribe: event.tribe, target: event.dir, radius: event.amount,
+          }))
+      }
       const landed: SpellLanding[] = []
       for (const tribe of tribes) {
         // The end first: a cast that ended this frame and a new one already

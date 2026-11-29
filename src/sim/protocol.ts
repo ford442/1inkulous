@@ -1,5 +1,5 @@
 import type { StampedCommand } from './replay'
-import type { Simulation } from './simulation'
+import type { SimEvent, SimEventType, Simulation } from './simulation'
 import { SPELLS } from './spell'
 
 /**
@@ -132,6 +132,37 @@ export const MAX_TREES = 512
 export const MAX_TRIBES = 4
 export const SPELL_COUNT = SPELLS.length
 export const HUT_KIND_COUNT = 2
+/** Mirrors kMaxStepEvents in cpp/include/1inkulous/events.hpp. */
+export const MAX_STEP_EVENTS = 64
+export const EVENT_FLOATS = 12
+const EVENT_TYPES: readonly SimEventType[] = ['death', 'birth', 'treeFelled', 'spellLanded', 'hutPlaced', 'warriorTrained']
+
+/** Decode the packed core ABI or a snapshot copy, without retaining its backing memory. */
+export function decodeStepEvents(data: Float32Array, step: number): SimEvent[] {
+  if (data.length % EVENT_FLOATS !== 0) throw new RangeError('Incomplete step event')
+  const events: SimEvent[] = []
+  for (let at = 0; at < data.length; at += EVENT_FLOATS) {
+    const type = EVENT_TYPES[data[at]! - 1]
+    if (!type) throw new RangeError(`Unknown step event type ${data[at]}`)
+    events.push({
+      type, step, tribe: data[at + 1]!, sourceTribe: data[at + 2]!, sourceId: data[at + 3]!,
+      kind: data[at + 4]!, role: data[at + 5]!, shaman: data[at + 6]! !== 0,
+      dir: [data[at + 7]!, data[at + 8]!, data[at + 9]!],
+      amount: data[at + 10]!, value: data[at + 11]!,
+    })
+  }
+  return events
+}
+
+/** Inverse of the core event ABI, used for worker snapshots. */
+export function encodeStepEvents(events: readonly SimEvent[], out: Float32Array, offset: number): void {
+  for (const [index, event] of events.entries()) {
+    out.set([
+      EVENT_TYPES.indexOf(event.type) + 1, event.tribe, event.sourceTribe, event.sourceId,
+      event.kind, event.role, event.shaman ? 1 : 0, ...event.dir, event.amount, event.value,
+    ], offset + index * EVENT_FLOATS)
+  }
+}
 
 /** Header slots, as Float64 indices. */
 export const H = {
@@ -166,7 +197,8 @@ export const H = {
   /** The newest state-hash checkpoint: its step (0 before the first) and hash. */
   checkpointStep: 19,
   checkpointHash: 20,
-  tribes: 21,
+  eventCount: 21,
+  tribes: 22,
 } as const
 
 /** Per-tribe fields, offsets inside one tribe's block. */
@@ -213,6 +245,7 @@ export type SnapshotLayout = {
   readonly trees: number
   readonly heights: number
   readonly hutMeta: number
+  readonly events: number
   readonly bytes: number
 }
 
@@ -234,6 +267,7 @@ export function snapshotLayout(
   const trees = take(MAX_TREES * treeFloats)
   const heights = take(nodeCount)
   const hutMeta = take(MAX_HUTS * HUT_META.size)
+  const events = take(MAX_STEP_EVENTS * EVENT_FLOATS)
   return {
     nodeCount,
     followerFloats,
@@ -245,6 +279,7 @@ export function snapshotLayout(
     trees,
     heights,
     hutMeta,
+    events,
     // Rounded up to 8 so a slot can sit in an array of them.
     bytes: Math.ceil((at * 4) / 8) * 8,
   }

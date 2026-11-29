@@ -8,21 +8,16 @@ import { createSpellEvents, type SpellEventSource, type SpellLanding } from './s
  * Things that happened in the world, as events the renderer and the speakers
  * can react to — the same channel the spell particles ride (`spellEffects.ts`).
  *
- * The core does not push events. It keeps state and the game reads it, and
- * works out what changed since the last look. That keeps events out of the
- * snapshots the worker publishes (and so out of the determinism hash and the
- * replays): an event here is a *view* of the simulation, never part of it.
+ * Authoritative deaths, fellings, huts and landings come from core step
+ * events. Chop blows and cast starts are still derived from state for audio.
+ * Mock sources without step events retain the legacy derivation.
  *
- * - **chop** — a blow landed on a tree: its chop progress crossed one of
- *   `CHOP_BLOWS` marks. **treeFelled** — a tree that was well into being chopped
- *   is gone.
- * - **hutBuilt** — a hut appeared. Huts go up whole, so this is also when
- *   building completes.
+ * - **chop** — progress crossed a `CHOP_BLOWS` mark; **treeFelled** — the
+ *   core reported a tree felled.
+ * - **hutBuilt** — the core reported a hut placed.
  * - **spellCast** — a shaman began a cast, aimed at a place; **spellLanded** —
  *   it landed there (the same landing the particles are made from).
- * - **death** — someone's people got fewer. The core takes the dead out of its
- *   follower list, so the spot is found by comparing this frame's followers
- *   with the last's: whoever is no longer in line.
+ * - **death** — the core reported a death at its direction.
  *
  * Each has a world position (null for a death whose place could not be told),
  * in the same planet-centred units the instance buffers use.
@@ -74,6 +69,8 @@ export type GameEventSource = SpellEventSource & {
 export type GameEvents = {
   /** What happened since the last poll, oldest first. */
   poll: () => GameEvent[]
+  /** Start a new baseline after rebuilding the world. */
+  reset: () => void
 }
 
 /** A position's identity for something that never walks: its direction, to a hair. */
@@ -136,6 +133,7 @@ export function createGameEvents(
   // Trees and huts do not move, so they are remembered by place.
   const trees = new Map<string, { progress: number; position: Vec3 }>()
   const huts = new Set<string>()
+  const startingHuts = new Set<string>()
   const casting = new Map<number, SpellCast | null>()
   const population = new Map<number, number>()
   let followers: Placed[] = []
@@ -163,23 +161,30 @@ export function createGameEvents(
     return out
   }
 
-  // The world as it starts is not news: remember it, say nothing.
-  for (const [key, tree] of readTrees()) {
-    trees.set(key, tree)
-  }
-  {
+  let lastStep = source.stepCount
+  const reset = () => {
+    trees.clear()
+    huts.clear()
+    startingHuts.clear()
+    for (const [key, tree] of readTrees()) {
+      trees.set(key, tree)
+    }
     const data = source.hutInstances()
     const stride = source.hutInstanceFloats
     for (let at = 0; at + stride <= data.length; at += stride) {
-      huts.add(placeKey(data[at]!, data[at + 1]!, data[at + 2]!))
+      const key = placeKey(data[at]!, data[at + 1]!, data[at + 2]!)
+      huts.add(key)
+      startingHuts.add(key)
     }
+    for (const tribe of tribes) {
+      casting.set(tribe, source.spellCasting(tribe))
+      population.set(tribe, source.population(tribe))
+    }
+    followers = readFollowers()
+    lastStep = source.stepCount
   }
-  for (const tribe of tribes) {
-    casting.set(tribe, source.spellCasting(tribe))
-    population.set(tribe, source.population(tribe))
-  }
-  followers = readFollowers()
-  let lastStep = source.stepCount
+  // The world as it starts is not news: remember it, say nothing.
+  reset()
 
   const onSphere = (direction: Vec3): Vec3 => [
     direction[0] * planetRadius,
@@ -188,6 +193,7 @@ export function createGameEvents(
   ]
 
   return {
+    reset,
     poll() {
       if (source.stepCount !== undefined && source.stepCount === lastStep) {
         return []
@@ -205,7 +211,7 @@ export function createGameEvents(
         }
       }
       for (const [key, tree] of trees) {
-        if (!now.has(key) && tree.progress >= FELLED_PROGRESS) {
+        if (source.stepEvents === undefined && !now.has(key) && tree.progress >= FELLED_PROGRESS) {
           events.push({ type: 'treeFelled', position: tree.position })
         }
       }
@@ -222,7 +228,7 @@ export function createGameEvents(
         for (let at = 0; at + stride <= data.length; at += stride) {
           const key = placeKey(data[at]!, data[at + 1]!, data[at + 2]!)
           seen.add(key)
-          if (!huts.has(key)) {
+          if (source.stepEvents === undefined && !huts.has(key)) {
             events.push({
               type: 'hutBuilt',
               position: [data[at]!, data[at + 1]!, data[at + 2]!],
@@ -257,7 +263,7 @@ export function createGameEvents(
         const count = source.population(tribe)
         const drop = (population.get(tribe) ?? count) - count
         population.set(tribe, count)
-        if (drop <= 0) {
+        if (source.stepEvents !== undefined || drop <= 0) {
           continue
         }
         missing ??= removedFollowers(followers, nowFollowers)
@@ -268,6 +274,24 @@ export function createGameEvents(
         }
       }
       followers = nowFollowers
+
+      if (source.stepEvents !== undefined) {
+        for (const event of source.stepEvents) {
+          if (event.type === 'death') {
+            events.push({ type: 'death', position: onSphere(event.dir), tribe: event.tribe })
+          } else if (event.type === 'treeFelled') {
+            events.push({ type: 'treeFelled', position: onSphere(event.dir) })
+          } else if (event.type === 'hutPlaced') {
+            const key = placeKey(...event.dir)
+            // Setup placements can be queued until the first step. They are
+            // already part of the world seen at construction, not new sounds.
+            if (!startingHuts.has(key) || !huts.has(key)) {
+              events.push({ type: 'hutBuilt', position: onSphere(event.dir), tribe: event.tribe, kind: event.kind as HutKind })
+            }
+          }
+        }
+      }
+      startingHuts.clear()
 
       return events
     },

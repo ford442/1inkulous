@@ -259,6 +259,11 @@ std::int32_t HutSet::place(double x,
   hut.reach = ring + kFollowerSpacing * 1.5 / radius;
 
   huts_.push_back(std::move(hut));
+  if (followers_ != nullptr && followers_->events() != nullptr) {
+    StepEvent event = make_event(EventType::kHutPlaced, tribe, huts_.back().dir);
+    event.kind = static_cast<float>(kind);
+    followers_->events()->add(event);
+  }
   mark(huts_.back(), true);
   if (followers_ != nullptr) {
     followers_->step_off_blocked();
@@ -491,6 +496,9 @@ void HutSet::breed(double dt_seconds) {
         hut.breeding = 1.0;
         break;
       }
+      if (followers_->events() != nullptr) {
+        followers_->events()->add(make_event(EventType::kBirth, hut.tribe, step_out));
+      }
       hut.breeding -= 1.0;
       changed = true;
     }
@@ -522,6 +530,11 @@ void HutSet::train(double dt_seconds) {
       continue;
     }
     followers_->set_role(warrior, Role::kWarrior);
+    if (followers_->events() != nullptr) {
+      StepEvent event = make_event(EventType::kWarriorTrained, hut.tribe, step_out);
+      event.role = static_cast<float>(Role::kWarrior);
+      followers_->events()->add(event);
+    }
     hut.occupants -= 1;
     hut.training = 0.0;
     changed = true;

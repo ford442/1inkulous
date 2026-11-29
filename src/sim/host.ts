@@ -1,11 +1,13 @@
 import {
   applyCommand,
   createTripleBuffer,
+  encodeStepEvents,
   H,
   HUT_KIND_COUNT,
   HUT_META,
   MAX_FOLLOWERS,
   MAX_HUTS,
+  MAX_STEP_EVENTS,
   MAX_TREES,
   MAX_TRIBES,
   snapshotLayout,
@@ -77,6 +79,10 @@ export function serveCore(port: HostPort): void {
     header[H.treeCount] = trees
     header[H.matchOver] = sim.matchOver ? 1 : 0
     header[H.matchWinner] = sim.matchWinner
+    const events = sim.stepEvents
+    if (events.length > MAX_STEP_EVENTS) throw new RangeError('Too many step events for a snapshot')
+    header[H.eventCount] = events.length
+    encodeStepEvents(events, floats, shape.events)
 
     const dirty = sim.takeTerrainDirty()
     if (dirty) {

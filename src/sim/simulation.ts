@@ -4,6 +4,7 @@ import { HutKind, type HutSite } from './hutSite'
 import type { Spell, SpellResult } from './spell'
 import type { Role } from './role'
 import type { AiAction, AiWeights } from './ai'
+import { decodeStepEvents, EVENT_FLOATS } from './protocol'
 
 /**
  * The JS side of the WASM boundary.
@@ -130,6 +131,25 @@ export type SpellEnd = {
   readonly result: SpellResult
 }
 
+export type SimEventType = 'death' | 'birth' | 'treeFelled' | 'spellLanded' | 'hutPlaced' | 'warriorTrained'
+
+/** An event in the latest completed simulation step. Direction is a unit vector. */
+export type SimEvent = {
+  readonly type: SimEventType
+  readonly step: number
+  readonly tribe: number
+  readonly sourceTribe: number
+  readonly sourceId: number
+  /** Damage kind, spell id, or hut kind, according to type. */
+  readonly kind: number
+  readonly role: number
+  readonly shaman: boolean
+  readonly dir: Vec3
+  /** Wood for a tree, angular radius for a spell. */
+  readonly amount: number
+  readonly value: number
+}
+
 export type Simulation = {
   /** Core version reported by the module, e.g. "0.2.0". */
   readonly version: string
@@ -137,6 +157,8 @@ export type Simulation = {
   readonly stepMs: number
   /** Fixed steps run since load. */
   readonly stepCount: number
+  /** Events in the latest completed step, not a queue of earlier steps. */
+  readonly stepEvents: SimEvent[]
   /** Simulated time in milliseconds — whole steps only. */
   readonly elapsedMs: number
   /**
@@ -512,6 +534,11 @@ export async function createSimulation(
     },
     get stepCount() {
       return module._core_step_count()
+    },
+    get stepEvents() {
+      const count = module._core_event_count()
+      const at = module._core_events() / Float32Array.BYTES_PER_ELEMENT
+      return decodeStepEvents(module.HEAPF32.subarray(at, at + count * EVENT_FLOATS), module._core_step_count())
     },
     get elapsedMs() {
       return module._core_elapsed_ms()

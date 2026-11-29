@@ -412,7 +412,8 @@ CastEnd Shamans::last_end(std::int32_t tribe) const {
   return valid_tribe(tribe) ? ends_[static_cast<std::size_t>(tribe)] : CastEnd{};
 }
 
-void Shamans::apply(Spell spell, const double* shaman_at, const SpellTarget& target) {
+void Shamans::apply(Spell spell, std::int32_t tribe, std::int32_t shaman,
+                    const double* shaman_at, const SpellTarget& target) {
   const double angle = spell_angle(spell);
   switch (spell) {
     case Spell::kLandBridge: {
@@ -441,7 +442,8 @@ void Shamans::apply(Spell spell, const double* shaman_at, const SpellTarget& tar
     case Spell::kLightning: {
       const std::int32_t victim = lightning_target(target.at, shaman_at, angle);
       if (victim >= 0) {
-        followers_->set_health(victim, followers_->health(victim) - kLightningDamage);
+        followers_->apply_damage({{victim, tribe, shaman, DamageKind::kSpell,
+                                   std::min(followers_->health(victim), kLightningDamage)}});
       }
       break;
     }
@@ -615,7 +617,13 @@ void Shamans::step(double dt_seconds) {
       mana_[t] -= spell_rules(cast.spell).cost;
       cooldowns_[t][static_cast<std::size_t>(cast.spell)] =
           spell_rules(cast.spell).cooldown_seconds;
-      apply(cast.spell, at, cast.target);
+      apply(cast.spell, tribe, shaman, at, cast.target);
+      if (followers_->events() != nullptr) {
+        StepEvent event = make_event(EventType::kSpellLanded, tribe, cast.target.at);
+        event.kind = static_cast<float>(cast.spell);
+        event.amount = static_cast<float>(spell_angle(cast.spell));
+        followers_->events()->add(event);
+      }
     }
     end(tribe, result);
   }

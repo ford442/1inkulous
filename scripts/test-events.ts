@@ -14,14 +14,18 @@
  *
  * Run: npm run test:events   (after npm run build:wasm)
  */
-import { createGame, type Game } from '../src/game/game.ts'
+import type { Game } from '../src/game/game.ts'
 import { openingWorld } from './worlds.ts'
-import type { GameEvent } from '../src/game/gameEvents.ts'
+import { createGameEvents, type GameEvent, type GameEventSource } from '../src/game/gameEvents.ts'
+import { createSpellEvents } from '../src/game/spellEffects.ts'
 import type { InputSnapshot } from '../src/input/input.ts'
-import { createSimulationHandle } from '../src/sim/handle.ts'
-import { serveCore, type HostPort } from '../src/sim/host.ts'
-import { createSimulation, HutKind, HutSite, Spell, SpellResult } from '../src/sim/simulation.ts'
+import { HutKind, HutSite } from '../src/sim/hutSite.ts'
+import { Spell, SpellResult } from '../src/sim/spell.ts'
+import { Role } from '../src/sim/role.ts'
+import { createTripleBuffer, decodeStepEvents, encodeStepEvents, EVENT_FLOATS, H, snapshotLayout, tripleBufferReader, tripleBufferWriter, viewSnapshot } from '../src/sim/protocol.ts'
+import type { SimEvent } from '../src/sim/simulation.ts'
 import type { ClientPort, WorkerSimulation } from '../src/sim/workerClient.ts'
+import type { HostPort } from '../src/sim/host.ts'
 import { CANVAS_ASPECT } from '../src/viewport.ts'
 
 const failures: string[] = []
@@ -55,14 +59,22 @@ const idle: InputSnapshot = {
 type Vec = [number, number, number]
 const STEP = 50
 const FLAG_SHAMAN = 4
+// DamageKind in cpp/include/1inkulous/followers.hpp.
+const DAMAGE_MELEE = 0
+const DAMAGE_SPELL = 1
 const dist = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!)
 const unit = (v: Vec): Vec => {
   const l = Math.hypot(...v)
   return [v[0] / l, v[1] / l, v[2] / l]
 }
 
-async function scenarios(onWorker: boolean) {
-  const label = onWorker ? 'worker' : 'in-process'
+async function scenarios(transport: 'core' | 'shared' | 'transfer') {
+  const { createGame } = await import('../src/game/game.ts')
+  const { createSimulationHandle } = await import('../src/sim/handle.ts')
+  const { serveCore } = await import('../src/sim/host.ts')
+  const { createSimulation } = await import('../src/sim/simulation.ts')
+  const onWorker = transport !== 'core'
+  const label = transport
   console.log(`\n--- the core ${onWorker ? 'behind a worker' : 'in-process'}`)
 
   const core = await createSimulation()
@@ -72,12 +84,13 @@ async function scenarios(onWorker: boolean) {
   let worker: WorkerSimulation | null = null
   if (onWorker) {
     serveCore(channel.port2 as unknown as HostPort)
-    worker = await handle.moveToWorker(channel.port1 as unknown as ClientPort, { clock: 'manual', shared: false })
+    worker = await handle.moveToWorker(channel.port1 as unknown as ClientPort, { clock: 'manual', shared: transport === 'shared' })
   }
   const sim = handle.current
   const tribe = game.match.playerTribe
 
   const seen: GameEvent[] = []
+  const seenStepEvents: { event: SimEvent; snapshotStep: number }[] = []
   /** Runs `ms` of game time a step at a time, as frames would, collecting what the game reports. */
   const pump = async (ms: number) => {
     for (let t = 0; t < ms; t += STEP) {
@@ -88,6 +101,7 @@ async function scenarios(onWorker: boolean) {
       } else {
         sim.tick(STEP)
       }
+      seenStepEvents.push(...sim.stepEvents.map((event) => ({ event, snapshotStep: sim.stepCount })))
       game.update(16, idle, CANVAS_ASPECT)
       seen.push(...game.takeEvents())
     }
@@ -240,6 +254,7 @@ async function scenarios(onWorker: boolean) {
     await sim.setFollowerHealth(victim.id, 20)
     await pump(100)
     const before = seen.length
+    const beforeStep = seenStepEvents.length
     const result = await sim.castSpell(Spell.lightning, tribe, target)
     check(`${label}: lightning begins`, result === SpellResult.ok, `result ${result}`)
     await pump(sim.spellRules[Spell.lightning]!.castSeconds * 1000 + 500)
@@ -248,6 +263,11 @@ async function scenarios(onWorker: boolean) {
     check(`${label}: lightning lands once`, landed.length === 1 && landed[0]!.spell === Spell.lightning)
     check(`${label}: lightning produces one ordinary death event`, deaths.length === 1 && deaths[0]!.tribe === tribe &&
       deaths[0]!.position !== null && dist(deaths[0]!.position, victim.at) < 0.06)
+    const lightningDeaths = seenStepEvents.slice(beforeStep).filter(({ event }) => event.type === 'death' && event.tribe === tribe)
+    check(`${label}: lightning death carries spell damage source and step`, lightningDeaths.length === 1 &&
+      lightningDeaths[0]!.event.kind === DAMAGE_SPELL && lightningDeaths[0]!.event.sourceTribe === tribe &&
+      lightningDeaths[0]!.event.sourceId === shamanId && lightningDeaths[0]!.event.role === Role.brave &&
+      lightningDeaths[0]!.event.step === lightningDeaths[0]!.snapshotStep, JSON.stringify(lightningDeaths))
     check(`${label}: lightning cooldown reaches the snapshot`, sim.spellCooldown(tribe, Spell.lightning) > 0)
   }
 
@@ -256,8 +276,150 @@ async function scenarios(onWorker: boolean) {
   channel.port2.close()
 }
 
-await scenarios(false)
-await scenarios(true)
+async function compareSnapshots(shared: boolean) {
+  const { createGame } = await import('../src/game/game.ts')
+  const { createSimulationHandle } = await import('../src/sim/handle.ts')
+  const { serveCore } = await import('../src/sim/host.ts')
+  const { createSimulation } = await import('../src/sim/simulation.ts')
+  const { playCommands } = await import('../src/sim/replay.ts')
+  const label = shared ? 'shared' : 'transfer'
+  const shadow = await createSimulation()
+  const handle = createSimulationHandle(shadow)
+  const game = createGame(handle.simulation, { scenario: openingWorld(), seed: 1 })
+  const reference = await createSimulation()
+  playCommands(reference, handle.log)
+  const channel = new MessageChannel()
+  serveCore(channel.port2 as unknown as HostPort)
+  const worker = await handle.moveToWorker(channel.port1 as unknown as ClientPort, { clock: 'manual', shared })
+  check(`${label}: requested snapshot transport`, worker.transport === label)
+  const data = reference.followerInstances()
+  const stride = reference.followerInstanceFloats
+  let victim = -1
+  for (let id = 0; id * stride < data.length; id += 1) {
+    if (Math.round(data[id * stride + 6]!) === game.match.playerTribe &&
+        (Math.round(data[id * stride + 7]!) & FLAG_SHAMAN) === 0) {
+      victim = id
+      break
+    }
+  }
+  check(`${label}: reference has a victim`, victim >= 0)
+  if (victim >= 0) {
+    reference.setFollowerHealth(victim, 0)
+    worker.setFollowerHealth(victim, 0)
+    await worker.flush()
+    reference.tick(STEP)
+    worker.advance(STEP)
+    await worker.flush()
+    worker.tick(0)
+    const expected = reference.stepEvents
+    const actual = worker.stepEvents
+    check(`${label}: death metadata matches core`, expected.some((event) => event.type === 'death') &&
+      JSON.stringify(actual) === JSON.stringify(expected), JSON.stringify(actual))
+    check(`${label}: game exposes the same latest events`, JSON.stringify(game.stepEvents) === JSON.stringify(actual))
+    worker.clearFollowerSelection()
+    await worker.flush()
+    worker.tick(0)
+    check(`${label}: same-step command publication retains events`, JSON.stringify(worker.stepEvents) === JSON.stringify(expected))
+    reference.tick(STEP)
+    worker.advance(STEP)
+    await worker.flush()
+    worker.tick(0)
+    check(`${label}: next step replaces the events`, JSON.stringify(worker.stepEvents) === JSON.stringify(reference.stepEvents) &&
+      !worker.stepEvents.some((event) => event.type === 'death'))
+  }
+  // Isolate a real melee kill from the opening world's AI and other followers.
+  reference.clearWorld()
+  worker.clearWorld()
+  await worker.flush()
+  const spot = game.match.playerHome!
+  const attacker = reference.spawnFollower(spot, 1)
+  const target = reference.spawnFollower(spot, 0)
+  const workerAttacker = await worker.spawnFollower(spot, 1)
+  const workerTarget = await worker.spawnFollower(spot, 0)
+  check(`${label}: both cores spawn the same combatants`, attacker >= 0 && target >= 0 &&
+    attacker === workerAttacker && target === workerTarget)
+  if (attacker >= 0 && target >= 0 && attacker === workerAttacker && target === workerTarget) {
+    reference.setFollowerRole(attacker, Role.warrior)
+    await worker.setFollowerRole(attacker, Role.warrior)
+    reference.setFollowerHealth(target, 1)
+    worker.setFollowerHealth(target, 1)
+    await worker.flush()
+    let found: SimEvent | undefined
+    let equal = true
+    let eventStep = -1
+    for (let i = 0; i < 40 && !found; i += 1) {
+      reference.tick(STEP)
+      worker.advance(STEP)
+      await worker.flush()
+      worker.tick(0)
+      equal &&= JSON.stringify(worker.stepEvents) === JSON.stringify(reference.stepEvents)
+      found = worker.stepEvents.find((event) => event.type === 'death')
+      eventStep = worker.stepCount
+    }
+    check(`${label}: warrior kill matches core with source and victim metadata`, equal && found !== undefined &&
+      found.tribe === 0 && found.sourceTribe === 1 && found.sourceId === attacker &&
+      found.kind === DAMAGE_MELEE && found.role === Role.brave && !found.shaman && found.step === eventStep,
+      JSON.stringify(found))
+  }
+  worker.dispose()
+  channel.port1.close()
+  channel.port2.close()
+}
+
+// Exercise the codec and consumers independently of the real-core scenarios.
+{
+  const types = ['death', 'birth', 'treeFelled', 'spellLanded', 'hutPlaced', 'warriorTrained'] as const
+  const expected: SimEvent[] = types.map((type, i) => ({
+    type, step: 42, tribe: i % 4, sourceTribe: 3, sourceId: 17, kind: i,
+    role: 1, shaman: i === 0, dir: [0, 0, 1], amount: 0.25, value: 9,
+  }))
+  const layout = snapshotLayout(1, 8, 9, 8)
+  const checkSlot = (buffer: ArrayBufferLike, name: string) => {
+    const { header, floats } = viewSnapshot(buffer, layout)
+    header[H.stepCount] = 42
+    header[H.eventCount] = expected.length
+    encodeStepEvents(expected, floats, layout.events)
+    const actual = decodeStepEvents(floats.subarray(layout.events, layout.events + header[H.eventCount]! * EVENT_FLOATS), header[H.stepCount]!)
+    check(`${name}: all event fields survive`, JSON.stringify(actual) === JSON.stringify(expected))
+  }
+  checkSlot(new ArrayBuffer(layout.bytes), 'transfer layout')
+  const shared = createTripleBuffer(layout.bytes)
+  const writer = tripleBufferWriter(shared)
+  const reader = tripleBufferReader(shared)
+  checkSlot(writer.slot, 'shared layout')
+  writer.publish()
+  check('shared event slot can be acquired', reader.acquire() &&
+    decodeStepEvents(viewSnapshot(reader.slot, layout).floats.subarray(layout.events, layout.events + expected.length * EVENT_FLOATS), 42).length === expected.length)
+
+  let step = 0
+  let current: SimEvent[] = []
+  const source: GameEventSource = {
+    get stepCount() { return step },
+    get stepEvents() { return current },
+    treeInstances: () => new Float32Array(), treeInstanceFloats: 8,
+    hutInstances: () => new Float32Array(), hutInstanceFloats: 9,
+    followerInstances: () => new Float32Array(), followerInstanceFloats: 8,
+    population: () => 0, spellCasting: () => null,
+    lastSpellEnd: () => ({ count: 0, spell: Spell.blast, result: SpellResult.ok }),
+  }
+  const gameEvents = createGameEvents(source, { tribes: [0, 1, 2, 3], planetRadius: 2 })
+  const spellEvents = createSpellEvents(source, [0, 1, 2, 3])
+  step = 42
+  current = expected
+  const heard = gameEvents.poll()
+  const landed = spellEvents.poll()
+  check('core events drive game sounds without state changes',
+    ['death', 'treeFelled', 'hutBuilt', 'spellLanded'].every((type) => heard.filter((event) => event.type === type).length === 1))
+  check('spell landing uses event metadata', landed.length === 1 && landed[0]!.spell === expected[3]!.kind &&
+    landed[0]!.tribe === expected[3]!.tribe && landed[0]!.radius === expected[3]!.amount)
+  check('same step is not emitted twice', gameEvents.poll().length === 0 && spellEvents.poll().length === 0)
+}
+
+await compareSnapshots(false)
+await compareSnapshots(true)
+await scenarios('core')
+await scenarios('transfer')
+await scenarios('shared')
 
 if (failures.length > 0) {
   console.error(`\n${failures.length} event check(s) failed`)

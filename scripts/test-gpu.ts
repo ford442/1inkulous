@@ -216,16 +216,15 @@ check('and copes with a loss that has no message',
 
 // --- optional features: what is asked for, and what the game does without ---
 
-const ALL = ['timestamp-query', 'shader-f16', 'float32-filterable']
+const ALL = ['timestamp-query', 'shader-f16']
 {
   const none = planFeatures([])
   check('an adapter with no optional features is asked for none, and every path is off',
-    none.requiredFeatures.length === 0 && !none.enabled.timestampQuery && !none.enabled.shaderF16 &&
-      !none.enabled.float32Filterable)
-  const all = planFeatures([...ALL, 'texture-compression-bc', 'subgroups'])
-  check('an adapter with all three gets all three, and nothing else it happens to have',
-    all.requiredFeatures.length === 3 && ALL.every((name) => all.requiredFeatures.includes(name as never)) &&
-      all.enabled.timestampQuery && all.enabled.shaderF16 && all.enabled.float32Filterable,
+    none.requiredFeatures.length === 0 && !none.enabled.timestampQuery && !none.enabled.shaderF16)
+  const all = planFeatures([...ALL, 'float32-filterable', 'texture-compression-bc', 'subgroups'])
+  check('an adapter gets only the supported features the renderer uses',
+    all.requiredFeatures.length === 2 && ALL.every((name) => all.requiredFeatures.includes(name as never)) &&
+      all.enabled.timestampQuery && all.enabled.shaderF16,
     all.requiredFeatures.join(', '))
   const some = planFeatures(['timestamp-query'])
   check('a feature the adapter lacks is never requested',
@@ -235,7 +234,7 @@ const ALL = ['timestamp-query', 'shader-f16', 'float32-filterable']
     !withheld.enabled.timestampQuery && withheld.enabled.shaderF16 &&
       !withheld.requiredFeatures.includes('timestamp-query'))
   check('?features=none withholds every optional feature',
-    withheldFeatures('none').length === 3 && planFeatures(ALL, withheldFeatures('none')).requiredFeatures.length === 0)
+    withheldFeatures('none').length === 2 && planFeatures(ALL, withheldFeatures('none')).requiredFeatures.length === 0)
   check('?features=-shader-f16 withholds just that one, and ignores what it does not know',
     withheldFeatures('-shader-f16,-made-up,timestamp-query').join() === 'shader-f16')
   check('no ?features= withholds nothing', withheldFeatures(null).length === 0 && withheldFeatures('').length === 0)
@@ -314,6 +313,30 @@ for (const [name, code] of composedShaders) {
     curves === (name === 'composite.wgsl' ? 1 : 0), `${curves}`)
   const frames = code.match(/struct Frame \{/g)?.length ?? 0
   check(`${name} declares the frame at most once`, frames <= 1, `${frames}`)
+  check(`${name} does not redeclare legacy Uniforms`,
+    !/\bstruct\s+Uniforms\b/.test(withoutComments(code)))
+}
+for (const name of ['planet', 'follower', 'hut', 'tree']) {
+  const source = withoutComments(read(`src/engine/shaders/${name}.wgsl`))
+  const code = withoutComments(composedShaders.get(`${name}.wgsl`) ?? '')
+  check(`${name} uses the shared frame and lighting`,
+    !/\bstruct\s+Frame\b/.test(source) &&
+      (code.match(/\bstruct\s+Frame\s*\{/g)?.length ?? 0) === 1 &&
+      /#include\s+"lib\/lighting\.wgsl"/.test(source) && /\bfn\s+litSurface\s*\(/.test(code))
+}
+check('water leaves positive terrain dry',
+  /if\s*\(\s*input\.ground\s*>\s*0\.0\s*\)\s*\{\s*discard\s*;/.test(
+    withoutComments(composedShaders.get('water.wgsl') ?? ''),
+  ))
+{
+  const mesh = createPlanetMesh({ resolution: 24, radius: 1 })
+  const lengths = Array.from({ length: mesh.vertexCount }, (_, v) => {
+    const i = v * VERTEX_FLOATS
+    return Math.hypot(mesh.vertexData[i]!, mesh.vertexData[i + 1]!, mesh.vertexData[i + 2]!)
+  })
+  check('sea-level vertex roundoff fits the water shader tolerance',
+    lengths.every((length) => Math.abs(length - mesh.radius) <= mesh.radius * 0.0000002) &&
+      /abs\(height\)\s*<=\s*frame\.params\.x\s*\*\s*0\.0000002/.test(composedShaders.get('water.wgsl') ?? ''))
 }
 
 // The frame block's floats, from the struct itself: what FRAME_FLOATS must match.
@@ -557,6 +580,7 @@ check('depth is depth32float with reversed Z: cleared to 0, tested greater',
 
 const configure = withoutComments(context)
 check('the canvas is opaque', /alphaMode:\s*'opaque'/.test(configure) && !/premultiplied/.test(configure))
+check('the canvas explicitly uses sRGB', /colorSpace:\s*'srgb'/.test(configure))
 check('the canvas context gets no tone mapping of its own',
   !/toneMapping/.test(configure) && !/toneMapping/.test(withoutComments(renderer)))
 check('optional features are requested only from the plan',

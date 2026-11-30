@@ -39,6 +39,7 @@ jobs:
           actions-cache-folder: emsdk-cache
 
       - run: npm ci
+      - run: npx playwright install --with-deps chromium
       - run: npm run build:wasm
       # Every `test:*` script in package.json, so a new one is picked up without
       # touching this file. Includes `test:lint` (ESLint over src/ and scripts/)

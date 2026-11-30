@@ -25,6 +25,7 @@
     "test:abi": "node scripts/test-abi.mjs",
     "test:core": "node scripts/test-core.mjs",
     "test:gpu": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-gpu.ts",
+    "test:shaders": "node scripts/check-webgpu.mjs --shaders-only",
     "test:select": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-rubber-band.ts",
     "test:huts": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-huts.ts",
     "test:shaman": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-shaman.ts",
@@ -46,6 +47,7 @@
     "@webgpu/types": "^0.1.71",
     "eslint": "^10.15.0",
     "globals": "^17.14.0",
+    "playwright": "^1.65.1",
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.74.0",
     "vite": "^8.1.1"

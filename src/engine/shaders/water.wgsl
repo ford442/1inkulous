@@ -3,11 +3,8 @@
 // planet vertex it is built on, so the shoreline follows every edit the brush
 // or a spell makes, with no buffer of its own to keep in step.
 //
-// The planet's water is flat at sea level, so the depth that matters is how far
-// the ground under a point of the sea rises towards the surface: zero in open
-// water, climbing through the waterline at the coast. Interpolated across the
-// coastal triangles it gives the shallows and a band of foam exactly where
-// Swamp or Flatten has just put a new shore.
+// The core's waterline is ground height zero. The shell is lifted slightly to
+// separate it from the flat sea bed, but positive ground is still dry land.
 
 #include "lib/lighting.wgsl"
 
@@ -30,7 +27,11 @@ fn vs_main(
   var output: VertexOutput;
   output.clipPosition = frame.viewProj * vec4f(surface, 1.0);
   output.worldPosition = surface;
-  output.ground = (length(position) - frame.params.x) / max(frame.params.y, 1e-5);
+  // Positions are f32, so a vertex exactly at sea level can round to either
+  // side of zero when its length is reconstructed.
+  let height = length(position) - frame.params.x;
+  let ground = select(height, 0.0, abs(height) <= frame.params.x * 0.0000002);
+  output.ground = ground / max(frame.params.y, 1e-5);
   return output;
 }
 
@@ -47,6 +48,9 @@ fn swell(p: vec3f, t: f32) -> vec3f {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4f {
+  if (input.ground > 0.0) {
+    discard;
+  }
   let up = normalize(input.worldPosition);
   let t = frame.sunColor.w;
   let tilt = swell(input.worldPosition, t);

@@ -84,6 +84,7 @@ emcc -v   # confirm
 | `npm run test:replay` | Determinism: the opening world, both tribes on the AI, 10,000 steps on ragged frame times, replayed twice to the same state hash and every checkpoint; another seed, a nudged order and a late one are each caught; the checked-in recording still plays to its hash; no `Math.random` in `src/sim` or `src/game`. `-- file.replay.json` plays a saved replay instead; `-- --record` re-records the checked-in one |
 | `npm run test:interpolation` | Followers drawn between steps: at 144 Hz on a 30 Hz core a walker moves the same distance every frame (and would stutter without it), the previous pose is the one the step began from, someone set down is not slid, and the shader and renderer source say the same |
 | `npm run test:gpu` | Drawing-buffer sizing, limit and feature planning, GPU error reporting and loss messages, GPU timings, WGSL `#include`/`#ifdef`, the frame and particle layouts shader and CPU share, the particle ring, reversed Z, the shadow box, the sun, spell landings, and what the renderer's source must keep true |
+| `npm run test:shaders` | Compile every composed shader in headless WebGPU, including the f16 variant when available; requires Playwright's Chromium (`npx playwright install chromium`) |
 | `npm run test:assets` | The asset path with no browser: the glTF reader on plain, quantised and meshopt-compressed files (one of them the real optimiser's output), node transforms, every refusal; a model made into a follower, and the procedural pawn written out and read back as itself; the manager's progress, caching, optional versus required, cancelling and index; the loading bar's numbers |
 | `npm run test:audio` | Sound with no speaker: settings and `localStorage` (hostile storage included), the listener's geometry, the events the world raises (chops, huts, casts, deaths) and which sound each makes, and the engine driven against a stand-in `AudioContext` that refuses what the real one refuses — mute and volume restored on load, voices capped, samples over synthesis |
 | `npm run test:events` | The sound events against the real game, with the core in-process and behind a worker: a follower killed, a tree planted and chopped down (six blows, one felling), a hut raised, a Blast cast — each reported once, where it happened, and the opening seconds quiet. The worker run is what proves the events survive the snapshot proxy |
@@ -263,16 +264,15 @@ How it is put together:
     (`gpu 1.84ms (compute 0.02 · shadow 0.31 · scene 1.32 · post 0.19)`).
     Without it the line says `gpu n/a` rather than showing a CPU number.
   - `shader-f16`: particles stored at half precision, 32 bytes instead of 48.
-  - `float32-filterable`: requested for a later pass that filters a float
-    texture; nothing reads one filtered yet.
 
   `?features=none` (or `?features=-timestamp-query,-shader-f16`) withholds
   them, to run the paths an adapter without them takes.
 - **Depth.** Reversed Z into `depth32float`: near is 1, far is 0, so the
   float's precision lands where perspective needs it and the planet's limb
   does not fight with the sea at any zoom.
-- **Canvas.** Opaque: the canvas is the whole frame. Its own tone mapping is
-  left alone; the composite's exposure curve is the one.
+- **Canvas.** Opaque and explicitly sRGB: the composite writes display-referred
+  values into the non-sRGB format. Canvas tone mapping is left alone; the
+  composite's exposure curve is the one.
 - **Resolution.** The canvas is laid out at 1024x768 CSS pixels and its drawing
   buffer follows `devicePixelRatio`, capped at 2: 2048x1536 on a 2x display. It
   is checked every frame, so zooming the page or moving the window to another
@@ -318,8 +318,9 @@ the check renders with `offscreen: true`, which draws the final pass into a
 texture of its own that `capture()` reads back; everything before that is the
 game's own path. And SwiftShader has no `shader-f16`, so the half-precision
 particle path is checked only by `test:gpu`'s layout and `#ifdef` checks, not
-compiled. It needs Playwright with Chromium, which the repo does not install;
-without it the script says so and exits 2, and it is not in `npm test`.
+compiled on that adapter. Install Chromium with `npx playwright install chromium`.
+The full rendering check is not in `npm test`; `test:shaders` compiles every
+shader entry module in headless WebGPU, and is included in `npm test`.
 
 ## Assets and audio
 

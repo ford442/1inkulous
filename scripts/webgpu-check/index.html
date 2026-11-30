@@ -8,6 +8,12 @@
     <!-- Sized like the game's canvas; the renderer draws offscreen, so it is never presented. -->
     <canvas id="game-canvas" width="1024" height="768"></canvas>
     <div id="hud" hidden></div>
-    <script type="module" src="./check.ts"></script>
+    <script type="module">
+      if (new URLSearchParams(location.search).has('shaders-only')) {
+        import('./shaders.ts')
+      } else {
+        import('./check.ts')
+      }
+    </script>
   </body>
 </html>

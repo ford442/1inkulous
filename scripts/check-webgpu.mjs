@@ -8,10 +8,8 @@
  * optional feature the adapter has, once with `?features=none`, the path an
  * adapter without them takes.
  *
- * Needs the core built (`npm run build:wasm`) and Playwright with Chromium,
- * which this repo does not install: it is found on NODE_PATH or a global
- * install. Without it the check says so and exits 2, so a machine that cannot
- * run it is never mistaken for one where it passed.
+ * Needs the core built (`npm run build:wasm`) and Playwright's Chromium
+ * (`npx playwright install chromium`).
  *
  * Frames are written as PNGs to the directory given as the first argument
  * (default: webgpu-check-out/).
@@ -23,13 +21,14 @@ import { deflateSync } from 'node:zlib'
 import { createServer } from 'vite'
 
 const root = resolve(import.meta.dirname, '..')
-const outDir = resolve(process.argv[2] ?? join(root, 'webgpu-check-out'))
+const shadersOnly = process.argv.includes('--shaders-only')
+const outDir = resolve(process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? join(root, 'webgpu-check-out'))
 
 let chromium
 try {
   ;({ chromium } = createRequire(import.meta.url)('playwright'))
 } catch {
-  console.error('check:webgpu needs Playwright with Chromium (not a dependency of this repo).')
+  console.error('check:webgpu needs Playwright with Chromium.')
   process.exit(2)
 }
 
@@ -43,7 +42,7 @@ const ARGS = [
   '--autoplay-policy=no-user-gesture-required',
 ]
 
-const VARIANTS = [
+const VARIANTS = shadersOnly ? [{ name: 'shaders', query: '?shaders-only' }] : [
   { name: 'all-features', query: '' },
   { name: 'no-features', query: '?features=none' },
   // The follower swap: a loaded model must draw (the optimiser-made copy of the
@@ -93,7 +92,7 @@ const server = await createServer({ root, logLevel: 'error', server: { port: 0 }
 await server.listen()
 const { port } = server.httpServer.address()
 const browser = await chromium.launch({ args: ARGS })
-mkdirSync(outDir, { recursive: true })
+if (!shadersOnly) mkdirSync(outDir, { recursive: true })
 
 /**
  * Pixels in `region` whose colour differs by more than `threshold` in any
@@ -170,7 +169,7 @@ try {
   const base = closeups.get('all-features')
   const fixture = closeups.get('loaded-fixture')
   const box = closeups.get('loaded-box')
-  if (base && fixture && box) {
+  if (!shadersOnly && base && fixture && box) {
     // Measured here, in the village: the loaded pawn differs from the procedural
     // one by next to nothing (what 16-bit positions and 8-bit normals cannot
     // hold: 0 pixels past the threshold, 11 levels at most), the box by thousands.
@@ -188,7 +187,7 @@ try {
       console.error(`FAIL a loaded box should visibly replace the pawn: only ${boxDiff} pixels differ`)
       failed = true
     }
-  } else {
+  } else if (!shadersOnly) {
     console.error('FAIL the follower-swap variants did not each produce a close-up')
     failed = true
   }

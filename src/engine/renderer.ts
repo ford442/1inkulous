@@ -485,7 +485,6 @@ export async function createRenderer(
   const featureList = [
     features.timestampQuery && 'GPU timing',
     features.shaderF16 && 'f16 particles',
-    features.float32Filterable && 'float32-filterable',
   ].filter(Boolean)
 
   return {

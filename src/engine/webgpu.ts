@@ -15,16 +15,13 @@ export type WebGpuContext = {
  *
  * - `timestamp-query`: GPU time per pass, for the perf line in the HUD.
  * - `shader-f16`: particles stored at half precision (32 bytes, not 48).
- * - `float32-filterable`: requested so float textures can be filtered when a
- *   later pass needs it; nothing reads one filtered yet.
  */
-export const OPTIONAL_FEATURES = ['timestamp-query', 'shader-f16', 'float32-filterable'] as const
+export const OPTIONAL_FEATURES = ['timestamp-query', 'shader-f16'] as const
 export type OptionalFeature = (typeof OPTIONAL_FEATURES)[number]
 
 export type GpuFeatures = {
   readonly timestampQuery: boolean
   readonly shaderF16: boolean
-  readonly float32Filterable: boolean
 }
 
 export type FeaturePlan = {
@@ -53,7 +50,6 @@ export function planFeatures(
     enabled: {
       timestampQuery: on('timestamp-query'),
       shaderF16: on('shader-f16'),
-      float32Filterable: on('float32-filterable'),
     },
   }
 }
@@ -324,6 +320,9 @@ export async function initWebGpu(
     // The canvas is the whole frame: the page behind it never shows through,
     // and nothing it composites needs an alpha channel.
     alphaMode: 'opaque',
+    // composite fs_main writes display-referred values into the non-sRGB
+    // canvas format. Do not apply a second sRGB encoding after its exposure.
+    colorSpace: 'srgb',
     // `toneMapping` stays unset on purpose. The frame is drawn linear and the
     // composite pass applies the one exposure curve (1 - exp(-1.35 * color));
     // anything the canvas added on top would be a second curve over the first.

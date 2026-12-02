@@ -70,6 +70,47 @@ TEST_CASE("two runs of the same match end in the same world") {
   CHECK(first == second);
 }
 
+TEST_CASE("state_hash on a fixed seed is a fixed value") {
+  // A path, a sculpt, a hut and a spell, on one seed. The pinned hash is the
+  // native oracle for that sequence: two runs agree, and a moved float fails
+  // here as well as in the opening replay.
+  const auto play = [] {
+    World world;
+    world.sim.seed_match(0xC0FFEEu);
+    const Vec3 home = {0.0, 0.0, 1.0};
+    REQUIRE(world.sim.shamans().spawn(home[0], home[1], home[2], 0) >= 0);
+    world.sim.shamans().set_mana(0, 1000.0);
+    REQUIRE(world.sim.followers().spawn(home[0], home[1], home[2], 0) >= 0);
+
+    const Vec3 pad = step_towards(home, {0.0, 1.0, 0.0}, 0.35);
+    REQUIRE(world.sim.huts().place(pad[0], pad[1], pad[2], 0.0, 1.0, 0.0, 0,
+                                   inkulous::HutKind::kDwelling) >= 0);
+
+    const Vec3 raised = step_towards(home, {-1.0, 0.0, 0.0}, 0.55);
+    REQUIRE_FALSE(world.sim.terrain().sculpt(raised.data(), 0.2, 0.01).empty());
+
+    world.sim.followers().set_selected(1, true);
+    const Vec3 goal = step_towards(home, {0.0, -1.0, 0.0}, 0.45);
+    REQUIRE(world.sim.followers().order_move_selected(goal[0], goal[1], goal[2]) == 1);
+
+    const Vec3 aim = step_towards(home, {1.0, 0.0, 0.0}, 0.12);
+    inkulous::SpellTarget target;
+    target.at[0] = aim[0];
+    target.at[1] = aim[1];
+    target.at[2] = aim[2];
+    REQUIRE(world.sim.shamans().cast(inkulous::Spell::kBlast, 0, target) ==
+            inkulous::SpellResult::kOk);
+    world.run_until(8.0, [&] { return world.sim.shamans().casting(0) == -1; });
+    REQUIRE(world.sim.shamans().last_end(0).result == inkulous::SpellResult::kOk);
+    world.run(1.0);
+    return world.sim.state_hash();
+  };
+
+  const std::uint32_t hash = play();
+  CHECK(play() == hash);
+  CHECK(hash == 0xBF8A2CD1u);
+}
+
 TEST_CASE("the frame rate does not change the world") {
   auto run_at = [](double frame_ms) {
     World world;

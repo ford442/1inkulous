@@ -27,7 +27,8 @@ dist-ssr
 emsdk/
 
 # Generated WebAssembly core (build with `npm run build:wasm`).
-# src/wasm/core.d.ts is hand-written and tracked.
+# src/wasm/core.d.ts is the hand-written runtime half. core-abi.d.ts and
+# core-limits.ts are generated from the C++ headers and tracked.
 cpp/build-wasm
 cpp/build-wasm-debug
 

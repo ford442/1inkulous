@@ -14,7 +14,7 @@
 // Run: npm run test:abi
 
 import { readFileSync } from 'node:fs'
-import { GENERATED, HEADER, parseHeader, read, render } from './abi-header.mjs'
+import { GENERATED, HEADER, LIMITS, parseCeilings, parseHeader, read, render, renderLimits } from './abi-header.mjs'
 
 const SHIMS = 'cpp/src/core_abi.cpp'
 
@@ -39,6 +39,28 @@ const problems = []
 const onDisk = readFileSync(new URL(`../${GENERATED}`, import.meta.url), 'utf8')
 if (onDisk !== render(functions)) {
   problems.push(`${GENERATED} is not what ${HEADER} produces: run \`npm run gen:abi\``)
+}
+
+const limitsOnDisk = readFileSync(new URL(`../${LIMITS}`, import.meta.url), 'utf8')
+if (limitsOnDisk !== renderLimits()) {
+  problems.push(`${LIMITS} is not what the C++ ceilings produce: run \`npm run gen:abi\``)
+}
+
+// The numbers live in the generated module. A second `= 1024` (and its twins)
+// would be a copy that can drift from the header again.
+const handCopy =
+  /\b(MAX_FOLLOWERS|MAX_HUTS|MAX_TREES|MAX_TRIBES|MAX_STEP_EVENTS|MAX_FOLLOWER_INSTANCES|MAX_HUT_INSTANCES|MAX_TREE_INSTANCES)\s*=\s*\d+/
+for (const file of [
+  'src/sim/protocol.ts',
+  'src/engine/renderer.ts',
+  'src/world/schema.ts',
+  'src/game/followers.ts',
+  'src/game/trees.ts',
+  'scripts/test-memory.ts',
+]) {
+  if (handCopy.test(read(file))) {
+    problems.push(`${file} hard-codes a ceiling; import it from ${LIMITS}`)
+  }
 }
 
 for (const name of declared) {
@@ -71,4 +93,8 @@ if (problems.length > 0) {
   process.exit(1)
 }
 
-console.log(`ok  ${declared.size} core_* functions: ${HEADER}, ${GENERATED} and ${SHIMS} agree`)
+const ceilings = parseCeilings()
+console.log(
+  `ok  ${declared.size} core_* functions: ${HEADER}, ${GENERATED} and ${SHIMS} agree; ` +
+    `${ceilings.length} ceilings in ${LIMITS}`,
+)

@@ -8,25 +8,34 @@
 //                              produces (what `npm run test:abi` does)
 
 import { readFileSync, writeFileSync } from 'node:fs'
-import { GENERATED, HEADER, render } from './abi-header.mjs'
+import { GENERATED, HEADER, LIMITS, render, renderLimits } from './abi-header.mjs'
 
-const target = new URL(`../${GENERATED}`, import.meta.url)
-const wanted = render()
+const outputs = [
+  { path: GENERATED, wanted: render(), from: HEADER },
+  { path: LIMITS, wanted: renderLimits(), from: 'the C++ ceilings' },
+]
 
-if (process.argv.includes('--check')) {
-  const have = (() => {
-    try {
-      return readFileSync(target, 'utf8')
-    } catch {
-      return null
+const check = process.argv.includes('--check')
+let failed = false
+for (const output of outputs) {
+  const target = new URL(`../${output.path}`, import.meta.url)
+  if (check) {
+    const have = (() => {
+      try {
+        return readFileSync(target, 'utf8')
+      } catch {
+        return null
+      }
+    })()
+    if (have !== output.wanted) {
+      console.error(`${output.path} is out of date with ${output.from}. Run \`npm run gen:abi\`.`)
+      failed = true
+    } else {
+      console.log(`ok  ${output.path} matches ${output.from}`)
     }
-  })()
-  if (have !== wanted) {
-    console.error(`${GENERATED} is out of date with ${HEADER}. Run \`npm run gen:abi\`.`)
-    process.exit(1)
+  } else {
+    writeFileSync(target, output.wanted)
+    console.log(`wrote ${output.path} from ${output.from}`)
   }
-  console.log(`ok  ${GENERATED} matches ${HEADER}`)
-} else {
-  writeFileSync(target, wanted)
-  console.log(`wrote ${GENERATED} from ${HEADER}`)
 }
+if (failed) process.exit(1)

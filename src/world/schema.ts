@@ -1,5 +1,6 @@
 import * as v from 'valibot'
 import { fromBase64, toBase64 } from '../sim/base64'
+import { MAX_FOLLOWERS, MAX_HUTS, MAX_TREES, MAX_TRIBES } from '../wasm/core-limits'
 
 /**
  * The scenario format: a world as data.
@@ -20,12 +21,6 @@ import { fromBase64, toBase64 } from '../sim/base64'
  */
 
 export const SCENARIO_FORMAT = 1
-
-/** Mirror kMaxFollowers, kMaxHuts and kMaxTrees in cpp/include/1inkulous/. */
-const MAX_FOLLOWERS = 1024
-const MAX_HUTS = 256
-const MAX_TREES = 512
-const MAX_TRIBES = 4
 
 /** Welded vertices — nav nodes — on a cube-sphere of `resolution` quads a face edge. */
 export const nodeCountFor = (resolution: number): number => 6 * resolution * resolution + 2

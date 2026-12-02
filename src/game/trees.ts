@@ -2,8 +2,11 @@ import type { Vec3 } from '../engine/math'
 import { screenRay, type Ray, type RayCamera } from '../engine/picking'
 import type { InputSnapshot, PointerClick } from '../input/input'
 import { settle, type SimulationClient } from '../sim/simulation'
+import { MAX_TREES } from '../wasm/core-limits'
 import type { Planet } from './planet'
 import { isSculptModifierIn } from './sculpt'
+
+export { MAX_TREES }
 
 /**
  * Trees — where wood comes from.
@@ -18,9 +21,6 @@ import { isSculptModifierIn } from './sculpt'
 /** Overall height and canopy radius, as fractions of the planet radius. */
 export const TREE_HEIGHT_FRACTION = 0.045
 export const TREE_RADIUS_FRACTION = 0.016
-
-/** Mirrors kMaxTrees in cpp/include/1inkulous/trees.hpp. */
-export const MAX_TREES = 512
 
 /**
  * Two thirds of the room: with a node kept clear round each, the default

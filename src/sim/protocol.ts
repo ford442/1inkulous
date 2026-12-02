@@ -1,3 +1,10 @@
+import {
+  MAX_FOLLOWERS,
+  MAX_HUTS,
+  MAX_STEP_EVENTS,
+  MAX_TREES,
+  MAX_TRIBES,
+} from '../wasm/core-limits'
 import type { StampedCommand } from './replay'
 import type { SimEvent, SimEventType, Simulation } from './simulation'
 import { SPELLS } from './spell'
@@ -125,15 +132,15 @@ export type FromHost =
 
 // --- snapshot layout --------------------------------------------------------
 
-/** Mirror kMaxFollowers, kMaxHuts, kMaxTrees and kMaxTribes in cpp/include/1inkulous/. */
-export const MAX_FOLLOWERS = 1024
-export const MAX_HUTS = 256
-export const MAX_TREES = 512
-export const MAX_TRIBES = 4
+export {
+  MAX_FOLLOWERS,
+  MAX_HUTS,
+  MAX_STEP_EVENTS,
+  MAX_TREES,
+  MAX_TRIBES,
+}
 export const SPELL_COUNT = SPELLS.length
 export const HUT_KIND_COUNT = 2
-/** Mirrors kMaxStepEvents in cpp/include/1inkulous/events.hpp. */
-export const MAX_STEP_EVENTS = 64
 export const EVENT_FLOATS = 12
 const EVENT_TYPES: readonly SimEventType[] = ['death', 'birth', 'treeFelled', 'spellLanded', 'hutPlaced', 'warriorTrained']
 

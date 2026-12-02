@@ -25,7 +25,7 @@ src/world/    worlds as data: the scenario schema, the builder, match rules, AI 
 src/editor/   the in-browser world editor (loaded only with ?editor)
 src/input/    keyboard and pointer capture
 src/sim/      typed bridge across the WebAssembly boundary
-src/wasm/     build output (generated) + the typings: core.d.ts, and core-abi.d.ts generated from core_abi.h
+src/wasm/     build output (generated) + the typings: core.d.ts, core-abi.d.ts from core_abi.h, core-limits.ts from the C++ ceilings
 public/worlds/  the shipped worlds, one scenario file each, and index.json, the campaign
 cpp/          simulation core: fixed-step clock, terrain and world generation, navigation graph, followers, huts, trees, wood, tribe AI
 ```
@@ -57,6 +57,10 @@ emcc -v   # confirm
 ```
 
 ## Build and run
+
+Built and tested with Emscripten **7.0.1**, the release named in `.emsdk-version`.
+CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
+`emcc` is a different one.
 
 | Command | What it does |
 | --- | --- |
@@ -103,9 +107,13 @@ huts` runs just those.
 declared once, in `cpp/include/1inkulous/core_abi.h`; the `_core_*` typings
 (`src/wasm/core-abi.d.ts`, doc comments and all) are generated from it by
 `npm run gen:abi` and checked in, and `core.d.ts` adds only the Emscripten
-runtime half (`HEAPF32` and friends). Edit the header, run `gen:abi`, commit
-both: `npm run test:abi` fails when the generated file is stale, and on a
-declaration `core_abi.cpp` does not export (or an export it does not declare).
+runtime half (`HEAPF32` and friends). The same command emits `core-limits.ts`
+from the constexpr ceilings (`kMaxFollowers`, `kMaxHuts`, `kMaxTrees`,
+`kMaxTribes`, `kMaxStepEvents`) so the snapshot, the renderer and the scenario
+schema size their buffers from the headers. Edit the header, run `gen:abi`,
+commit both: `npm run test:abi` fails when either generated file is stale, when
+a declaration `core_abi.cpp` does not export (or an export it does not declare),
+and when one of those ceilings is copied by hand again.
 
 The Emscripten glue targets `web,worker,node` — the Node environment is what lets
 `npm run test:core` run in CI. That is why a production build prints one

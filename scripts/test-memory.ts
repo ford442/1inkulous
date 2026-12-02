@@ -21,6 +21,7 @@ import { openingWorld } from './worlds.ts'
 import { createPlanet } from '../src/game/planet.ts'
 import { createTerrain } from '../src/game/terrain.ts'
 import { createSimulation, type Simulation } from '../src/sim/simulation.ts'
+import { MAX_FOLLOWERS, MAX_HUTS } from '../src/wasm/core-limits.ts'
 import { coreDir } from './core-dir.mjs'
 import { readMemoryLimitsFile } from './wasm-memory.mjs'
 
@@ -35,10 +36,6 @@ function check(name: string, condition: boolean, detail = ''): void {
   failures.push(message)
   console.error(`FAIL ${message}`)
 }
-
-/** Mirror kMaxFollowers and kMaxHuts in cpp/include/1inkulous/. */
-const MAX_FOLLOWERS = 1024
-const MAX_HUTS = 256
 
 const MB = 1024 * 1024
 const megabytes = (bytes: number) => `${(bytes / MB).toFixed(2)}MB`

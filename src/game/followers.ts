@@ -1,4 +1,5 @@
 import type { Vec3 } from '../engine/math'
+import { MAX_FOLLOWERS } from '../wasm/core-limits'
 import { screenRay, worldToNdc, type Ray, type RayCamera } from '../engine/picking'
 import type { DragRect, InputSnapshot } from '../input/input'
 import { Role, roleOfFlags } from '../sim/role'
@@ -35,8 +36,7 @@ const OFFSET_FLAGS = 7
 export const FOLLOWER_HEIGHT_FRACTION = 0.02
 export const FOLLOWER_RADIUS_FRACTION = 0.008
 
-/** Enough to fill a starting village and then some. Matches kMaxFollowers. */
-const MAX_FOLLOWERS = 1024
+/** Enough to fill a starting village and then some, under the core's ceiling. */
 const DEFAULT_SPAWN_COUNT = 60
 
 /**

@@ -4,8 +4,10 @@
  *
  * The exported C functions — every `_core_*` member — are not written here: they
  * are generated from cpp/include/1inkulous/core_abi.h into ./core-abi.d.ts
- * (`npm run gen:abi`), so the header is the only place the ABI is declared. What
- * this file adds is the Emscripten runtime half of the module.
+ * (`npm run gen:abi`), so the header is the only place the ABI is declared.
+ * The population, hut, tree, tribe and event ceilings are generated the same
+ * way, from the constexpr in those headers, into ./core-limits.ts. What this
+ * file adds is the Emscripten runtime half of the module.
  */
 
 import type { CoreExports } from './core-abi.d.ts'

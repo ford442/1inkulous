@@ -5,8 +5,8 @@ import {
   FOLLOWER_RADIUS_FRACTION,
 } from '../game/followers'
 import { HUT_HEIGHT_RATIO } from '../game/huts'
-import { MAX_TREES } from '../game/trees'
 import { HutSite } from '../sim/hutSite'
+import { MAX_FOLLOWER_INSTANCES, MAX_HUT_INSTANCES, MAX_TREE_INSTANCES } from '../wasm/core-limits'
 import { SpellResult } from '../sim/spell'
 import { CANVAS_ASPECT, drawingBufferSize, effectivePixelRatio } from '../viewport'
 import { createGpuTimer, type GpuTimings } from './gpuTimer'
@@ -54,14 +54,8 @@ import { type DeviceLoss, type GpuFeatures, initWebGpu } from './webgpu'
 const NEAR_PLANE = 0.05
 const FAR_PLANE = 100
 
-/** Mirrors kMaxFollowers in cpp/include/1inkulous/followers.hpp. */
-const MAX_FOLLOWER_INSTANCES = 1024
-
-/** Mirrors kMaxHuts in cpp/include/1inkulous/huts.hpp; one more slot holds the build ghost. */
-const MAX_HUT_INSTANCES = 256
-
-/** Mirrors kMaxTrees in cpp/include/1inkulous/trees.hpp. */
-const MAX_TREE_INSTANCES = MAX_TREES
+/** One more slot than the hut ceiling holds the build ghost. */
+const HUT_INSTANCE_SLOTS = MAX_HUT_INSTANCES + 1
 
 /** One cascade over the whole planet: at 2048 a follower is ~20 texels tall. */
 const SHADOW_SIZE = 2048
@@ -167,7 +161,7 @@ export async function createRenderer(
         game.planet.mesh.vertexData.byteLength,
         game.planet.mesh.indices.byteLength,
         MAX_FOLLOWER_INSTANCES * followerInstanceStride,
-        (MAX_HUT_INSTANCES + 1) * hutInstanceStride,
+        HUT_INSTANCE_SLOTS * hutInstanceStride,
         MAX_TREE_INSTANCES * treeInstanceStride,
       ),
       maxUniformBufferBindingSize: Math.max(FRAME_BYTES, STEP_FLOATS * 4),
@@ -307,7 +301,7 @@ export async function createRenderer(
       { shaderLocation: 6, offset: 28, format: 'float32' },
       { shaderLocation: 7, offset: 32, format: 'float32' },
     ],
-    maxInstances: MAX_HUT_INSTANCES + 1,
+    maxInstances: HUT_INSTANCE_SLOTS,
   })
   // The ghost is see-through, so it is blended and leaves depth alone: the
   // ground and anyone standing on the site still show through it.

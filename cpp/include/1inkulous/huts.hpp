@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "1inkulous/catalog.gen.hpp"
 #include "1inkulous/followers.hpp"
 #include "1inkulous/nav.hpp"
 #include "1inkulous/state_hash.hpp"
@@ -47,35 +48,8 @@ namespace inkulous {
 //   8     kind, as a float — see HutKind
 constexpr std::int32_t kHutInstanceFloats = 9;
 
-// What a building is for. Values cross the ABI as ints.
-enum class HutKind : std::int32_t {
-  // Houses up to kHutCapacity and breeds.
-  kDwelling = 0,
-  // Turns one brave and kWarriorWoodCost wood into a warrior.
-  kTraining = 1,
-  // Turns one brave and some wood into a preacher.
-  kTemple = 2,
-  // Turns one brave and some wood into a firewarrior.
-  kFireHut = 3,
-  // Holds one warrior or firewarrior, who shoots from it.
-  kTower = 4,
-};
-constexpr std::int32_t kHutKindCount = 5;
-
-// One kind's numbers: what it holds, what it costs, what it makes.
-struct HutRules {
-  // People inside at once.
-  std::int32_t capacity;
-  // Wood to build one (a tribe's first dwelling is free).
-  std::int32_t wood;
-  // Whom a trainee comes out as; a brave for a kind that trains nobody.
-  Role trains;
-  // Wood a trainee's kit costs, paid at the door, and the seconds it takes.
-  std::int32_t trainee_wood;
-  double train_seconds;
-  // Takes a fighter, not a brave, and shoots with him.
-  bool garrison;
-};
+// HutKind, HutRules and kHutRules — what a building is for, and one kind's
+// numbers — are rows of content/catalog.json, generated into catalog.gen.hpp.
 
 // Hard ceiling on huts, for the same reason as kMaxFollowers: the renderer
 // sizes its buffer once.
@@ -85,7 +59,7 @@ constexpr std::int32_t kMaxHuts = 256;
 // footprint is the nav neighbourhood, which is always at least this wide on
 // the planet grid; the ring under the walls is sampled too, so the mesh never
 // overhangs water or the edge of an open patch.
-constexpr double kHutRadius = 0.05;
+constexpr double kHutRadius = kHutRules[static_cast<std::int32_t>(HutKind::kDwelling)].footprint;
 
 // Spread of heights allowed over the footprint nodes and the ground under the
 // walls. Rolling country mostly fails this, and so does a slope gentle
@@ -93,18 +67,22 @@ constexpr double kHutRadius = 0.05;
 // brush, with the odd naturally level spot.
 constexpr double kHutMaxUnevenness = 0.0025;
 
+// What the tests, the ABI and the AI name by constant rather than by row: the
+// dwelling's and the training hut's capacity and wood, and a warrior's kit.
+constexpr std::int32_t kDwellingRow = static_cast<std::int32_t>(HutKind::kDwelling);
+constexpr std::int32_t kTrainingRow = static_cast<std::int32_t>(HutKind::kTraining);
 // People a dwelling holds, and a training hut.
-constexpr std::int32_t kHutCapacity = 3;
-constexpr std::int32_t kTrainingCapacity = 1;
+constexpr std::int32_t kHutCapacity = kHutRules[kDwellingRow].capacity;
+constexpr std::int32_t kTrainingCapacity = kHutRules[kTrainingRow].capacity;
 
 // Wood a dwelling costs, after the tribe's first, which is free; and a
 // training hut, which never is. A tree gives kWoodPerTree (trees.hpp).
-constexpr std::int32_t kHutWoodCost = 10;
-constexpr std::int32_t kTrainingHutWoodCost = 15;
+constexpr std::int32_t kHutWoodCost = kHutRules[kDwellingRow].wood;
+constexpr std::int32_t kTrainingHutWoodCost = kHutRules[kTrainingRow].wood;
 // Wood a warrior's training costs, paid as the brave goes in, and the
 // seconds it takes before the warrior steps out.
-constexpr std::int32_t kWarriorWoodCost = 5;
-constexpr double kTrainSeconds = 8.0;
+constexpr std::int32_t kWarriorWoodCost = kHutRules[kTrainingRow].trainee_wood;
+constexpr double kTrainSeconds = kHutRules[kTrainingRow].train_seconds;
 
 // A guard tower's garrison shoots this far, measured from the tower's centre
 // in world units along the ground — further than anyone reaches on foot.
@@ -113,20 +91,6 @@ constexpr double kTowerReach = 0.2;
 // firewarrior, who shoots there as on foot.
 constexpr double kTowerShotDamage = 15.0;
 constexpr double kTowerShotSeconds = 2.5;
-
-constexpr HutRules kHutRules[kHutKindCount] = {
-    // Dwelling.
-    {kHutCapacity, kHutWoodCost, Role::kBrave, 0, 0.0, false},
-    // Training hut.
-    {kTrainingCapacity, kTrainingHutWoodCost, Role::kWarrior, kWarriorWoodCost, kTrainSeconds,
-     false},
-    // Temple: dearer, and slower to make a preacher.
-    {1, 20, Role::kPreacher, 8, 10.0, false},
-    // Fire hut.
-    {1, 20, Role::kFirewarrior, 10, 10.0, false},
-    // Guard tower.
-    {1, 15, Role::kBrave, 0, 0.0, true},
-};
 
 inline bool known_hut_kind(HutKind kind) {
   const auto index = static_cast<std::int32_t>(kind);
@@ -284,7 +248,7 @@ class HutSet {
   // Fills `footprint_scratch_` with `node` and its neighbours.
   void collect_footprint(std::int32_t node);
   // Water, then uneven, then occupied, for the footprint in scratch.
-  HutSite judge(const double centre[3], std::int32_t node) const;
+  HutSite judge(const double centre[3], std::int32_t node, HutKind kind) const;
   // Re-marks every footprint after the grid has been reallocated.
   void sync_blocked();
   void mark(const Hut& hut, bool blocked);

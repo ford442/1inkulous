@@ -27,7 +27,7 @@ import { createTerrain, MAX_WALKABLE_SLOPE } from '../src/game/terrain.ts'
 import type { InputSnapshot, PointerClick, PointerSnapshot } from '../src/input/input.ts'
 import { HutKind, HutSite } from '../src/sim/hutSite.ts'
 import { createSimulation, Role, type Simulation } from '../src/sim/simulation.ts'
-import { Spell, SpellResult } from '../src/sim/spell.ts'
+import { Spell, SPELL_COUNT, SPELL_ROWS, SpellResult, SPELLS } from '../src/sim/spell.ts'
 import { shamanLine, spellLine } from '../src/ui/hud.ts'
 import { CANVAS_ASPECT } from '../src/viewport.ts'
 import { nth, triple } from './lib/nth.ts'
@@ -222,8 +222,8 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
   check('core: the seed is the terrain, with nothing dirty', core.navReady &&
     core.takeTerrainDirty() === null && core.terrainHeightAt([0.3, 0.2, 0.9]) === Math.fround(LAND))
 
-  check('core: five spells, every one costing about what a bridge does',
-    core.spellRules.length === 5 &&
+  check('core: a spell for every catalog row, every one costing about what a bridge does',
+    core.spellRules.length === SPELL_COUNT &&
       core.spellRules.every((rules) => rules.cost >= 150 && rules.cost <= 250 && rules.range > 0),
     core.spellRules.map((rules) => rules.cost).join(', '))
   check('core: each takes long enough to cancel, and rests a few seconds after',
@@ -231,11 +231,22 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
       rules.cooldownSeconds <= 8),
     core.spellRules.map((rules) => `${rules.castSeconds}s/${rules.cooldownSeconds}s`).join(', '))
 
+  // Both the core's table and the generated TypeScript come from content/catalog.json;
+  // this is the proof the build that is running used the same file.
+  check('core: its spell rules are the catalog rows, number for number',
+    SPELLS.every((spell) => {
+      const have = nth(core.spellRules, spell)
+      const row = SPELL_ROWS[spell]
+      return have.cost === row.cost && have.range === row.range &&
+        have.castSeconds === row.castSeconds && have.cooldownSeconds === row.cooldownSeconds
+    }),
+    SPELLS.map((spell) => SPELL_ROWS[spell].id).join(', '))
+
   check('core: with no shaman nothing is cast',
-    [Spell.landBridge, Spell.blast, Spell.flatten, Spell.swamp, Spell.lightning].every((spell) =>
+    SPELLS.every((spell) =>
       core.checkSpell(spell, PLAYER_TRIBE, along(home, east, 0.1)) === SpellResult.noShaman))
   check('core: and an unknown spell is named as one',
-    core.module._core_spell_check(9, PLAYER_TRIBE, ...home, 0, 0, 0) === SpellResult.unknownSpell)
+    core.module._core_spell_check(SPELL_COUNT, PLAYER_TRIBE, ...home, 0, 0, 0) === SpellResult.unknownSpell)
 
   const shamanId = core.spawnShaman(home, PLAYER_TRIBE)
   core.spawnFollower(along(home, east, 0.05), PLAYER_TRIBE)
@@ -690,7 +701,7 @@ const taken = ['KeyB', 'KeyC', 'KeyF', 'KeyT', 'KeyW', 'KeyA', 'KeyS', 'KeyD', '
   'Digit0', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'BracketLeft', 'BracketRight', 'Escape']
 check('no spell key is a key something else already owns',
   Object.values(SPELL_KEYS).every((code) => !taken.includes(code)) &&
-    new Set(Object.values(SPELL_KEYS)).size === 5 && SPELL_KEYS[Spell.landBridge] === 'KeyL')
+    new Set(Object.values(SPELL_KEYS)).size === SPELL_COUNT && SPELL_KEYS[Spell.landBridge] === 'KeyL')
 
 frame(['KeyL'])
 check('L aims a Land Bridge from her to the cursor',

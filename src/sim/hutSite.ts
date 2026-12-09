@@ -14,35 +14,14 @@ export const HutSite = {
 } as const
 export type HutSite = (typeof HutSite)[keyof typeof HutSite]
 
-/** What a building is for. Mirrors inkulous::HutKind. */
-export const HutKind = {
-  /** Houses three and breeds. */
-  dwelling: 0,
-  /** Turns one brave and some wood into a warrior. */
-  training: 1,
-  /** Turns one brave and some wood into a preacher. */
-  temple: 2,
-  /** Turns one brave and some wood into a firewarrior. */
-  fireHut: 3,
-  /** Holds one warrior or firewarrior, who shoots from it. */
-  tower: 4,
-} as const
-export type HutKind = (typeof HutKind)[keyof typeof HutKind]
-
-/** Every kind, in id order. */
-export const HUT_KINDS: readonly HutKind[] = [
-  HutKind.dwelling,
-  HutKind.training,
-  HutKind.temple,
-  HutKind.fireHut,
-  HutKind.tower,
-]
-
-/** What the HUD calls each kind. */
-export const HUT_KIND_TEXT: Readonly<Record<HutKind, string>> = {
-  [HutKind.dwelling]: 'hut',
-  [HutKind.training]: 'training hut',
-  [HutKind.temple]: 'temple',
-  [HutKind.fireHut]: 'fire hut',
-  [HutKind.tower]: 'guard tower',
-}
+// What a building is for: rows of content/catalog.json (generated into ./catalog.gen).
+export {
+  HUT_KIND_COUNT,
+  HUT_KIND_IDS,
+  HUT_KIND_ROWS,
+  HUT_KIND_TEXT,
+  HUT_KINDS,
+  HutKind,
+  type HutKindId,
+  type HutKindRow,
+} from './catalog.gen'

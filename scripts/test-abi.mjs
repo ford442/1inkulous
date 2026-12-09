@@ -7,6 +7,9 @@
 //
 //   - the generated typings are exactly what the header produces now, so a
 //     header edit that nobody regenerated fails here;
+//   - the generated catalog files (cpp/include/1inkulous/catalog.gen.hpp and
+//     src/sim/catalog.gen.ts) are exactly what content/catalog.json produces,
+//     and no header or module declares the spells, roles or hut kinds again;
 //   - every `core_*` function the header declares is defined and exported in
 //     core_abi.cpp, and every export is declared, so a typed member is not a
 //     promise the built module cannot keep.
@@ -15,6 +18,7 @@
 
 import { readFileSync } from 'node:fs'
 import { GENERATED, HEADER, LIMITS, parseCeilings, parseHeader, read, render, renderLimits } from './abi-header.mjs'
+import { CATALOG, outputs as catalogOutputs } from './catalog.mjs'
 
 const SHIMS = 'cpp/src/core_abi.cpp'
 
@@ -44,6 +48,42 @@ if (onDisk !== render(functions)) {
 const limitsOnDisk = readFileSync(new URL(`../${LIMITS}`, import.meta.url), 'utf8')
 if (limitsOnDisk !== renderLimits()) {
   problems.push(`${LIMITS} is not what the C++ ceilings produce: run \`npm run gen:abi\``)
+}
+
+// The catalog is the one place the spells, roles and hut kinds are written;
+// both generated files are what it produces now.
+const catalogFiles = catalogOutputs()
+for (const { path, wanted } of catalogFiles) {
+  const have = (() => {
+    try {
+      return readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
+    } catch {
+      return null
+    }
+  })()
+  if (have !== wanted) {
+    problems.push(`${path} is not what ${CATALOG} produces: run \`npm run gen:catalog\``)
+  }
+}
+
+// ...and nothing else declares them again. A second `enum class Spell`, a
+// second table, or a hand-kept id object is a copy that can drift from the file.
+const handCopies = [
+  {
+    files: ['cpp/include/1inkulous/followers.hpp', 'cpp/include/1inkulous/huts.hpp', 'cpp/include/1inkulous/shaman.hpp'],
+    pattern: /\benum class (Spell|Role|HutKind)\b|\b(kSpellRules|kRoleStats|kHutRules)\s*\[[^\]]*\]\s*=/,
+    what: 'declares an enum or rule table the catalog generates',
+  },
+  {
+    files: ['src/sim/spell.ts', 'src/sim/role.ts', 'src/sim/hutSite.ts', 'src/world/schema.ts', 'src/game/shaman.ts'],
+    pattern: /export const (Spell|Role|HutKind)\s*=\s*\{|\[\s*'landBridge'\s*,|\[\s*'dwelling'\s*,/,
+    what: 'writes out the catalog by hand; import it from src/sim/catalog.gen.ts',
+  },
+]
+for (const { files, pattern, what } of handCopies) {
+  for (const file of files) {
+    if (pattern.test(withoutComments(read(file)))) problems.push(`${file} ${what}`)
+  }
 }
 
 // The numbers live in the generated module. A second `= 1024` (and its twins)
@@ -96,5 +136,5 @@ if (problems.length > 0) {
 const ceilings = parseCeilings()
 console.log(
   `ok  ${declared.size} core_* functions: ${HEADER}, ${GENERATED} and ${SHIMS} agree; ` +
-    `${ceilings.length} ceilings in ${LIMITS}`,
+    `${ceilings.length} ceilings in ${LIMITS}; ${catalogFiles.map((f) => f.path).join(' and ')} match ${CATALOG}`,
 )

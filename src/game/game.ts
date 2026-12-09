@@ -53,6 +53,11 @@ export type Game = {
    */
   takeEvents: () => GameEvent[]
   /**
+   * Bolts fired and followers converted since the last call, for the renderer
+   * to draw on the particle system. A drain of its own, as above.
+   */
+  takeEffects: () => GameEvent[]
+  /**
    * `aspect` is the viewport's width / height, needed to turn the cursor into a
    * world-space ray for terrain picking.
    */
@@ -114,6 +119,7 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
   let landings: SpellLanding[] = []
   const gameEvents = createGameEvents(simulation, { tribes, planetRadius: planet.radius })
   let events: GameEvent[] = []
+  let effects: GameEvent[] = []
 
   // Open on the player's tribe, or the first village there is. A home is
   // wherever the scenario or the flattest land put it, as likely behind the
@@ -158,6 +164,7 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
       gameEvents.reset()
       landings = []
       events = []
+      effects = []
     },
     sun,
     takeSpellLandings() {
@@ -168,6 +175,11 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
     takeEvents() {
       const taken = events
       events = []
+      return taken
+    },
+    takeEffects() {
+      const taken = effects
+      effects = []
       return taken
     },
     get clearColor() {
@@ -240,7 +252,10 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
       landings = [...landings, ...spellEvents.poll()].slice(-16)
       // The same, for sound: capped so a long-backgrounded tab does not replay
       // a crowd's worth of chopping when it returns.
-      events = [...events, ...gameEvents.poll()].slice(-64)
+      const happened = gameEvents.poll()
+      events = [...events, ...happened].slice(-64)
+      // Capped the same way: a burst per bolt is cheap, a backlog is not.
+      effects = [...effects, ...happened.filter((event) => event.type === 'bolt' || event.type === 'converted')].slice(-48)
 
       if (!decided && match.outcome !== 'playing') {
         decided = true

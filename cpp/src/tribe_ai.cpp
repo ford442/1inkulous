@@ -59,6 +59,10 @@ AiPersonality sanitized(const AiPersonality& in) {
   out.patch = clamp_int(in.patch, 0, kMaxFollowers);
   out.muster = clamp_int(in.muster, 1, kMaxFollowers);
   out.settle = clamp_int(in.settle, 0, kMaxFollowers);
+  out.preachers = clamp_int(in.preachers, 0, kMaxFollowers);
+  out.firewarriors = clamp_int(in.firewarriors, 0, kMaxFollowers);
+  out.towers = clamp_int(in.towers, 0, kMaxHuts);
+  out.escort = clamp_int(in.escort, 0, kMaxFollowers);
   return out;
 }
 
@@ -178,6 +182,15 @@ AiAction TribeAi::think(std::int32_t tribe, Mind& mind) {
   if (try_train(tribe)) {
     return AiAction::kTrain;
   }
+  if (try_garrison(tribe, mind)) {
+    return AiAction::kGarrison;
+  }
+  if (try_defend(tribe, mind)) {
+    return AiAction::kDefend;
+  }
+  if (try_preach(tribe, mind)) {
+    return AiAction::kPreach;
+  }
   if (try_attack(tribe, mind)) {
     return AiAction::kAttack;
   }
@@ -250,7 +263,7 @@ bool TribeAi::try_bridge(std::int32_t tribe) {
   // group, since they are sent together.
   std::int32_t warrior = -1;
   for (std::int32_t f = 0; f < followers_->count() && warrior < 0; ++f) {
-    if (followers_->tribe(f) == tribe && followers_->role(f) == Role::kWarrior) {
+    if (followers_->tribe(f) == tribe && followers_->is_fighter(f)) {
       warrior = f;
     }
   }
@@ -419,17 +432,31 @@ std::int32_t TribeAi::huts_of(std::int32_t tribe, HutKind kind) const {
 }
 
 AiAction TribeAi::try_build(std::int32_t tribe, Mind& mind) {
-  const std::int32_t dwellings = huts_of(tribe, HutKind::kDwelling);
-  const std::int32_t training = huts_of(tribe, HutKind::kTraining);
-  if (dwellings + training >= personality(tribe).hut_cap) {
+  const AiPersonality& wants = personality(tribe);
+  std::int32_t standing = 0;
+  for (std::int32_t k = 0; k < kHutKindCount; ++k) {
+    standing += huts_of(tribe, static_cast<HutKind>(k));
+  }
+  if (standing >= wants.hut_cap) {
     mind.pad = -1;
     return AiAction::kWait;
   }
   // A training hut before more dwellings, so there are warriors to send; but
-  // the free first dwelling is taken while it is free.
-  const HutKind kind = training == 0 && huts_->cost(HutKind::kDwelling, tribe) > 0
-                           ? HutKind::kTraining
-                           : HutKind::kDwelling;
+  // the free first dwelling is taken while it is free. Then whatever else
+  // the personality wants — a temple, a fire hut, its towers — before more
+  // dwellings.
+  HutKind kind = HutKind::kDwelling;
+  if (huts_->cost(HutKind::kDwelling, tribe) > 0) {
+    if (huts_of(tribe, HutKind::kTraining) == 0) {
+      kind = HutKind::kTraining;
+    } else if (wants.preachers > 0 && huts_of(tribe, HutKind::kTemple) == 0) {
+      kind = HutKind::kTemple;
+    } else if (wants.firewarriors > 0 && huts_of(tribe, HutKind::kFireHut) == 0) {
+      kind = HutKind::kFireHut;
+    } else if (huts_of(tribe, HutKind::kTower) < wants.towers) {
+      kind = HutKind::kTower;
+    }
+  }
   if (stores_->wood(tribe) < huts_->cost(kind, tribe)) {
     return AiAction::kWait;
   }
@@ -438,9 +465,11 @@ AiAction TribeAi::try_build(std::int32_t tribe, Mind& mind) {
   auto place_on = [&](std::int32_t node) -> bool {
     double at[3];
     node_dir(*grid_, node, at);
-    // Door towards home, so the village faces in on itself.
+    // Door away from home, onto open ground: a village that faces in on
+    // itself packs its doorsteps into the one-node lanes between huts, and
+    // whoever a hut lets out stands in the way of whoever goes in next.
     const double d = dot3(at, mind.home);
-    double door[3] = {mind.home[0] - at[0] * d, mind.home[1] - at[1] * d, mind.home[2] - at[2] * d};
+    double door[3] = {at[0] * d - mind.home[0], at[1] * d - mind.home[1], at[2] * d - mind.home[2]};
     if (!normalize3(door)) {
       door[0] = door[1] = door[2] = 0.0;
     }
@@ -537,22 +566,83 @@ void TribeAi::idle_braves(std::int32_t tribe, std::vector<std::int32_t>& out) co
   }
 }
 
-std::int32_t TribeAi::open_training_hut(std::int32_t tribe) const {
+std::int32_t TribeAi::open_hut(std::int32_t tribe, HutKind kind) const {
   for (std::int32_t h = 0; h < huts_->count(); ++h) {
-    if (huts_->tribe(h) == tribe &&
-        huts_->kind(h) == static_cast<std::int32_t>(HutKind::kTraining) &&
-        huts_->occupants(h) + huts_->incoming(h) < HutSet::capacity(HutKind::kTraining)) {
+    if (huts_->tribe(h) == tribe && huts_->kind(h) == static_cast<std::int32_t>(kind) &&
+        huts_->occupants(h) + huts_->incoming(h) < HutSet::capacity(kind)) {
       return h;
     }
   }
   return -1;
 }
 
+std::int32_t TribeAi::strength(std::int32_t tribe, Role role) const {
+  std::int32_t total = 0;
+  for (std::int32_t f = 0; f < followers_->count(); ++f) {
+    if (followers_->tribe(f) == tribe && !followers_->is_shaman(f) && followers_->role(f) == role) {
+      ++total;
+    }
+  }
+  for (std::int32_t h = 0; h < huts_->count(); ++h) {
+    if (huts_->tribe(h) != tribe) {
+      continue;
+    }
+    const auto kind = static_cast<HutKind>(huts_->kind(h));
+    if (trains(kind) && hut_rules(kind).trains == role) {
+      total += huts_->occupants(h) + huts_->incoming(h);
+    }
+  }
+  return total;
+}
+
+std::int32_t TribeAi::trainer(std::int32_t tribe) const {
+  const AiPersonality& wants = personality(tribe);
+  const std::int32_t wood = stores_->wood(tribe);
+  // A preacher, then a firewarrior, while it has fewer than it wants and a
+  // hut to make one in; otherwise a warrior, as it always did.
+  const std::pair<HutKind, std::int32_t> wanted[] = {
+      {HutKind::kTemple, wants.preachers},
+      {HutKind::kFireHut, wants.firewarriors},
+  };
+  for (const auto& [kind, keep] : wanted) {
+    const HutRules& rules = hut_rules(kind);
+    if (keep <= strength(tribe, rules.trains) || wood < rules.trainee_wood) {
+      continue;
+    }
+    const std::int32_t hut = open_hut(tribe, kind);
+    if (hut >= 0) {
+      return hut;
+    }
+  }
+  const std::int32_t hut = open_training_hut(tribe);
+  return hut >= 0 && wood >= kWarriorWoodCost ? hut : -1;
+}
+
+void TribeAi::idle_fighters(std::int32_t tribe,
+                            const double home[3],
+                            std::vector<std::int32_t>& home_out,
+                            std::vector<std::int32_t>& field_out) const {
+  home_out.clear();
+  field_out.clear();
+  const double home_ground = personality(tribe).forage_reach / grid_->planet_radius();
+  for (std::int32_t f = 0; f < followers_->count(); ++f) {
+    if (followers_->tribe(f) != tribe || !followers_->is_fighter(f) || followers_->is_walking(f) ||
+        followers_->engaged(f) || followers_->hut(f) >= 0 || !followers_->takes_orders(f)) {
+      continue;
+    }
+    if (angle_between(followers_->direction(f), home) <= home_ground) {
+      home_out.push_back(f);
+    } else {
+      field_out.push_back(f);
+    }
+  }
+}
+
 bool TribeAi::try_chop(std::int32_t tribe, const Mind& mind) {
   idle_braves(tribe, ids_);
   // One brave stays back for a training hut that could take him now, or
   // chopping would keep every hand busy and nobody would ever train.
-  if (!ids_.empty() && open_training_hut(tribe) >= 0 && stores_->wood(tribe) >= kWarriorWoodCost) {
+  if (!ids_.empty() && trainer(tribe) >= 0) {
     ids_.pop_back();
   }
   if (ids_.empty()) {
@@ -634,8 +724,8 @@ bool TribeAi::stop_breeding(std::int32_t tribe, const Mind& mind) {
       ids_.push_back(f);
     }
   }
-  bool changed = !ids_.empty() &&
-                 followers_->order_move(ids_, mind.home[0], mind.home[1], mind.home[2]) > 0;
+  bool changed =
+      !ids_.empty() && followers_->order_move(ids_, mind.home[0], mind.home[1], mind.home[2]) > 0;
   for (std::int32_t h = 0; h < huts_->count(); ++h) {
     if (huts_->tribe(h) == tribe &&
         huts_->kind(h) == static_cast<std::int32_t>(HutKind::kDwelling)) {
@@ -671,8 +761,8 @@ bool TribeAi::try_settle(std::int32_t tribe) {
 }
 
 bool TribeAi::try_train(std::int32_t tribe) {
-  const std::int32_t hut = open_training_hut(tribe);
-  if (hut < 0 || stores_->wood(tribe) < kWarriorWoodCost) {
+  const std::int32_t hut = trainer(tribe);
+  if (hut < 0) {
     return false;
   }
   idle_braves(tribe, ids_);
@@ -683,23 +773,102 @@ bool TribeAi::try_train(std::int32_t tribe) {
   return huts_->order_enter(ids_, hut) > 0;
 }
 
+bool TribeAi::try_garrison(std::int32_t tribe, const Mind& mind) {
+  const std::int32_t tower = open_hut(tribe, HutKind::kTower);
+  if (tower < 0) {
+    return false;
+  }
+  idle_fighters(tribe, mind.home, ids_, more_);
+  // A firewarrior shoots harder from a tower than a warrior throws.
+  std::vector<std::int32_t>& archers = more_;
+  archers.clear();
+  for (const std::int32_t f : ids_) {
+    if (followers_->role(f) == Role::kFirewarrior) {
+      archers.push_back(f);
+    }
+  }
+  return huts_->order_enter(archers.empty() ? ids_ : archers, tower) > 0;
+}
+
+bool TribeAi::try_defend(std::int32_t tribe, const Mind& mind) {
+  if (!personality(tribe).defend) {
+    return false;
+  }
+  // The nearest enemy inside the village: within building reach of home.
+  const double village = personality(tribe).build_reach / grid_->planet_radius();
+  std::int32_t intruder = -1;
+  double nearest = 0.0;
+  for (std::int32_t f = 0; f < followers_->count(); ++f) {
+    const std::int32_t other = followers_->tribe(f);
+    if (other == tribe || !valid_tribe(other)) {
+      continue;
+    }
+    const double angle = angle_between(followers_->direction(f), mind.home);
+    if (angle <= village && (intruder < 0 || angle < nearest)) {
+      intruder = f;
+      nearest = angle;
+    }
+  }
+  if (intruder < 0) {
+    return false;
+  }
+  idle_fighters(tribe, mind.home, ids_, more_);
+  if (ids_.empty()) {
+    return false;
+  }
+  const double* e = followers_->direction(intruder);
+  return followers_->order_attack(ids_, e[0], e[1], e[2]) > 0;
+}
+
+bool TribeAi::try_preach(std::int32_t tribe, const Mind& mind) {
+  std::vector<std::int32_t>& preachers = queue_;
+  preachers.clear();
+  for (std::int32_t f = 0; f < followers_->count(); ++f) {
+    if (followers_->tribe(f) == tribe && followers_->role(f) == Role::kPreacher &&
+        !followers_->is_shaman(f) && !followers_->is_walking(f) && !followers_->engaged(f) &&
+        followers_->channel_target(f) < 0 && followers_->hut(f) < 0 &&
+        followers_->takes_orders(f)) {
+      preachers.push_back(f);
+    }
+  }
+  if (preachers.empty()) {
+    return false;
+  }
+  // The nearest of those a preacher can talk round, from the first of them.
+  const double* from = followers_->direction(preachers.front());
+  std::int32_t mark = -1;
+  double nearest = 0.0;
+  for (std::int32_t f = 0; f < followers_->count(); ++f) {
+    const std::int32_t other = followers_->tribe(f);
+    if (other == tribe || !valid_tribe(other) || followers_->is_shaman(f) ||
+        (followers_->role(f) != Role::kBrave && followers_->role(f) != Role::kWarrior)) {
+      continue;
+    }
+    const double angle = angle_between(from, followers_->direction(f));
+    if (mark < 0 || angle < nearest) {
+      mark = f;
+      nearest = angle;
+    }
+  }
+  if (mark < 0) {
+    return false;
+  }
+  // An escort of the idle fighters at home walks with them.
+  idle_fighters(tribe, mind.home, ids_, more_);
+  const auto escort = static_cast<std::size_t>(personality(tribe).escort);
+  if (ids_.size() > escort) {
+    ids_.resize(escort);
+  }
+  ids_.insert(ids_.end(), preachers.begin(), preachers.end());
+  const double* at = followers_->direction(mark);
+  return followers_->order_attack(ids_, at[0], at[1], at[2]) > 0;
+}
+
 bool TribeAi::try_attack(std::int32_t tribe, const Mind& mind) {
   // Idle warriors out in the field are sent on at once; those still at home
   // wait until there are enough of them to march together.
-  const double home_ground = personality(tribe).forage_reach / grid_->planet_radius();
-  ids_.clear();
-  std::vector<std::int32_t>& at_home = queue_;
-  at_home.clear();
-  for (std::int32_t f = 0; f < followers_->count(); ++f) {
-    if (followers_->tribe(f) == tribe && followers_->role(f) == Role::kWarrior &&
-        !followers_->is_walking(f) && followers_->takes_orders(f)) {
-      if (angle_between(followers_->direction(f), mind.home) <= home_ground) {
-        at_home.push_back(f);
-      } else {
-        ids_.push_back(f);
-      }
-    }
-  }
+  std::vector<std::int32_t>& at_home = more_;
+  idle_fighters(tribe, mind.home, at_home, ids_);
   if (static_cast<std::int32_t>(at_home.size()) >= personality(tribe).muster) {
     ids_.insert(ids_.end(), at_home.begin(), at_home.end());
   }
@@ -711,7 +880,7 @@ bool TribeAi::try_attack(std::int32_t tribe, const Mind& mind) {
     return false;
   }
   const double* e = followers_->direction(enemy);
-  return followers_->order_move(ids_, e[0], e[1], e[2]) > 0;
+  return followers_->order_attack(ids_, e[0], e[1], e[2]) > 0;
 }
 
 }  // namespace inkulous

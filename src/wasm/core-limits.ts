@@ -28,3 +28,6 @@ export const MAX_TRIBES = 4
 /** kMaxStepEvents in cpp/include/1inkulous/events.hpp. */
 export const MAX_STEP_EVENTS = 64
 
+/** kStepEventFloats in cpp/include/1inkulous/events.hpp. */
+export const STEP_EVENT_FLOATS = 15
+

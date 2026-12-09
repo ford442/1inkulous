@@ -311,6 +311,12 @@ INKULOUS_EXPORT int core_follower_order_move(double x, double y, double z) {
   return routed;
 }
 
+INKULOUS_EXPORT int core_follower_order_attack(double x, double y, double z) {
+  const int routed = simulation().followers().order_attack_selected(x, y, z);
+  simulation().followers().refresh_instances();
+  return routed;
+}
+
 INKULOUS_EXPORT int core_follower_route(int id) {
   std::vector<inkulous::NavPoint> route;
   if (!simulation().followers().route(id, route)) {
@@ -355,6 +361,38 @@ INKULOUS_EXPORT double core_follower_max_health(void) { return inkulous::kFollow
 
 INKULOUS_EXPORT void core_follower_set_health(int id, double health) {
   simulation().followers().set_health(id, health);
+}
+
+INKULOUS_EXPORT int core_follower_target(int id) { return simulation().followers().target(id); }
+
+INKULOUS_EXPORT int core_follower_returning(int id) {
+  return simulation().followers().returning(id) ? 1 : 0;
+}
+
+INKULOUS_EXPORT int core_follower_channel_target(int id) {
+  return simulation().followers().channel_target(id);
+}
+
+INKULOUS_EXPORT double core_follower_channel(int id) {
+  return simulation().followers().channel(id);
+}
+
+INKULOUS_EXPORT int core_follower_convert(int id, int tribe) {
+  return simulation().followers().convert(id, tribe) ? 1 : 0;
+}
+
+INKULOUS_EXPORT double core_role_reach(int role) {
+  return role >= 0 && role < inkulous::kRoleCount ? inkulous::kRoleStats[role].reach : 0.0;
+}
+
+INKULOUS_EXPORT double core_role_aggro(int role) {
+  return role >= 0 && role < inkulous::kRoleCount ? inkulous::kRoleStats[role].aggro : 0.0;
+}
+
+INKULOUS_EXPORT double core_engage_leash(void) { return inkulous::kEngageLeash; }
+
+INKULOUS_EXPORT double core_convert_seconds(void) {
+  return inkulous::role_stats(inkulous::Role::kPreacher).convert_seconds;
 }
 
 // --- huts -----------------------------------------------------------------
@@ -421,6 +459,25 @@ INKULOUS_EXPORT int core_training_capacity(void) { return inkulous::kTrainingCap
 INKULOUS_EXPORT int core_warrior_cost(void) { return inkulous::kWarriorWoodCost; }
 
 INKULOUS_EXPORT double core_train_seconds(void) { return inkulous::kTrainSeconds; }
+
+INKULOUS_EXPORT int core_hut_kind_capacity(int kind) {
+  const auto k = static_cast<inkulous::HutKind>(kind);
+  return inkulous::known_hut_kind(k) ? inkulous::hut_rules(k).capacity : 0;
+}
+
+INKULOUS_EXPORT int core_hut_trainee_cost(int kind) {
+  const auto k = static_cast<inkulous::HutKind>(kind);
+  return inkulous::trains(k) ? inkulous::hut_rules(k).trainee_wood : 0;
+}
+
+INKULOUS_EXPORT double core_hut_train_seconds(int kind) {
+  const auto k = static_cast<inkulous::HutKind>(kind);
+  return inkulous::trains(k) ? inkulous::hut_rules(k).train_seconds : 0.0;
+}
+
+INKULOUS_EXPORT double core_tower_reach(void) { return inkulous::kTowerReach; }
+
+INKULOUS_EXPORT int core_hut_garrison(int id) { return simulation().huts().garrison(id); }
 
 // --- wood and trees -------------------------------------------------------
 
@@ -626,7 +683,12 @@ INKULOUS_EXPORT int core_ai_configure(int tribe,
                                       int patch,
                                       int muster,
                                       int settle,
-                                      int bridges) {
+                                      int bridges,
+                                      int preachers,
+                                      int firewarriors,
+                                      int towers,
+                                      int escort,
+                                      int defend) {
   inkulous::AiPersonality personality;
   personality.think_seconds = think_seconds;
   personality.hut_cap = hut_cap;
@@ -636,6 +698,11 @@ INKULOUS_EXPORT int core_ai_configure(int tribe,
   personality.muster = muster;
   personality.settle = settle;
   personality.bridges = bridges != 0;
+  personality.preachers = preachers;
+  personality.firewarriors = firewarriors;
+  personality.towers = towers;
+  personality.escort = escort;
+  personality.defend = defend != 0;
   return simulation().ai().configure(tribe, personality) ? 1 : 0;
 }
 
@@ -661,6 +728,16 @@ INKULOUS_EXPORT double core_ai_personality(int tribe, int field) {
       return p.settle;
     case 7:
       return p.bridges ? 1.0 : 0.0;
+    case 8:
+      return p.preachers;
+    case 9:
+      return p.firewarriors;
+    case 10:
+      return p.towers;
+    case 11:
+      return p.escort;
+    case 12:
+      return p.defend ? 1.0 : 0.0;
     default:
       return 0.0;
   }

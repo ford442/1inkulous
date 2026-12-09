@@ -541,6 +541,10 @@ void FollowerSet::step(double dt_seconds) {
     settle(follower);
   }
 
+  // The fight is judged where the step left everyone, on an index wide
+  // enough for the furthest anyone looks.
+  build_index(kSeekReach);
+  engage(dt_seconds);
   fight(dt_seconds);
 }
 

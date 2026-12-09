@@ -12,6 +12,9 @@ export const AiAction = {
   train: 6,
   attack: 7,
   settle: 8,
+  garrison: 9,
+  defend: 10,
+  preach: 11,
 } as const
 export type AiAction = (typeof AiAction)[keyof typeof AiAction]
 
@@ -23,9 +26,12 @@ export const AI_ACTION_TEXT: Readonly<Record<AiAction, string>> = {
   [AiAction.build]: 'building',
   [AiAction.flatten]: 'flattening a pad',
   [AiAction.chop]: 'chopping',
-  [AiAction.train]: 'training a warrior',
+  [AiAction.train]: 'training',
   [AiAction.attack]: 'attacking',
   [AiAction.settle]: 'managing dwellings',
+  [AiAction.garrison]: 'manning a tower',
+  [AiAction.defend]: 'defending the village',
+  [AiAction.preach]: 'sending preachers',
 }
 
 /**
@@ -48,6 +54,14 @@ export type AiWeights = {
   readonly settle: number
   /** Whether it raises Land Bridges. */
   readonly bridges: boolean
+  /** Preachers and firewarriors it keeps, and guard towers it builds; 0 none. */
+  readonly preachers: number
+  readonly firewarriors: number
+  readonly towers: number
+  /** Idle fighters that walk with each band of preachers. */
+  readonly escort: number
+  /** Whether the idle fighters at home go after enemies in the village. */
+  readonly defend: boolean
 }
 
 /** The core's own defaults. */
@@ -60,4 +74,9 @@ export const DEFAULT_AI_WEIGHTS: AiWeights = {
   muster: 1,
   settle: 2,
   bridges: true,
+  preachers: 0,
+  firewarriors: 0,
+  towers: 0,
+  escort: 2,
+  defend: false,
 }

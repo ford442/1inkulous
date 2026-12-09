@@ -24,12 +24,15 @@
 // Placing does not sculpt; sculpting under a standing hut carries it with
 // the ground, and the footprint stays blocked whatever the heights do.
 //
-// There are two kinds on the same footprint rules. A dwelling is the hut
-// above. A training hut takes one brave at a time and, for some wood and a
-// few seconds, lets a warrior out of the door instead. Building costs wood
-// from the tribe's stockpile; a tribe's first dwelling is free, so a match
-// can start before anyone has felled a tree. Either kind can be emptied:
-// eject sends everyone inside back out of the door as braves.
+// There are five kinds on the same footprint rules, each one row of
+// kHutRules. A dwelling is the hut above. A training hut, a temple and a fire
+// hut each take one brave at a time and, for some wood and a few seconds, let
+// a warrior, a preacher or a firewarrior out of the door instead. A guard
+// tower takes one warrior or firewarrior, who shoots from it further than he
+// could on foot. Building costs wood from the tribe's stockpile; a tribe's
+// first dwelling is free, so a match can start before anyone has felled a
+// tree. Any kind can be emptied: eject sends everyone inside back out of the
+// door, as braves, or as what a tower's garrison was.
 //
 // Owned here the same way followers are: dense ids, one packed instance
 // buffer, nothing copied across the WASM boundary per frame.
@@ -50,8 +53,29 @@ enum class HutKind : std::int32_t {
   kDwelling = 0,
   // Turns one brave and kWarriorWoodCost wood into a warrior.
   kTraining = 1,
+  // Turns one brave and some wood into a preacher.
+  kTemple = 2,
+  // Turns one brave and some wood into a firewarrior.
+  kFireHut = 3,
+  // Holds one warrior or firewarrior, who shoots from it.
+  kTower = 4,
 };
-constexpr std::int32_t kHutKindCount = 2;
+constexpr std::int32_t kHutKindCount = 5;
+
+// One kind's numbers: what it holds, what it costs, what it makes.
+struct HutRules {
+  // People inside at once.
+  std::int32_t capacity;
+  // Wood to build one (a tribe's first dwelling is free).
+  std::int32_t wood;
+  // Whom a trainee comes out as; a brave for a kind that trains nobody.
+  Role trains;
+  // Wood a trainee's kit costs, paid at the door, and the seconds it takes.
+  std::int32_t trainee_wood;
+  double train_seconds;
+  // Takes a fighter, not a brave, and shoots with him.
+  bool garrison;
+};
 
 // Hard ceiling on huts, for the same reason as kMaxFollowers: the renderer
 // sizes its buffer once.
@@ -81,6 +105,42 @@ constexpr std::int32_t kTrainingHutWoodCost = 15;
 // seconds it takes before the warrior steps out.
 constexpr std::int32_t kWarriorWoodCost = 5;
 constexpr double kTrainSeconds = 8.0;
+
+// A guard tower's garrison shoots this far, measured from the tower's centre
+// in world units along the ground — further than anyone reaches on foot.
+constexpr double kTowerReach = 0.2;
+// A warrior in a tower throws what he can: less, and slower, than a
+// firewarrior, who shoots there as on foot.
+constexpr double kTowerShotDamage = 15.0;
+constexpr double kTowerShotSeconds = 2.5;
+
+constexpr HutRules kHutRules[kHutKindCount] = {
+    // Dwelling.
+    {kHutCapacity, kHutWoodCost, Role::kBrave, 0, 0.0, false},
+    // Training hut.
+    {kTrainingCapacity, kTrainingHutWoodCost, Role::kWarrior, kWarriorWoodCost, kTrainSeconds,
+     false},
+    // Temple: dearer, and slower to make a preacher.
+    {1, 20, Role::kPreacher, 8, 10.0, false},
+    // Fire hut.
+    {1, 20, Role::kFirewarrior, 10, 10.0, false},
+    // Guard tower.
+    {1, 15, Role::kBrave, 0, 0.0, true},
+};
+
+inline bool known_hut_kind(HutKind kind) {
+  const auto index = static_cast<std::int32_t>(kind);
+  return index >= 0 && index < kHutKindCount;
+}
+
+inline const HutRules& hut_rules(HutKind kind) {
+  return kHutRules[known_hut_kind(kind) ? static_cast<std::int32_t>(kind) : 0];
+}
+
+// Turns a brave into someone else.
+inline bool trains(HutKind kind) {
+  return known_hut_kind(kind) && hut_rules(kind).trains != Role::kBrave;
+}
 
 // Occupant-seconds per birth. One occupant breeds once in this long; a full
 // hut three times as often.
@@ -122,9 +182,7 @@ class HutSet {
   // Wood `tribe`'s next hut of `kind` would cost: 0 for its first dwelling,
   // and for an unclaimed hut (a negative tribe).
   std::int32_t cost(HutKind kind, std::int32_t tribe) const;
-  static std::int32_t capacity(HutKind kind) {
-    return kind == HutKind::kTraining ? kTrainingCapacity : kHutCapacity;
-  }
+  static std::int32_t capacity(HutKind kind) { return hut_rules(kind).capacity; }
 
   // The last check_site's footprint: the anchor's unit direction, which is
   // where the hut would be centred, and the angle from it to the furthest
@@ -157,15 +215,19 @@ class HutSet {
   std::int32_t kind(std::int32_t id) const;
   // Everyone inside every hut.
   std::int32_t housed() const;
+  // The role of the one manning guard tower `id`, or -1 if it is empty, not
+  // a tower, or a bad id.
+  std::int32_t garrison(std::int32_t id) const;
   // Unit direction of hut `id`'s centre; `id` must be in range.
   const double* direction(std::int32_t id) const { return huts_[static_cast<std::size_t>(id)].dir; }
 
   // Sends selected braves into hut `id`: as many as it has room for once
   // those already on their way are counted, nearest first, and only of the
   // hut's tribe. An unclaimed hut takes the tribe of the nearest selected
-  // brave. The shaman and warriors never go in. A training hut takes
-  // nobody while its tribe is short of a warrior's wood. Returns how many
-  // were sent.
+  // brave. The shaman never goes in; nor does anyone trained already, but a
+  // guard tower takes a warrior or a firewarrior and nobody else. A hut that
+  // trains takes nobody while its tribe is short of a trainee's wood.
+  // Returns how many were sent.
   std::int32_t order_enter_selected(std::int32_t id);
   // The same order for an explicit list of ids, which is what a tribe's AI
   // gives. Ids that are not braves of a tribe still taking orders are passed
@@ -174,14 +236,16 @@ class HutSet {
   // Followers already sent into hut `id` and not yet arrived; 0 for a bad id.
   std::int32_t incoming(std::int32_t id) const;
 
-  // Sends everyone inside hut `id` back out of the door as braves, the
-  // reverse of going in. They rejoin the follower set, so they stop when it
-  // is full; whoever does not fit stays inside. A brave let out of training
-  // gets its tribe's wood back. Returns how many came out.
+  // Sends everyone inside hut `id` back out of the door, the reverse of going
+  // in: as braves, but a tower's garrison as what he was. They rejoin the
+  // follower set, so they stop when it is full; whoever does not fit stays
+  // inside. A brave let out of training gets its tribe's wood back. Returns
+  // how many came out.
   std::int32_t eject(std::int32_t id);
 
   // One fixed step: lets in whoever has reached the hut they were sent to,
-  // drops orders that can no longer arrive, breeds, and trains.
+  // drops orders that can no longer arrive, breeds, trains, and lets every
+  // manned tower shoot.
   void step(double dt_seconds);
 
   const float* instances() const { return instances_.data(); }
@@ -199,8 +263,12 @@ class HutSet {
     std::int32_t occupants = 0;
     // Towards the next birth, in births: one is due at 1.
     double breeding = 0.0;
-    // Towards the warrior a training hut is making: out at 1.
+    // Towards the one a training hut, temple or fire hut is making: out at 1.
     double training = 0.0;
+    // A guard tower's garrison, while it has one, and the seconds before he
+    // shoots again.
+    Role garrison = Role::kBrave;
+    double shot_wait = 0.0;
     // The anchor node: `dir` is its direction, and the hut stands at its
     // height, read live so a sculpt stroke carries the hut with it.
     std::int32_t node = -1;
@@ -224,6 +292,7 @@ class HutSet {
   void admit_arrivals();
   void breed(double dt_seconds);
   void train(double dt_seconds);
+  void guard(double dt_seconds);
 
   NavGrid* grid_ = nullptr;
   FollowerSet* followers_ = nullptr;
@@ -236,6 +305,7 @@ class HutSet {
   std::uint32_t marked_generation_ = 0;
   // Scratch for check_site / place, so a frame's ghost does not allocate.
   std::vector<std::int32_t> footprint_scratch_;
+  std::vector<Damage> volley_;
   float site_point_[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 

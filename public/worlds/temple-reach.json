@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "id": "temple-reach",
+  "name": "Temple Reach",
+  "description": "The Stonewatch keep a guard tower on the far shore and talk more than they fight. So can you: your temple turns a brave into a preacher, and a preacher left to talk beside an enemy brave or warrior brings them home. Anyone who strikes a preacher breaks the spell, and theirs will try it on you. Grow the Kindred to thirty, by birth or by persuasion.",
+  "author": "1inkulous",
+  "seed": 5,
+  "planet": {
+    "resolution": 24,
+    "terrain": { "kind": "generated", "seed": 21, "land": 0.45, "continents": 1, "continentSize": 1.2, "continentWeight": 0.65, "relief": 1.5 }
+  },
+  "trees": { "scatter": 150, "groves": 4 },
+  "tribes": [
+    {
+      "tribe": 0,
+      "name": "Kindred",
+      "control": "player",
+      "braves": 12,
+      "preachers": 2,
+      "huts": [{ "kind": "dwelling" }, { "kind": "temple" }],
+      "wood": 20
+    },
+    {
+      "tribe": 1,
+      "name": "Stonewatch",
+      "control": "ai",
+      "ai": "gentle",
+      "braves": 12,
+      "warriors": 2,
+      "huts": [{ "kind": "dwelling" }, { "kind": "tower" }],
+      "wood": 10
+    }
+  ],
+  "rules": {
+    "victory": [{ "kind": "population", "count": 30 }, { "kind": "conquest" }],
+    "spells": { "landBridge": "never", "swamp": "never", "blast": 26 },
+    "placement": { "apart": 0.9 }
+  }
+}

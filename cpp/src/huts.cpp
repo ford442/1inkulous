@@ -141,21 +141,12 @@ HutSite HutSet::judge(const double centre[3], std::int32_t node) const {
   return HutSite::kOk;
 }
 
-namespace {
-
-bool known_kind(HutKind kind) {
-  const auto index = static_cast<std::int32_t>(kind);
-  return index >= 0 && index < kHutKindCount;
-}
-
-}  // namespace
-
 std::int32_t HutSet::cost(HutKind kind, std::int32_t tribe) const {
   if (!valid_tribe(tribe) || stores_ == nullptr) {
     return 0;
   }
-  if (kind == HutKind::kTraining) {
-    return kTrainingHutWoodCost;
+  if (kind != HutKind::kDwelling) {
+    return hut_rules(kind).wood;
   }
   return free_dwelling_used_[static_cast<std::size_t>(tribe)] ? kHutWoodCost : 0;
 }
@@ -164,7 +155,7 @@ HutSite HutSet::check_site(double x, double y, double z, HutKind kind, std::int3
   for (float& v : site_point_) {
     v = 0.0f;
   }
-  if (grid_ == nullptr || !grid_->ready() || !known_kind(kind)) {
+  if (grid_ == nullptr || !grid_->ready() || !known_hut_kind(kind)) {
     return HutSite::kNoGrid;
   }
   sync_blocked();
@@ -334,6 +325,17 @@ std::int32_t HutSet::housed() const {
   return total;
 }
 
+std::int32_t HutSet::garrison(std::int32_t id) const {
+  if (id < 0 || id >= count()) {
+    return -1;
+  }
+  const Hut& hut = huts_[static_cast<std::size_t>(id)];
+  if (!hut_rules(hut.kind).garrison || hut.occupants <= 0) {
+    return -1;
+  }
+  return static_cast<std::int32_t>(hut.garrison);
+}
+
 std::int32_t HutSet::incoming(std::int32_t id) const {
   std::int32_t total = 0;
   for (std::int32_t f = 0; f < followers_->count(); ++f) {
@@ -372,9 +374,12 @@ std::int32_t HutSet::order_enter(const std::vector<std::int32_t>& ids, std::int3
   std::vector<std::pair<double, std::int32_t>> candidates;
   for (const std::int32_t f : ids) {
     // The shaman stays out: she has spells to cast, not children to raise.
-    // So do warriors, who are trained already.
+    // So does anyone trained already — except into a tower, which takes a
+    // fighter and nobody else.
+    const bool fits =
+        hut_rules(hut.kind).garrison ? followers_->is_fighter(f) : followers_->is_brave(f);
     if (!followers_->takes_orders(f) || followers_->hut(f) == id || followers_->is_shaman(f) ||
-        !followers_->is_brave(f)) {
+        !fits) {
       continue;
     }
     candidates.emplace_back(angle_between(followers_->direction(f), hut.dir), f);
@@ -391,8 +396,8 @@ std::int32_t HutSet::order_enter(const std::vector<std::int32_t>& ids, std::int3
   }
   // Paid on the way in, not now; but nobody walks over to find the tribe
   // cannot pay.
-  if (hut.kind == HutKind::kTraining && stores_ != nullptr &&
-      stores_->wood(hut.tribe) < kWarriorWoodCost) {
+  if (trains(hut.kind) && stores_ != nullptr &&
+      stores_->wood(hut.tribe) < hut_rules(hut.kind).trainee_wood) {
     return 0;
   }
 
@@ -448,13 +453,17 @@ void HutSet::admit_arrivals() {
       const bool room = hut.occupants < capacity(hut.kind) && (hut.tribe < 0 || hut.tribe == tribe);
       // A trainee pays for its kit at the door; a tribe that spent the wood
       // while it walked leaves it outside.
-      const bool paid = room && (hut.kind != HutKind::kTraining || stores_ == nullptr ||
-                                 stores_->spend_wood(tribe, kWarriorWoodCost));
+      const bool paid = room && (!trains(hut.kind) || stores_ == nullptr ||
+                                 stores_->spend_wood(tribe, hut_rules(hut.kind).trainee_wood));
       if (paid) {
         hut.tribe = tribe;
         hut.occupants += 1;
-        if (hut.kind == HutKind::kTraining) {
+        if (trains(hut.kind)) {
           hut.training = 0.0;
+        }
+        if (hut_rules(hut.kind).garrison) {
+          hut.garrison = followers_->role(f);
+          hut.shot_wait = 0.0;
         }
         followers_->remove(f);
         changed = true;
@@ -513,26 +522,28 @@ void HutSet::train(double dt_seconds) {
   bool changed = false;
 
   for (Hut& hut : huts_) {
-    if (hut.kind != HutKind::kTraining || hut.occupants <= 0 || hut.tribe < 0) {
+    if (!trains(hut.kind) || hut.occupants <= 0 || hut.tribe < 0) {
       hut.training = 0.0;
       continue;
     }
-    hut.training += dt_seconds / kTrainSeconds;
+    const HutRules& rules = hut_rules(hut.kind);
+    hut.training += dt_seconds / rules.train_seconds;
     if (hut.training < 1.0) {
       continue;
     }
     double step_out[3];
     door_point(hut, step_out);
-    const std::int32_t warrior = followers_->spawn_at(step_out, hut.tribe);
-    if (warrior < 0) {
+    const std::int32_t trained = followers_->spawn_at(step_out, hut.tribe);
+    if (trained < 0) {
       // No room in the world: the trainee waits, trained, until there is.
       hut.training = 1.0;
       continue;
     }
-    followers_->set_role(warrior, Role::kWarrior);
+    followers_->set_role(trained, rules.trains);
     if (followers_->events() != nullptr) {
       StepEvent event = make_event(EventType::kWarriorTrained, hut.tribe, step_out);
-      event.role = static_cast<float>(Role::kWarrior);
+      event.role = static_cast<float>(rules.trains);
+      event.kind = static_cast<float>(hut.kind);
       followers_->events()->add(event);
     }
     hut.occupants -= 1;
@@ -542,6 +553,59 @@ void HutSet::train(double dt_seconds) {
 
   if (changed) {
     refresh_instances();
+  }
+}
+
+void HutSet::guard(double dt_seconds) {
+  // Every manned tower picks its mark from where the step left everyone, and
+  // the bolts land together, as the fight's blows do.
+  volley_.clear();
+  const double radius = grid_->planet_radius();
+  const double reach = kTowerReach / radius;
+  for (Hut& hut : huts_) {
+    if (!hut_rules(hut.kind).garrison || hut.occupants <= 0 || hut.tribe < 0 ||
+        followers_->fallen(hut.tribe)) {
+      hut.shot_wait = 0.0;
+      continue;
+    }
+    if (hut.shot_wait > 0.0) {
+      hut.shot_wait = std::max(0.0, hut.shot_wait - dt_seconds);
+      continue;
+    }
+    std::int32_t target = -1;
+    double nearest = 0.0;
+    for (std::int32_t f = 0; f < followers_->count(); ++f) {
+      if (followers_->tribe(f) == hut.tribe || followers_->health(f) <= 0.0) {
+        continue;
+      }
+      const double angle = angle_between(hut.dir, followers_->direction(f));
+      if (angle <= reach && (target < 0 || angle < nearest)) {
+        target = f;
+        nearest = angle;
+      }
+    }
+    if (target < 0) {
+      continue;
+    }
+    const RoleStats& stats = role_stats(hut.garrison);
+    const bool archer = stats.shot_damage > 0.0;
+    const double damage = archer ? stats.shot_damage : kTowerShotDamage;
+    hut.shot_wait = archer ? stats.shot_seconds : kTowerShotSeconds;
+    // No one to answer: the shot comes from a building, not a follower.
+    volley_.push_back({target, hut.tribe, -1, DamageKind::kBuilding, damage});
+    if (followers_->events() != nullptr) {
+      StepEvent event =
+          make_event(EventType::kBolt, followers_->tribe(target), followers_->direction(target));
+      event.source_tribe = static_cast<float>(hut.tribe);
+      event.kind = static_cast<float>(DamageKind::kBuilding);
+      event.role = static_cast<float>(hut.garrison);
+      event.amount = static_cast<float>(damage);
+      set_origin(event, hut.dir);
+      followers_->events()->add(event);
+    }
+  }
+  if (!volley_.empty()) {
+    followers_->apply_damage(volley_);
   }
 }
 
@@ -558,18 +622,23 @@ std::int32_t HutSet::eject(std::int32_t id) {
   while (hut.occupants > 0) {
     double step_out[3];
     door_point(hut, step_out);
-    // Out as braves, the way they went in; separation spreads them from the
-    // doorstep as it does a newborn.
-    if (followers_->spawn_at(step_out, hut.tribe) < 0) {
+    // Out as braves, the way they went in, but a tower's garrison as what he
+    // was; separation spreads them from the doorstep as it does a newborn.
+    const std::int32_t left = followers_->spawn_at(step_out, hut.tribe);
+    if (left < 0) {
       break;
+    }
+    if (hut_rules(hut.kind).garrison) {
+      followers_->set_role(left, hut.garrison);
+      hut.shot_wait = 0.0;
     }
     hut.occupants -= 1;
     out += 1;
-    if (hut.kind == HutKind::kTraining) {
+    if (trains(hut.kind)) {
       // Training is abandoned and the kit goes back on the pile.
       hut.training = 0.0;
       if (stores_ != nullptr) {
-        stores_->add_wood(hut.tribe, kWarriorWoodCost);
+        stores_->add_wood(hut.tribe, hut_rules(hut.kind).trainee_wood);
       }
     }
   }
@@ -587,6 +656,7 @@ void HutSet::step(double dt_seconds) {
   admit_arrivals();
   breed(dt_seconds);
   train(dt_seconds);
+  guard(dt_seconds);
 }
 
 void HutSet::refresh_instances() {

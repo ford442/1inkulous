@@ -20,6 +20,10 @@ struct Burst {
   // x: random seed, y: how much the colour varies, z: spread of launch
   // directions (0 straight up .. 1 any way out of the ground), w: unused
   shape: vec4f,
+  // A streak instead of a disc, while w > 0: particles start along the arc
+  // from `center` to xyz (a surface point), lifted w world units off the
+  // ground — a bolt drawn as one burst, with nothing tracked per shot.
+  toward: vec4f,
 }
 
 const MAX_BURSTS: u32 = 16u;
@@ -79,8 +83,18 @@ fn cs_spawn(@builtin(global_invocation_id) id: vec3u) {
   var seed = hash(u32(burst.shape.x) ^ (index * 747796405u));
 
   // A point on the disc, uniformly by area, on the ground it was cast on.
-  let centre = normalize(burst.center.xyz);
-  let ground = length(burst.center.xyz);
+  // A streak's centre slides along its arc first, the disc a thin jitter.
+  let streak = burst.toward.w > 0.0;
+  let along = random(&seed);
+  var start = burst.center.xyz;
+  if (streak) {
+    let a = length(burst.center.xyz);
+    let b = length(burst.toward.xyz);
+    let blended = mix(burst.center.xyz / a, burst.toward.xyz / b, along);
+    start = normalize(blended) * (mix(a, b, along) + burst.toward.w);
+  }
+  let centre = normalize(start);
+  let ground = length(start);
   let axes = tangents(centre);
   let r = burst.center.w * sqrt(random(&seed));
   let theta = random(&seed) * 6.2831853;

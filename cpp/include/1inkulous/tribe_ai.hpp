@@ -32,16 +32,26 @@
 //   4. fewer braves are housed than the tribe means to keep breeding, and
 //      a dwelling has room: send idle braves in (a personality's `settle`)
 //   5. braves are idle and a tree is near: send them to chop
-//   6. a training hut has room and the wood allows: send a brave in
-//   7. warriors are idle: send them at the enemy shaman — those at home
-//      once there are `muster` of them, those already out at once
+//   6. a training hut, temple or fire hut has room and the wood allows: send
+//      a brave in — a preacher or a firewarrior while the tribe has fewer
+//      than it wants, else a warrior
+//   7. a guard tower stands empty: send an idle fighter from home to man it
+//   8. enemies are inside the village (a personality that `defend`s): send
+//      the idle fighters at home at the nearest, attack-moving
+//   9. preachers are idle: send them at the nearest enemy brave or warrior,
+//      with an escort of idle fighters, all attack-moving
+//  10. warriors and firewarriors are idle: send them at the enemy shaman —
+//      those at home once there are `muster` of them, those already out at
+//      once — attack-moving, so they take on whoever they meet on the way
 //
 // How it weighs all that is a personality (AiPersonality): how often it
 // thinks, how many huts it wants, how far it looks, how big a crowd a spell
 // must catch, how many warriors it gathers before marching, how many braves
-// it keeps at home breeding, and whether it bridges. The defaults are the AI
-// as it always played; a scenario hands each tribe its own, which is how a
-// world sets the difficulty.
+// it keeps at home breeding, whether it bridges, how many preachers,
+// firewarriors and guard towers it wants, how big a preacher's escort is and
+// whether it turns out to defend. The defaults are the AI as it always
+// played, with none of the newer roles; a scenario hands each tribe its own,
+// which is how a world sets the difficulty.
 //
 // Every one of those goes through the calls the player's clicks reach —
 // Shamans::cast, HutSet::place and order_enter, TreeSet::order_chop,
@@ -86,6 +96,15 @@ struct AiPersonality {
   std::int32_t settle = kAiDefaultSettle;
   // Whether it raises Land Bridges for its warriors.
   bool bridges = true;
+  // Preachers and firewarriors it keeps, and guard towers it builds and
+  // mans. 0 builds no temple, no fire hut, no tower.
+  std::int32_t preachers = 0;
+  std::int32_t firewarriors = 0;
+  std::int32_t towers = 0;
+  // Idle fighters from home that walk with the preachers it sends.
+  std::int32_t escort = 2;
+  // Whether the idle fighters at home go after enemies inside the village.
+  bool defend = false;
 };
 
 // The personality as the AI uses it: each field clamped to a sensible range.
@@ -111,6 +130,12 @@ enum class AiAction : std::int32_t {
   kAttack = 7,
   // Dwelling occupants or incoming settlers were managed.
   kSettle = 8,
+  // A fighter was sent to man a guard tower.
+  kGarrison = 9,
+  // Fighters at home were sent at enemies in the village.
+  kDefend = 10,
+  // Preachers (and their escort) were sent to convert.
+  kPreach = 11,
 };
 
 class TribeAi {
@@ -188,13 +213,32 @@ class TribeAi {
   bool stop_breeding(std::int32_t tribe, const Mind& mind);
   bool try_settle(std::int32_t tribe);
   bool try_train(std::int32_t tribe);
+  bool try_garrison(std::int32_t tribe, const Mind& mind);
+  bool try_defend(std::int32_t tribe, const Mind& mind);
+  bool try_preach(std::int32_t tribe, const Mind& mind);
   bool try_attack(std::int32_t tribe, const Mind& mind);
+  // Followers of `tribe` with `role` now, and on their way out of a hut that
+  // trains them.
+  std::int32_t strength(std::int32_t tribe, Role role) const;
+  // Fighters (warriors and firewarriors) of `tribe` doing nothing: not
+  // walking, not in a fight, not bound for a hut. Those within home ground
+  // of `home` go in `home_out`, the rest in `field_out`.
+  void idle_fighters(std::int32_t tribe,
+                     const double home[3],
+                     std::vector<std::int32_t>& home_out,
+                     std::vector<std::int32_t>& field_out) const;
 
   // Braves of `tribe` with nothing to do: not walking, not bound for a hut
   // or a tree, not the shaman.
   void idle_braves(std::int32_t tribe, std::vector<std::int32_t>& out) const;
-  // A training hut of `tribe` with room for one more, or -1.
-  std::int32_t open_training_hut(std::int32_t tribe) const;
+  // A hut of `kind` of `tribe` with room for one more, or -1.
+  std::int32_t open_hut(std::int32_t tribe, HutKind kind) const;
+  std::int32_t open_training_hut(std::int32_t tribe) const {
+    return open_hut(tribe, HutKind::kTraining);
+  }
+  // The hut try_train would send a brave into now (room, and the wood for
+  // the trainee), or -1.
+  std::int32_t trainer(std::int32_t tribe) const;
   std::int32_t huts_of(std::int32_t tribe, HutKind kind) const;
   // Marks every node reachable on foot from `start` in reach_stamp_.
   void flood(std::int32_t start);
@@ -216,6 +260,7 @@ class TribeAi {
   std::uint32_t reach_generation_ = 0;
   std::vector<std::int32_t> queue_;
   std::vector<std::int32_t> ids_;
+  std::vector<std::int32_t> more_;
   std::vector<std::pair<double, std::int32_t>> ranked_;
 };
 

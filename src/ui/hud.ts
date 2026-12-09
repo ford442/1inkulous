@@ -1,5 +1,6 @@
 import type { DragRect } from '../input/input'
-import { kindName, siteProblem, woodCost, type HutGhost } from '../game/huts'
+import { BUILD_KEYS, kindName, siteProblem, woodCost, type HutGhost } from '../game/huts'
+import { Role, ROLE_NAMES, ROLES } from '../sim/role'
 import { SPELL_NAMES, spellProblem, type SpellPreview, type SpellSlot } from '../game/shaman'
 import type { SpellCast } from '../sim/simulation'
 import { SpellResult, type Spell } from '../sim/spell'
@@ -29,6 +30,10 @@ export type FollowerReadout = {
   readonly selectedCount: number
   readonly walkingCount: number
   readonly warriorCount: number
+  /** The player's followers of each role, shaman left out, in Role order. */
+  readonly roleCounts?: readonly number[]
+  /** The selected ones of each role, in Role order. */
+  readonly selectedRoleCounts?: readonly number[]
 }
 
 /** The slice of the huts the HUD reports on. */
@@ -38,6 +43,8 @@ export type HutReadout = {
   /** Wood the player's next dwelling and training hut cost. */
   readonly dwellingCost: number
   readonly trainingCost: number
+  /** Wood the next hut of each kind costs, in HutKind order. Falls back to the two above. */
+  readonly costs?: readonly number[]
   readonly ghost: HutGhost | null
   readonly count: number
   readonly housedCount: number
@@ -184,16 +191,37 @@ export type Hud = {
   setSelectionBand: (band: DragRect | null) => void
 }
 
+/** "3 braves, 1 preacher": the roles with anyone in them, in Role order. */
+export function roleMix(counts: readonly number[]): string {
+  const parts: string[] = []
+  ROLES.forEach((role, index) => {
+    const count = counts[index] ?? 0
+    if (count > 0) {
+      parts.push(`${count} ${ROLE_NAMES[role][count === 1 ? 0 : 1]}`)
+    }
+  })
+  return parts.join(', ')
+}
+
 /** The follower line: who is out, and what they are doing. Pure. */
 export function followerLine(followers: FollowerReadout): string {
-  const warriors =
-    followers.warriorCount > 0
-      ? ` (${followers.warriorCount} warrior${followers.warriorCount === 1 ? '' : 's'})`
-      : ''
-  return (
-    `${followers.count} followers${warriors} · ${followers.selectedCount} selected · ` +
-    `${followers.walkingCount} walking`
-  )
+  let mix: string
+  if (followers.roleCounts) {
+    // Braves are the default; name them only once someone else is about.
+    const others = followers.roleCounts.some((count, index) => index !== Role.brave && count > 0)
+    mix = others ? ` (${roleMix(followers.roleCounts)})` : ''
+  } else {
+    mix =
+      followers.warriorCount > 0
+        ? ` (${followers.warriorCount} warrior${followers.warriorCount === 1 ? '' : 's'})`
+        : ''
+  }
+  const chosen = followers.selectedRoleCounts ? roleMix(followers.selectedRoleCounts) : ''
+  const selected =
+    followers.selectedCount > 0 && chosen
+      ? `${followers.selectedCount} selected: ${chosen}`
+      : `${followers.selectedCount} selected`
+  return `${followers.count} followers${mix} · ${selected} · ${followers.walkingCount} walking`
 }
 
 /** The HUD's population and build line. Pure, so it can be checked without a DOM. */
@@ -201,9 +229,11 @@ export function hutLine(huts: HutReadout): string {
   const head =
     `population ${huts.population} · ${huts.count} hut${huts.count === 1 ? '' : 's'}, ` +
     `${huts.housedCount} inside`
+  const costOf = (kind: HutKind): number =>
+    huts.costs?.[kind] ?? (kind === HutKind.training ? huts.trainingCost : huts.dwellingCost)
   if (huts.building) {
     const kind = huts.buildKind ?? HutKind.dwelling
-    const cost = kind === HutKind.training ? huts.trainingCost : huts.dwellingCost
+    const cost = costOf(kind)
     const site = huts.ghost
       ? huts.ghost.site === HutSite.ok
         ? `click to build (${woodCost(cost)}; Shift keeps placing)`
@@ -211,9 +241,13 @@ export function hutLine(huts: HutReadout): string {
       : 'point at the ground'
     return `${head} · placing a ${kindName(kind)}: ${huts.notice ?? site}`
   }
-  return huts.notice
-    ? `${head} · ${huts.notice}`
-    : `${head} · B hut (${woodCost(huts.dwellingCost)}) · T training hut (${woodCost(huts.trainingCost)})`
+  if (huts.notice) {
+    return `${head} · ${huts.notice}`
+  }
+  const menu = BUILD_KEYS.filter(([, kind]) => huts.costs !== undefined || kind <= HutKind.training)
+    .map(([code, kind]) => `${code.slice(3)} ${kindName(kind)} (${woodCost(costOf(kind))})`)
+    .join(' · ')
+  return `${head} · ${menu}`
 }
 
 /** The trees line. Pure. */
@@ -401,11 +435,13 @@ export function createHud(): Hud {
       <div id="hud-opponents"></div>
       <p class="match-end" id="hud-match" role="status" hidden></p>
       <p class="hint">Right-drag to orbit · scroll to zoom · 1–4 cardinal views · 0 or middle-click resets</p>
-      <p class="hint">Drag a box to select · Shift-drag adds · click ground clears · right-click sends them</p>
+      <p class="hint">Drag a box to select · Shift-drag adds · click ground clears · right-click sends them · Ctrl- or R-right-click attack-moves</p>
+      <p class="hint">5 braves · 6 warriors · 7 preachers · 8 firewarriors: selects all of yours (Shift adds) · idle fighters take on enemies that come near, then go back</p>
       <p class="hint">Hold C to sculpt: left raises, right lowers, Shift-left flattens · wheel sizes the brush · [ ] strength</p>
-      <p class="hint">B places a hut on a flat pad, T a training hut · water, uneven, and occupied ground refuse it · huts block walking</p>
+      <p class="hint">B places a hut on a flat pad, T a training hut, Y a temple, U a fire hut, I a guard tower · water, uneven, and occupied ground refuse it · huts block walking</p>
       <p class="hint">Right-click a hut to send the selected braves inside, or with nobody selected to empty it · right-click a tree to chop it</p>
-      <p class="hint">A brave sent into a training hut, with wood to spare, comes out a warrior · warriors strike enemies next to them</p>
+      <p class="hint">A brave sent into a training hut, with wood to spare, comes out a warrior · a temple makes a preacher · a fire hut a firewarrior</p>
+      <p class="hint">Preachers talk enemy braves and warriors over to your side, if nobody strikes them first · firewarriors shoot from range · a warrior or firewarrior sent into a guard tower shoots from it</p>
       <p class="hint">F finds the shaman · L aims a Land Bridge: click across water from her, or drag shore to shore</p>
       <p class="hint">Rival tribes play themselves: kill their shamans to win, and keep yours alive · warriors are the way to do it</p>
       <p class="hint">P opens the world menu: the campaign, a random world, a world file, and the editor</p>

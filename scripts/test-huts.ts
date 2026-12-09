@@ -270,8 +270,9 @@ check('the HUD counts everyone, walking and housed', hutLine(huts).startsWith('p
   hutLine(huts))
 huts.update(5000, { keys: new Set(), pressed: new Set(), pointer: pointer() }, view)
 check('the notice ages out', huts.notice === null)
-check('and the line offers both build keys, with their prices',
-  hutLine(huts).endsWith('B hut (10 wood) · T training hut (15 wood)'), hutLine(huts))
+check('and the line offers every build key, with its price',
+  hutLine(huts).includes('B hut (10 wood) · T training hut (15 wood) · Y temple (') &&
+    hutLine(huts).includes(' · U fire hut (') && hutLine(huts).includes(' · I guard tower ('), hutLine(huts))
 
 await realCore()
 

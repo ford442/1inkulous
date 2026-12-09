@@ -15,7 +15,10 @@ export type Ptr = number
 export type CoreExports = {
   /** Encoded as MAJOR * 10000 + MINOR * 100 + PATCH. */
   _core_version: () => number
-  /** Latest completed step's packed events: 12 floats per event, at most 64. */
+  /**
+   * Latest completed step's packed events: 15 floats per event (kStepEventFloats),
+   * at most 64.
+   */
   _core_event_count: () => number
   _core_events: () => Ptr
   /**
@@ -230,9 +233,17 @@ export type CoreExports = {
   _core_follower_selected_count: () => number
   /**
    * Paths every selected follower to the terrain point under the direction.
-   * Returns how many found a route.
+   * Returns how many found a route. A plain move: fighters walk past enemies
+   * (a warrior still strikes whoever he passes within reach).
    */
   _core_follower_order_move: (x: number, y: number, z: number) => number
+  /**
+   * The attack-move: the same walk, but every warrior, preacher and
+   * firewarrior among them takes on an enemy that comes within its aggro on
+   * the way, chases it on the leash, then walks on. Returns how many found a
+   * route.
+   */
+  _core_follower_order_attack: (x: number, y: number, z: number) => number
   /**
    * Copies the waypoints follower `id` has still to reach into the route buffer
    * and returns how many: 0 when it is idle, -1 for a bad id. Read-only debug
@@ -252,8 +263,9 @@ export type CoreExports = {
   /** The tree a follower has been sent to chop, or -1 (also for a bad id). */
   _core_follower_tree: (id: number) => number
   /**
-   * A follower's role: 0 brave, 1 warrior; -1 for a bad id. Mirrors
-   * inkulous::Role, and rides in the instance flags from bit 3 up.
+   * A follower's role: 0 brave, 1 warrior, 2 preacher, 3 firewarrior; -1 for a
+   * bad id. Mirrors inkulous::Role, and rides in the instance flags from bit 3
+   * up.
    */
   _core_follower_role: (id: number) => number
   /**
@@ -269,6 +281,31 @@ export type CoreExports = {
   _core_follower_max_health: () => number
   /** Sets health, clamped to [0, max]. For tests and scenario setup. */
   _core_follower_set_health: (id: number, health: number) => void
+  /**
+   * The fight. The enemy follower `id` has taken on — chasing it or standing
+   * in reach — or -1 (also for a bad id).
+   */
+  _core_follower_target: (id: number) => number
+  /** 1 while follower `id` walks back to where it stood after a chase. */
+  _core_follower_returning: (id: number) => number
+  /** A preacher's listener, or -1; and the seconds it has been talking to them. */
+  _core_follower_channel_target: (id: number) => number
+  _core_follower_channel: (id: number) => number
+  /**
+   * Moves follower `id` to `tribe` with no preacher: for tests and scenario
+   * setup. Returns 1, or 0 for a bad id or tribe, or the shaman.
+   */
+  _core_follower_convert: (id: number, tribe: number) => number
+  /**
+   * Each role's fixed numbers, in world units along the ground: how close it
+   * must be to strike, shoot or preach, and how far an idle one looks for an
+   * enemy; 0 for a bad role. The leash: how far from where it stood a fighter
+   * chases before it walks back. And the seconds a preacher needs.
+   */
+  _core_role_reach: (role: number) => number
+  _core_role_aggro: (role: number) => number
+  _core_engage_leash: () => number
+  _core_convert_seconds: () => number
   /**
    * Whether `tribe` could build a hut of `kind` on the node nearest the
    * direction: 0 yes, otherwise the reason — 1 no grid (or an unknown kind),
@@ -321,14 +358,21 @@ export type CoreExports = {
   /** Kind of hut `id`, or -1 for a bad id. */
   _core_hut_kind: (id: number) => number
   /**
-   * Sends selected braves into hut `id`, as many as it has room for. A
-   * training hut takes nobody while its tribe is short of a warrior's wood.
-   * Returns how many were sent.
+   * The role of whoever mans guard tower `id`, or -1 if it is empty, not a
+   * tower, or a bad id.
+   */
+  _core_hut_garrison: (id: number) => number
+  /**
+   * Sends selected braves into hut `id`, as many as it has room for — or, into
+   * a guard tower, selected warriors and firewarriors. A hut that trains takes
+   * nobody while its tribe is short of a trainee's wood. Returns how many were
+   * sent.
    */
   _core_hut_order_enter: (id: number) => number
   /**
-   * Sends everyone inside hut `id` back out of the door as braves, as far as
-   * the follower ceiling allows. Returns how many came out.
+   * Sends everyone inside hut `id` back out of the door as braves (a tower's
+   * garrison as what he was), as far as the follower ceiling allows. Returns
+   * how many came out.
    */
   _core_hut_eject: (id: number) => number
   /**
@@ -345,6 +389,15 @@ export type CoreExports = {
    */
   _core_warrior_cost: () => number
   _core_train_seconds: () => number
+  /**
+   * The same for every kind: people it holds, wood a trainee costs (0 for a
+   * kind that trains nobody) and the seconds training takes; 0 for a bad kind.
+   * And how far a guard tower shoots, in world units.
+   */
+  _core_hut_kind_capacity: (kind: number) => number
+  _core_hut_trainee_cost: (kind: number) => number
+  _core_hut_train_seconds: (kind: number) => number
+  _core_tower_reach: () => number
   /**
    * Wood `tribe` holds, 0 for a bad tribe; and a setter for tests and
    * scenario setup, clamped at 0.
@@ -523,8 +576,10 @@ export type CoreExports = {
    * What the tribe's last think did — 0 waited, 1 cast a spell, 2 sent the
    * shaman to the shore to bridge from, 3 built a hut, 4 flattened a pad, 5
    * sent braves to chop, 6 sent a brave to train, 7 sent warriors to attack, 8
-   * sent braves home to breed (mirrors inkulous::AiAction) — how many thinks
-   * did something, and how many there have been.
+   * sent braves home to breed, 9 manned a guard tower, 10 turned out to
+   * defend the village, 11 sent preachers to convert (mirrors
+   * inkulous::AiAction) — how many thinks did something, and how many there
+   * have been.
    */
   _core_ai_last_action: (tribe: number) => number
   _core_ai_actions: (tribe: number) => number
@@ -535,9 +590,11 @@ export type CoreExports = {
    * between thinks, the huts it stops at, how far round home it builds and
    * forages in world units, the fewest enemies a Swamp or Blast must catch (0
    * never), idle warriors it gathers at home before marching, braves it keeps
-   * housed to breed, and whether it bridges (0 or 1). Each is clamped. Kept
-   * across core_ai_enable; core_world_clear puts the defaults back. Returns 1,
-   * or 0 for a bad tribe.
+   * housed to breed, whether it bridges (0 or 1), the preachers and
+   * firewarriors it keeps and the guard towers it builds (0 none), the escort
+   * of fighters each band of preachers takes, and whether it defends the
+   * village (0 or 1). Each is clamped. Kept across core_ai_enable;
+   * core_world_clear puts the defaults back. Returns 1, or 0 for a bad tribe.
    */
   _core_ai_configure: (
     tribe: number,
@@ -549,10 +606,15 @@ export type CoreExports = {
     muster: number,
     settle: number,
     bridges: number,
+    preachers: number,
+    firewarriors: number,
+    towers: number,
+    escort: number,
+    defend: number,
   ) => number
   /**
    * One weight as the AI holds it, in the order core_ai_configure takes them
-   * (0 think_seconds .. 7 bridges); 0 for a bad tribe or field.
+   * (0 think_seconds .. 7 bridges .. 12 defend); 0 for a bad tribe or field.
    */
   _core_ai_personality: (tribe: number, field: number) => number
 }

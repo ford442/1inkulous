@@ -506,7 +506,7 @@ const tickSeconds = (sim: Simulation, seconds: number) => {
   check('and takes one when there is', huts.notice === '1 going in', huts.notice ?? '')
   tickUntil(sim, 60, () => followers.warriorCount > 0)
   check('who comes out a warrior, counted on the HUD', followers.warriorCount === 1 &&
-    followerLine(followers).includes('(1 warrior)'), followerLine(followers))
+    followerLine(followers).includes('1 warrior)'), followerLine(followers))
 }
 
 /** A camera ray through an NDC point. */

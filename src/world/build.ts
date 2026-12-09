@@ -10,6 +10,7 @@ import type { Simulation, WorldGenParams } from '../sim/simulation'
 import { aiWeights, personalityLabel } from './personalities'
 import {
   decodeHeightField,
+  HUT_KINDS,
   nodeCountFor,
   SPELL_KEYS,
   type HutSpec,
@@ -450,7 +451,7 @@ function populate(
       ? (others.sort((a, b) => angleBetween(a, home) - angleBetween(b, home))[0] ?? null)
       : null
     huts.forEach((hut, k) => {
-      const kind = hut.kind === 'training' ? HutKind.training : HutKind.dwelling
+      const kind = HUT_KINDS.indexOf(hut.kind) as HutKind
       // As given, or worked out and rounded once: see resolveHomes.
       let at: Vec3 | null = null
       if (hut.at) {
@@ -521,6 +522,8 @@ function populate(
       ...((tribe.shaman ?? true) ? (['shaman'] as const) : []),
       ...Array.from({ length: tribe.braves ?? 0 }, () => 'brave' as const),
       ...Array.from({ length: tribe.warriors ?? 0 }, () => 'warrior' as const),
+      ...Array.from({ length: tribe.preachers ?? 0 }, () => 'preacher' as const),
+      ...Array.from({ length: tribe.firewarriors ?? 0 }, () => 'firewarrior' as const),
     ]
     const placed: UnitSpec[] = []
     if (roles.length > 0) {
@@ -548,8 +551,8 @@ function populate(
         problems.push(`${tribeName(tribe)}: the ${unitSpec.role} at [${at.join(', ')}] has nowhere to stand`)
         continue
       }
-      if (unitSpec.role === 'warrior') {
-        simulation.setFollowerRole(id, Role.warrior)
+      if (unitSpec.role !== 'shaman' && unitSpec.role !== 'brave') {
+        simulation.setFollowerRole(id, Role[unitSpec.role])
       }
       bakedUnits[i]!.push(unitSpec)
     }
@@ -644,7 +647,7 @@ function bake(
     trees.push([...at, simulation.treeSize(id), simulation.treeTurn(id)])
   }
   const tribes: TribeSpec[] = scenario.tribes.map((tribe, i) => {
-    const { braves: _braves, warriors: _warriors, units: _units, huts: _huts, home: _home, shaman: _shaman, ...rest } = tribe
+    const { braves: _braves, warriors: _warriors, preachers: _preachers, firewarriors: _firewarriors, units: _units, huts: _huts, home: _home, shaman: _shaman, ...rest } = tribe
     const home = homes[i]
     return {
       ...rest,

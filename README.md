@@ -81,9 +81,9 @@ CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
 | `npm run test:shaman` | Shaman, mana and the four spells — cast, cancelled, short of mana, cooling down, and one enemy shaman — first on the core alone (no planet module), then aimed and cast through the game module |
 | `npm run test:terrain` | The core owns the ground: the brush moves core, graph, feet and mesh together, and a pick agrees with a path |
 | `npm run test:economy` | Chopping, what huts cost, eject, training a warrior and a kill: on the core alone, then through the game modules |
-| `npm run test:ai` | The enemy tribe grows, chops, builds, trains and attacks; bridges when it can pay; swamps a crowd; and stops taking orders while its shaman is down. Scenario outcomes and the opening game are checked too |
+| `npm run test:ai` | The enemy tribe grows, chops, builds, trains and attacks; bridges when it can pay; swamps a crowd; and stops taking orders while its shaman is down. Scenario outcomes and the opening game are checked too, and a full match of two warlords on Temple Reach that trains every role, mans and fires a tower, converts and shoots |
 | `npm run test:memory` | The core's heap holds the opening world and a full tribe without growing, and the module declares a ceiling |
-| `npm run test:worker` | The core moved to a worker over a MessageChannel, both transports: the log replays to the same world and state hash, commands and queries answer, and the host's replay plays back to the same hash |
+| `npm run test:worker` | The core moved to a worker over a MessageChannel, both transports: the log replays to the same world and state hash, commands and queries answer, and the host's replay plays back to the same hash; Temple Reach on the AI in lockstep with an in-process core, every step's events (conversions and bolts included) and every tower's garrison the same |
 | `npm run test:scenarios` | Worlds as data: every shipped world and the catalogue parse; a broken world is refused saying where (a typo, two shamans, a height field the wrong length, …); canonical text reads back as itself; a seed and parameters generate the same ground to the bit, with the land asked for; every shipped world builds as its file says, and its baked copy is the same world to the state hash; the editor's edits survive export → import → export byte for byte and build the world it showed; every shipped world, all tribes on the AI, finishes; the campaign remembers wins, whatever storage does |
 | `npm run test:replay` | Determinism: the opening world, both tribes on the AI, 10,000 steps on ragged frame times, replayed twice to the same state hash and every checkpoint; another seed, a nudged order and a late one are each caught; the checked-in recording still plays to its hash; no `Math.random` in `src/sim` or `src/game`. `-- file.replay.json` plays a saved replay instead; `-- --record` re-records the checked-in one |
 | `npm run test:interpolation` | Followers drawn between steps: at 144 Hz on a 30 Hz core a walker moves the same distance every frame (and would stutter without it), the previous pose is the one the step began from, someone set down is not slid, and the shader and renderer source say the same |
@@ -91,7 +91,7 @@ CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
 | `npm run test:shaders` | Compile every composed shader in headless WebGPU, including the f16 variant when available; requires Playwright's Chromium (`npx playwright install chromium`) |
 | `npm run test:assets` | The asset path with no browser: the glTF reader on plain, quantised and meshopt-compressed files (one of them the real optimiser's output), node transforms, every refusal; a model made into a follower, and the procedural pawn written out and read back as itself; the manager's progress, caching, optional versus required, cancelling and index; the loading bar's numbers |
 | `npm run test:audio` | Sound with no speaker: settings and `localStorage` (hostile storage included), the listener's geometry, the events the world raises (chops, huts, casts, deaths) and which sound each makes, and the engine driven against a stand-in `AudioContext` that refuses what the real one refuses — mute and volume restored on load, voices capped, samples over synthesis |
-| `npm run test:events` | The sound events against the real game, with the core in-process and behind a worker: a follower killed, a tree planted and chopped down (six blows, one felling), a hut raised, a Blast cast — each reported once, where it happened, and the opening seconds quiet. The worker run is what proves the events survive the snapshot proxy |
+| `npm run test:events` | The sound events against the real game, with the core in-process and behind a worker: a follower killed, a tree planted and chopped down (six blows, one felling), a hut raised, a Blast cast, a preacher converting an enemy brave, a firewarrior's bolt — each reported once, where it happened, and the opening seconds quiet. The worker run is what proves the events survive the snapshot proxy |
 | `npm run test:bundle` | The bundle-size report: files sorted into categories, sizes measured, budgets enforced with an exit code, and that CI runs it |
 | `npm run check:webgpu` | The real game drawn in headless Chromium on a software GPU: every shader compiles, no validation errors, GPU normals match the CPU's, particles and timings work, with and without optional features; a loaded glTF replaces the followers on screen; every synthesised sound renders offline; the audio engine, HUD and `localStorage` work in the browser's own. Needs the core built and Playwright; not part of `npm test` (see [Headless WebGPU check](#headless-webgpu-check)) |
 | `npm run report:bundle` | What `dist/` weighs, by category and file, raw/gzip/brotli, against `bundle-budget.json` — after `npm run build`. CI runs it and puts the table in the job summary |
@@ -109,7 +109,7 @@ declared once, in `cpp/include/1inkulous/core_abi.h`; the `_core_*` typings
 `npm run gen:abi` and checked in, and `core.d.ts` adds only the Emscripten
 runtime half (`HEAPF32` and friends). The same command emits `core-limits.ts`
 from the constexpr ceilings (`kMaxFollowers`, `kMaxHuts`, `kMaxTrees`,
-`kMaxTribes`, `kMaxStepEvents`) so the snapshot, the renderer and the scenario
+`kMaxTribes`, `kMaxStepEvents`) and the step event's width (`kStepEventFloats`) so the snapshot, the renderer and the scenario
 schema size their buffers from the headers. Edit the header, run `gen:abi`,
 commit both: `npm run test:abi` fails when either generated file is stale, when
 a declaration `core_abi.cpp` does not export (or an export it does not declare),
@@ -128,7 +128,7 @@ sized rather than left to grow: 32 MB to start, 128 MB at most. The build prints
 what the binary declares, read back out of the `.wasm`:
 
 ```
-wasm core (Release) written to src/wasm/  (108K core.wasm, memory 32MB initial, 128MB maximum)
+wasm core (Release) written to src/wasm/  (180K core.wasm, memory 32MB initial, 128MB maximum)
 ```
 
 A full tribe (`kMaxFollowers`) all sent across the default planet, huts and all,
@@ -451,7 +451,7 @@ music ────────────────────────�
   from being built at all. The HUD has a mute button and a master slider; `K`
   toggles mute.
 - **Synthesised, with recordings over them.** Each sound — chop, build
-  complete, spell cast, spell impact, death, UI click — has a voice written in a
+  complete, spell cast, spell impact, death, conversion, bolt, UI click — has a voice written in a
   few lines of oscillators and noise (`src/audio/sounds.ts`), so the game has
   sound from the first commit and none of it is anyone else's. The manifest lists
   `audio/<name>.ogg` for each; when the file is present and decodes, it plays
@@ -462,7 +462,9 @@ music ────────────────────────�
 (`src/game/gameEvents.ts`) is the spell landings the particles are made from
 and the rest of what the world did: a chop blow (the tree's chop progress
 crossing one of six marks), a tree felled, a hut built (huts go up whole, so
-this is also when building completes), a spell cast and one landing, a death.
+this is also when building completes), a spell cast and one landing, a death,
+a conversion and a bolt (these last two straight from the core's step events,
+which also feed the renderer through `game.takeEffects()`).
 The core does not push events — it keeps state — so these are *read* from it,
 by looking at what changed since the last step (and not at all on frames
 where none ran). That keeps them out of the
@@ -493,9 +495,11 @@ sit 10–30% over what each code category weighs today, with 2 MB for art,
 sound and worlds together; raising one is a deliberate edit in the pull
 request that needs it — worlds as data (the scenario schema and its validator,
 the builder, the campaign and menu) raised `entry`, the world generator
-`wasm`, and the editor `lazy`.
-At the time of writing: entry 72.1 kB, worker 8.4 kB, wasm 62.3 kB, lazy
-10.8 kB, all gzipped.
+`wasm`, and the editor `lazy`; engaging, conversion, firewarriors, the three
+new buildings and the AI that uses them raised `wasm` again (70 000 to
+74 000 bytes; the core grew 4.6 kB gzipped).
+At the time of writing: entry 76.8 kB, worker 9.3 kB, wasm 69.0 kB, lazy
+10.9 kB, all gzipped.
 
 ### Licences
 
@@ -647,12 +651,15 @@ host until the clock reaches it), and a peer to compare checkpoints with.
 | Shift-click a follower | Add to (or drop from) the selection |
 | Click bare ground | Clear the selection |
 | Right-click | Send the selected followers walking there |
+| Ctrl + right-click, or hold `R` + right-click | Attack-move: walk there, taking on enemies met on the way |
+| `5` / `6` / `7` / `8` | Select every one of your braves / warriors / preachers / firewarriors (Shift adds; the shaman is never picked) |
 | Hold `C` + left / right drag | Raise / lower terrain |
 | Hold `C` + Shift + left drag | Flatten terrain to the height where the stroke began |
 | `B` | Build mode: place a hut (`B`, `Esc` or right-click cancels) |
 | `T` | Build mode: place a training hut (`T`, `Esc` or right-click cancels; `B` switches) |
+| `Y` / `U` / `I` | Build mode: a temple / a fire hut / a guard tower (the same rules as `T`) |
 | Click, in build mode | Build there, if the site is good and the tribe has the wood (Shift keeps placing) |
-| Right-click a hut | Send the selected braves inside |
+| Right-click a hut | Send the selected braves inside (a guard tower: a warrior or firewarrior) |
 | Right-click your hut, nothing selected | Send everyone inside back out |
 | Right-click a tree | Send up to three of the selected braves to chop it |
 | Hold `C` + wheel, `[` `]` | Brush size, brush strength |
@@ -765,8 +772,13 @@ copies it out of linear memory once per frame and draws the whole tribe in a
 single call. The selection ring is part of the same mesh and collapses to a
 degenerate point in the vertex shader when the follower is not selected, which
 is cheaper than a second pipeline. A follower's role rides in the same flags
-word, from bit 3 up (`kRoleShift`), and a warrior's bone-white headband and
-club are two more parts of that mesh that collapse the same way on a brave.
+word, from bit 3 up (`kRoleShift`), and the vertex shader reads it: a warrior
+is a shade stockier, with a bone-white headband and a dark club; a preacher is
+tall and slight in a violet-shifted robe with a gold band and no club; a
+firewarrior wears an ember-shifted robe, a soot band and a glowing staff. The
+band and club are two more parts of that mesh that collapse the same way on
+whoever does not carry them. A shift, not a new colour: the tribe still
+reads first.
 
 `core_nav_route` and `core_follower_route` copy a route — raw or smoothed, or
 what a follower has left to walk — into a scratch buffer, for tests and for a
@@ -818,8 +830,9 @@ placement, kind, tribe, door, occupants, breeding, training and the nodes it
 stands on. It lives in the C++ core next to the followers
 (`cpp/src/huts.cpp`); TypeScript runs build mode, picks huts under the cursor
 and draws them (`src/game/huts.ts`). There are two kinds, on the same site
-and footprint rules: the dwelling described here (B), and the training hut
-(T) in [Wood, trees and warriors](#wood-trees-and-warriors).
+and footprint rules: the dwelling described here (B); the training hut (T),
+temple (Y) and fire hut (U) in [Wood, trees and warriors](#wood-trees-and-warriors);
+and the guard tower (I) in [Fighting](#fighting).
 
 **A hut stands on a nav node, and its footprint is that node and its
 neighbours.** Placing snaps to the node nearest the click. Every footprint
@@ -843,7 +856,8 @@ faces the camera. Placing never sculpts.
 
 **Huts cost wood.** A tribe's first dwelling is free, so the opening village
 can build before anyone has felled a tree; every one after costs 10 wood,
-and a training hut 15. The core judges the price with the site: a site the
+a training hut 15, a temple or fire hut 20 and a guard tower 15
+(`kHutRules` in `huts.hpp`). The core judges the price with the site: a site the
 ground would take but the stockpile cannot pay for is refused, nothing is
 spent, and the ghost shows red with the price on the HUD. A hut placed
 unclaimed through the core (no tribe) is free. `core_huts_clear` gives the
@@ -864,7 +878,8 @@ already on the way is counted. It is an ordinary group move to the hut's door, r
 pad, with the hut remembered on each follower, so formation and avoidance work
 as they do for any order. A hut placed with B belongs to the player's tribe,
 and only that tribe goes in (one placed unclaimed through the core belongs to
-the first tribe sent to it). The shaman and warriors never go in. A follower that comes
+the first tribe sent to it). The shaman never goes in, and nor do trained
+roles, except a warrior or firewarrior into a guard tower. A follower that comes
 within reach — the ring of free nodes round the pad, and a body's width more —
 goes inside: it leaves the follower set and becomes one of the hut's
 occupants. One that stops short, or gets another order, drops the enter
@@ -885,8 +900,11 @@ training hut lets the trainee out a brave again and puts the wood back.
 **Rendering is one more instanced draw**: the core keeps a packed hut buffer
 (position, heading, tribe, occupants, kind) beside the follower one. The roof
 takes the owning tribe's colour, and the door glows once someone lives
-there. A training hut is the same mesh drawn taller and narrower, in dark
-timber under a slate roof. The ghost is one more instance on the end of that
+there. Every kind is the same mesh drawn to its own width and height, in its
+own walls and roof (`kindLook` in `hut.wgsl`): a training hut taller and
+narrower in dark timber under slate; a temple broad and pale under gold, its
+door burning white; a fire hut charred under an ember roof, its door red; a
+guard tower a thin stone spire twice a dwelling's height. The ghost is one more instance on the end of that
 buffer, drawn blended, with the kind being placed.
 
 ### Not done yet
@@ -894,7 +912,7 @@ buffer, drawn blended, with the kind being placed.
 - Sculpting under a hut moves it with the ground rather than damaging it.
 - Paths go round a pad corner to corner; there is no corner offset or
   velocity-obstacle steering yet, so a crowd hugs the footprint.
-- No upgrades, and only the one training building.
+- No upgrades.
 
 ## Wood, trees and warriors
 
@@ -924,23 +942,34 @@ wood go to the tribe of whoever landed the last blow. Any other order drops
 the chop; one that stops short drops it too. Warriors and the shaman do not
 chop.
 
-**Roles.** Every follower has one (`Role` in `followers.hpp`): brave, the
-default, or warrior. The shaman stays a flag on a brave. A role changes
-only constants (`kRoleStats`): a warrior walks 25% faster and strikes; a
-brave does neither.
+**Roles.** Every follower has one (`Role` in `followers.hpp`): brave (the
+default), warrior, preacher or firewarrior. The shaman stays a flag on a
+brave. A role changes only constants (`kRoleStats`):
 
-**Training.** Send a brave into a training hut while the tribe has 5 wood.
-The wood is paid at the door, the brave is consumed, and eight seconds later
-a warrior steps out. It holds one at a time, and turns a brave away while
-the tribe cannot pay.
+| Role | Speed | Does | Reach | Notices enemies within |
+| --- | --- | --- | --- | --- |
+| Brave | 1 | chops, goes into huts | — | — |
+| Warrior | 1.25 | strikes for 20 health a second | 0.04 | 0.14 |
+| Preacher | 0.9 | talks an enemy brave or warrior over in 6 seconds | 0.07 | 0.12 |
+| Firewarrior | 1.1 | shoots a bolt for 25 every 2 seconds | 0.11 | 0.16 |
 
-**Combat** is the smallest thing that makes the role matter. Every fixed
-step, after everyone has moved, each warrior strikes the nearest enemy
-follower within 0.04 of it for 20 health a second — five seconds to cut down
-someone alone, whatever their role. All the blows of a step land together,
-and anyone at zero health is taken out of the set (`FollowerSet::fight`). No
-chasing, formations, ranged attacks or fire: move warriors next to an enemy
-and they fight.
+Distances are radians on the planet; a spacing between two followers is
+0.024.
+
+**Training.** Send a brave into a training building while the tribe has the
+wood for the kit. The wood is paid at the door, the brave is consumed, and a
+little later someone else steps out. Each holds one at a time, and turns a
+brave away while the tribe cannot pay.
+
+| Building | Key | Costs | Makes | Kit | Takes |
+| --- | --- | --- | --- | --- | --- |
+| Training hut | `T` | 15 wood | a warrior | 5 wood | 8 s |
+| Temple | `Y` | 20 wood | a preacher | 8 wood | 10 s |
+| Fire hut | `U` | 20 wood | a firewarrior | 10 wood | 10 s |
+
+Emptying one lets the trainee out a brave again and puts the kit's wood back.
+
+**Combat**: see [Fighting](#fighting).
 
 `npm run test:economy` checks all of it on the core alone — a forest planted
 and replanted from a seed, a tree chopped by one brave and by three, the free
@@ -951,12 +980,86 @@ and then the same orders through the game modules with synthetic clicks.
 
 - A brave fells one tree and stops; nobody looks for the next one, and the
   wood arrives without being carried home.
-- Warriors do not seek out enemies or answer an attack, and nobody fights
-  back but other warriors.
-- No preachers, firewarriors, spies, boats, balloons or guard towers; no
-  vault of knowledge.
+- No spies, super-warriors, boats or balloons; no vault of knowledge.
 - No chopping or striking animation: a timer, a lean, and a removed
   instance.
+
+## Fighting
+
+All of it is in the core, every fixed step after everyone has moved: first
+who goes after whom (`FollowerSet::engage`, `cpp/src/follower_engage.cpp`),
+then the blows, bolts and sermons (`FollowerSet::fight`,
+`cpp/src/follower_combat.cpp`), then the towers (`HutSet::guard`). Both run
+on a neighbour index built at `kSeekReach` (0.16), the widest any role looks;
+a native test holds every role's reach and aggro inside it.
+
+**Engage and defend.** An idle warrior, preacher or firewarrior picks the
+nearest enemy inside its aggro radius — nearest first, ties to the lowest id,
+so it is deterministic — remembers where it stood, and goes after them,
+re-routing every half second as they move and holding once within 80% of its
+reach. A preacher only picks enemy braves and warriors, never a shaman, a
+preacher or a firewarrior. Nobody chases further than 0.3 from where they
+stood (`kEngageLeash`): past that, or once the target is dead, converted or
+gone, they walk back. Braves, the shaman, anyone with a hut or a tree to go
+to, and anyone walking a plain move order mind their own business.
+
+**Retaliation.** A blow records who struck (`Damage::source_id`), and an idle
+fighter answers its attacker first, even from beyond its aggro radius, within
+the same leash.
+
+**Attack-move.** Ctrl + right-click (or R + right-click) is
+`core_follower_order_attack`: the selection walks there as for a move, but
+its fighters take on whoever they meet, then pick up the march where they
+left it. Braves in the selection just walk.
+
+**Melee.** A warrior strikes the nearest enemy within 0.04 for 20 health a
+second: five seconds to cut down someone alone, whatever their role. All the
+blows of a step land together, and anyone at zero health is taken out of the
+set.
+
+**Conversion.** A preacher standing still beside an enemy brave or warrior
+(within 0.07) talks to them; six seconds on, they change tribe, keeping their
+role, and a `kConverted` event names who changed, the tribe they left
+(`tribe`), the preacher (`source_id`, `source_tribe`) and the preacher's
+place (the origin). A preacher who takes any blow loses the channel and
+starts again. The timer and its target are in the state hash. Anyone chasing
+someone who is now a friend stops.
+
+**Firewarriors** shoot: hitscan, the nearest enemy within 0.11, 25 health
+every two seconds. No projectile is simulated — the blow lands that step —
+and a `kBolt` event carries the shooter as origin and the one hit as
+direction, which the renderer turns into a streak of particles from one to
+the other (`burstsForBolt` in `src/engine/particles.ts`; the particle
+system's bursts gained an optional end point for it). Nothing per shot lives
+in the simulation but the shooter's cooldown.
+
+**Guard towers** (`I`, 15 wood) hold one warrior or firewarrior. Manned, a
+tower shoots the nearest enemy within 0.2 for 15 every 2.5 seconds, its bolt
+starting from the top of the tower; the garrison's role is kept, and comes
+back out with them on an eject. A tower blocks its footprint like any hut and
+rides the ground when it is sculpted.
+
+**Events** (`events.hpp`): `kConverted` (7) and `kBolt` (8) join the step
+events, and every event now has an origin, so `kStepEventFloats` is 15. The
+game maps them to `converted` and `bolt` game events for the speakers (a
+rising chime, a hiss; a tower's deeper) and the particles.
+
+`test_engage.cpp` covers engaging and killing, the aggro edge, a brave who
+never engages, the leash and the walk back, retaliation from beyond aggro, a
+plain move against an attack-move, a conversion completing (and its event), a
+preacher's choice of target, a struck preacher starting over, a firewarrior's
+bolt and cooldown, a manned tower shooting and its garrison coming out, and
+temple and fire hut training.
+
+### Not done yet
+
+- No formations: a group engages one by one, each on its nearest enemy.
+- A convert stays where they were converted; nobody walks them home, so two
+  tribes' preachers can trade the same brave back and forth until someone
+  strikes one of the preachers.
+- The HUD does not yet say who is in a tower; the garrison's role reaches the
+  main thread (`hutGarrison`, `HUT_META.garrison` in a worker snapshot) but
+  only the tests read it.
 
 ## The shaman and her spells
 
@@ -1082,24 +1185,46 @@ it does at most one thing, the first of:
    **Blast**, centred on the enemy with the most other enemies round them
    (the personality's `patch`, three by default) in her range, never with one
    of her own people or her huts in the disc.
-2. If the wood allows and there are fewer huts than `hutCap`, build: a
-   training hut first if there is none (the free first dwelling excepted),
-   otherwise a dwelling, on the nearest level site within `buildReach` of
-   home. With none level, she **Flattens** the nearest uneven site she can
-   reach, clear of every hut, and the hut goes up on a later think.
+2. If the wood allows and there are fewer huts (of every kind) than
+   `hutCap`, build, the free first dwelling excepted: a training hut if there
+   is none; then a temple if the personality wants `preachers` and has none;
+   then a fire hut if it wants `firewarriors` and has none; then guard towers
+   up to `towers`; otherwise a dwelling — on the nearest level site within
+   `buildReach` of home, its door facing away from home so doorsteps stay
+   clear of the village's lanes. With none level, she **Flattens** the
+   nearest uneven site she can reach, clear of every hut, and the hut goes up
+   on a later think.
 3. If fewer braves are housed than the tribe keeps breeding (`settle`), send
    idle braves into a dwelling with room — one always stays out.
 4. If braves are idle and trees stand within `forageReach` of home, send them
-   to chop. One is kept back when a training hut could take him.
-5. If a training hut has room and the wood allows, send a brave in.
-6. If warriors are idle, send them at the nearest enemy shaman: those already
-   out in the field at once, those at home once there are `muster` of them.
-   The ordinary group order is the attack move: they strike whoever they
-   pass, and every think resends the idle ones to where she is now.
+   to chop. One is kept back when a training building could take him.
+5. If a training building has room and the wood allows, send a brave in: a
+   temple while the tribe has fewer preachers than `preachers`, then a fire
+   hut while it has fewer firewarriors than `firewarriors`, else a training
+   hut for a warrior.
+6. If a guard tower is empty, send an idle fighter at home into it, a
+   firewarrior by choice.
+7. If `defend` is on and an enemy is inside the village (within
+   `buildReach` of home), attack-move the idle fighters at home onto the
+   nearest one.
+8. If preachers are idle, attack-move them at the nearest enemy brave or
+   warrior, with up to `escort` idle fighters from home walking with them.
+9. If warriors or firewarriors are idle, attack-move them at the nearest
+   enemy shaman: those already out in the field at once, those at home once
+   there are `muster` of them. Every think resends the idle ones to where she
+   is now; on the way they take on whoever they meet (see
+   [Fighting](#fighting)).
 
 Every one of these is the call the player's input reaches: `Shamans::cast`,
-`HutSet::place`, `HutSet::order_enter`, `TreeSet::order_chop` and
-`FollowerSet::order_move`.
+`HutSet::place`, `HutSet::order_enter`, `TreeSet::order_chop`,
+`FollowerSet::order_move` and `FollowerSet::order_attack`.
+
+The new knobs default to off (`preachers`, `firewarriors` and `towers` 0,
+`defend` false), so a default personality builds and trains what it always
+did. It still plays a little differently from before this change, because
+every follower now engages on its own: its warriors' march is an attack-move
+that stops to fight what it meets, idle warriors at home answer raiders
+without being told, and its huts' doors face outwards.
 
 **A shaman can die** from warrior damage like anyone else. When she does, her
 tribe has fallen (`core_shaman_fallen`): its people stop, drop out of the
@@ -1126,6 +1251,8 @@ The return timer and its configuration are included in the state hash.
   not grow: braves become
   warriors until it runs out of braves or wood.
 - Pathfinding for armies. Warriors walk as one ordinary group order.
+- The AI does not bring its converts home, and does not pull a garrison out
+  of a tower to attack.
 
 ## Worlds
 
@@ -1163,7 +1290,7 @@ did.
 | `planet.resolution`, `radius`, `maxHeight` | Quads a cube face edge (24 is about 3,500 nodes); defaults 1 and 0.06 |
 | `planet.terrain` | `{ "kind": "generated", "seed", …parameters }`, `{ "kind": "heights", "encoding": "f32-base64", "data" }` (every node's height, exactly), or `{ "kind": "flat", "height" }` |
 | `trees` | `scatter` (how many, drawn from the seed), `groves` (trees each village is sure of nearby), `at` (each as `[x, y, z]` or `[x, y, z, size, turn]`) |
-| `tribes[]` | `tribe` (colour slot 0–3), `name`, `control` (`player`, `ai`, `none`), `ai` (a personality, or one with weights changed), `home` (a direction or `"auto"`), `shaman`, `braves`, `warriors`, `units[]` (`{ role, at }`), `huts[]` (`{ kind, at?, door? }`), `wood`, `mana`, `spells` |
+| `tribes[]` | `tribe` (colour slot 0–3), `name`, `control` (`player`, `ai`, `none`), `ai` (a personality, or one with weights changed), `home` (a direction or `"auto"`), `shaman`, `braves`, `warriors`, `preachers`, `firewarriors`, `units[]` (`{ role, at }`, role `brave`, `warrior`, `preacher`, `firewarrior` or `shaman`), `huts[]` (`{ kind, at?, door? }`, kind `dwelling`, `training`, `temple`, `fireHut` or `tower`), `wood`, `mana`, `spells` |
 | `rules.victory` | Any of `{ "kind": "conquest" }`, `{ "kind": "survive", "seconds" }`, `{ "kind": "population", "count" }` |
 | `rules.reincarnationSteps` | Whole fixed steps before a fallen shaman returns; `0` or omitted makes death permanent. Use a non-conquest victory when all shamans can return indefinitely |
 | `rules.spells` | Per spell (`landBridge`, `blast`, `flatten`, `swamp`, `lightning`): `"now"`, `"never"`, or the population that unlocks it. A tribe's own `spells` override it |
@@ -1216,6 +1343,7 @@ teaches:
 | World | Teaches | Against |
 | --- | --- | --- |
 | Ember Shoal | Wood, huts and warriors. Blast unlocks at 22 people; win by conquest or by holding out ten minutes | the Reedfolk (gentle) |
+| Temple Reach | Conversion: you start with a temple and two preachers, and win by growing to thirty, by birth or by persuasion. The rival preaches too, and keeps a guard tower | the Stonewatch (gentle) |
 | The Narrows | Land Bridge: two continents across a strait, each village on its own | the Cinder Clan (steady) |
 | Saltmarsh | Spells that unlock as you grow: Swamp and Lightning at 24 people, for both sides; or win by growing to 50 | the Mirewalkers (raider) |
 | Three Fires | Three tribes and every spell | the Stonebinders (builder) and the Ashen Host (warlord) |
@@ -1230,17 +1358,23 @@ Every shipped world is played to the end with the core on every side by
 
 ### AI personalities
 
-A personality is the eight weights of `inkulous::AiPersonality`, handed in by
+A personality is the thirteen weights of `inkulous::AiPersonality`, handed in by
 `core_ai_configure` (`src/world/personalities.ts`); the core decides nothing
 by name, and an unconfigured tribe plays as the AI always did.
 
-| Personality | Thinks every | Huts | Casts at | Musters | Breeds | Bridges |
-| --- | --- | --- | --- | --- | --- | --- |
-| `gentle` | 4 s | 3 | never | 4 | 0 | no |
-| `steady` | 2 s | 4 | 3 | 1 | 0 | yes |
-| `builder` | 2 s | 6 | 4 | 5 | 3 | yes |
-| `raider` | 1.5 s | 3 | 2 | 2 | 2 | yes |
-| `warlord` | 1 s | 6 | 2 | 4 | 3 | yes |
+| Personality | Thinks every | Huts | Casts at | Musters | Breeds | Bridges | Preachers | Firewarriors | Towers | Escort | Defends |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `gentle` | 4 s | 5 | never | 4 | 1 | no | 2 | 0 | 1 | 1 | yes |
+| `steady` | 2 s | 4 | 3 | 1 | 0 | yes | 0 | 0 | 0 | 2 | no |
+| `builder` | 2 s | 6 | 4 | 5 | 3 | yes | 0 | 0 | 0 | 2 | no |
+| `raider` | 1.5 s | 4 | 2 | 2 | 2 | yes | 0 | 3 | 0 | 2 | no |
+| `warlord` | 1 s | 6 | 2 | 4 | 3 | yes | 2 | 3 | 2 | 3 | yes |
+
+So the gentle talks rather than fights, the raider shoots first, and the
+warlord fields everything. `steady` and `builder` keep the defaults, under
+which the AI builds and trains what it did before. The gentle's and raider's
+hut caps went up by the buildings they now want, since the cap counts every
+kind.
 
 A world can name one (`"ai": "raider"`) or change some weights
 (`"ai": { "personality": "builder", "muster": 3 }`).
@@ -1260,8 +1394,9 @@ row shows the lock and the population it opens at.
 document built again on the same planet by the same builder, so what it shows
 is what the file will load as. Hold `C` to sculpt as in play (the ground is
 saved as an exact height field when the stroke ends); click to place the
-chosen tool for the chosen tribe — brave, warrior, shaman (a second moves the
-first), dwelling, training hut, tree — or to erase whatever stands nearest.
+chosen tool for the chosen tribe — brave, warrior, preacher, firewarrior,
+shaman (a second moves the first), dwelling, training hut, temple, fire hut,
+guard tower, tree — or to erase whatever stands nearest.
 The panel holds the world's name, id, seed and briefing; the generator's
 parameters (Generate replaces sculpted ground); every tribe — who plays it,
 its personality, wood and mana — and adding or removing one; the ways to win
@@ -1274,7 +1409,7 @@ the editor showed to the state hash.
 
 ### Not done yet
 
-- New unit roles (preachers, scouts, …): a role is still brave or warrior.
+- Spies, super-warriors and the other roles past these four.
 - Lockstep multiplayer: the determinism is there, and a world is now a file
   both peers can hold; the transport and command scheduling are not.
 - Resizing a planet in the editor: a world of another resolution is a new

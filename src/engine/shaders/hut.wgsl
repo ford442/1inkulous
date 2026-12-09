@@ -8,7 +8,46 @@
 const PART_DOOR: f32 = 1.0;
 const PART_ROOF: f32 = 2.0;
 // HutKind in huts.hpp.
-const KIND_TRAINING: f32 = 1.0;
+const KIND_TRAINING: u32 = 1u;
+const KIND_TEMPLE: u32 = 2u;
+const KIND_FIRE_HUT: u32 = 3u;
+const KIND_TOWER: u32 = 4u;
+
+// What each kind looks like, so they read apart from orbit with one mesh:
+// how wide and how tall the mesh is drawn, the walls, the bare roof, and how
+// much of its tribe's colour a claimed roof takes.
+struct KindLook {
+  width: f32,
+  height: f32,
+  walls: vec3f,
+  roof: vec3f,
+  claim: f32,
+}
+
+fn kindLook(kind: u32) -> KindLook {
+  switch kind {
+    // A training hut: taller and narrower, dark timber under slate.
+    case KIND_TRAINING: {
+      return KindLook(0.9, 1.45, vec3f(0.30, 0.21, 0.14), vec3f(0.30, 0.31, 0.34), 0.7);
+    }
+    // A temple: broad and pale, a gold roof.
+    case KIND_TEMPLE: {
+      return KindLook(1.12, 1.25, vec3f(0.80, 0.76, 0.68), vec3f(0.80, 0.64, 0.26), 0.5);
+    }
+    // A fire hut: charred walls under an ember roof.
+    case KIND_FIRE_HUT: {
+      return KindLook(1.0, 1.15, vec3f(0.24, 0.16, 0.12), vec3f(0.62, 0.24, 0.10), 0.5);
+    }
+    // A guard tower: a thin stone spire, the tallest thing in a village.
+    case KIND_TOWER: {
+      return KindLook(0.6, 2.1, vec3f(0.50, 0.49, 0.47), vec3f(0.26, 0.27, 0.30), 0.75);
+    }
+    // A dwelling: mud walls and straw thatch.
+    default: {
+      return KindLook(1.0, 1.0, vec3f(0.56, 0.42, 0.28), vec3f(0.66, 0.55, 0.30), 0.55);
+    }
+  }
+}
 
 struct VertexOutput {
   @builtin(position) clipPosition: vec4f,
@@ -18,7 +57,7 @@ struct VertexOutput {
   // Occupants, or a negative ghost code: -1 a good site, -2 a bad one.
   @location(3) @interpolate(flat) occupants: f32,
   @location(4) @interpolate(flat) part: f32,
-  @location(5) @interpolate(flat) training: f32,
+  @location(5) @interpolate(flat) kind: u32,
 }
 
 @vertex
@@ -32,15 +71,14 @@ fn vs_main(
   @location(6) instanceOccupants: f32,
   @location(7) instanceKind: f32,
 ) -> VertexOutput {
-  let training = f32(abs(instanceKind - KIND_TRAINING) < 0.5);
+  let kind = u32(max(round(instanceKind), 0.0));
+  let look = kindLook(kind);
   let basis = surfaceFrame(instancePosition, instanceHeading);
 
-  // A training hut is the same mesh drawn taller and a little narrower, so
-  // its silhouette is a tower against a dwelling's dome. The faceted normals
-  // are left alone: the stretch is mild enough to light right.
-  let shaped = vec3f(position.x * mix(1.0, 0.9, training),
-                     position.y * mix(1.0, 1.45, training),
-                     position.z * mix(1.0, 0.9, training));
+  // Every kind is the same mesh drawn to its own width and height, so each
+  // has its own silhouette. The faceted normals are left alone: the stretch is
+  // mild enough to light right.
+  let shaped = vec3f(position.x * look.width, position.y * look.height, position.z * look.width);
   let world = instancePosition + toWorld(basis, shaped);
 
   var output: VertexOutput;
@@ -50,7 +88,7 @@ fn vs_main(
   output.tribe = instanceTribe;
   output.occupants = instanceOccupants;
   output.part = part;
-  output.training = training;
+  output.kind = kind;
   return output;
 }
 
@@ -68,13 +106,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4f {
     return vec4f(lit * 0.5, 0.5);
   }
 
-  // Mud walls and straw thatch; a claimed hut's roof takes its tribe colour.
-  // A training hut is dark timber under slate, its roof more its tribe's.
-  var albedo = mix(vec3f(0.56, 0.42, 0.28), vec3f(0.30, 0.21, 0.14), input.training);
+  // A claimed hut's roof takes its tribe colour.
+  let look = kindLook(input.kind);
+  var albedo = look.walls;
   if (input.part == PART_ROOF) {
-    let thatch = mix(vec3f(0.66, 0.55, 0.30), vec3f(0.30, 0.31, 0.34), input.training);
-    let claim = mix(0.55, 0.7, input.training);
-    albedo = select(thatch, mix(thatch, tribeColor(input.tribe), claim), input.tribe > -0.5);
+    albedo = select(look.roof, mix(look.roof, tribeColor(input.tribe), look.claim), input.tribe > -0.5);
   }
 
   var color = litSurface(albedo, normal, input.worldPosition, vec2f(16.0, 0.0));
@@ -82,10 +118,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4f {
     // Dark while empty; firelight inside once someone lives there, brighter
     // with each occupant, so a working hut reads from orbit — and at night,
     // where it is most of what there is to see.
+    // A fire hut burns redder, a temple whiter.
     let glow = clamp(input.occupants / 3.0, 0.0, 1.0);
-    color = select(vec3f(0.05, 0.035, 0.025),
-                   vec3f(1.00, 0.68, 0.30) * (0.55 + 0.6 * glow) * 1.6,
-                   input.occupants > 0.5);
+    var fire = vec3f(1.00, 0.68, 0.30);
+    if (input.kind == KIND_FIRE_HUT) {
+      fire = vec3f(1.00, 0.36, 0.12);
+    } else if (input.kind == KIND_TEMPLE) {
+      fire = vec3f(1.00, 0.88, 0.62);
+    }
+    color = select(vec3f(0.05, 0.035, 0.025), fire * (0.55 + 0.6 * glow) * 1.6, input.occupants > 0.5);
   }
 
   color += albedo * rimLight(normal, input.worldPosition, 2.5) * 0.15;

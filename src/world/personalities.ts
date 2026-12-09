@@ -4,7 +4,7 @@ import type { AiSpec, PersonalityName } from './schema'
 /**
  * How the core's AI can play a tribe, as data.
  *
- * Each personality is the eight weights of inkulous::AiPersonality. The core
+ * Each personality is the thirteen weights of inkulous::AiPersonality. The core
  * decides nothing by name: a scenario names a personality (or one with a few
  * weights changed), `aiWeights` resolves it to numbers here, and the builder
  * hands those to `configureAi`. Tuning the opposition is editing this table or
@@ -13,19 +13,44 @@ import type { AiSpec, PersonalityName } from './schema'
  * Roughly easiest to hardest:
  *
  *   gentle   slow to think, never casts at a crowd, never bridges, marches
- *            only once it has four warriors: a first opponent
+ *            only once it has four warriors; would rather talk than fight —
+ *            two preachers out with an escort, a tower at home, and it
+ *            turns out for anyone in the village: a first opponent
  *   steady   breeds at home and is quick to send each warrior
  *   builder  grows first — more huts, braves kept home breeding — and
  *            marches late in a body of five
- *   raider   thinks fast, small village, marches in pairs, casts at any two
+ *   raider   thinks fast, small village, marches in pairs, casts at any two,
+ *            and brings firewarriors to shoot first; no towers, no defence
  *   warlord  thinks fastest, breeds and builds big, casts at any two and
- *            marches in fours
+ *            marches in fours: every role — firewarriors, preachers with a
+ *            three-strong escort — and two towers, and it defends
  */
 export const PERSONALITIES: Readonly<Record<PersonalityName, AiWeights>> = {
-  gentle: { ...DEFAULT_AI_WEIGHTS, thinkSeconds: 4, hutCap: 3, patch: 0, muster: 4, settle: 1, bridges: false },
+  gentle: {
+    ...DEFAULT_AI_WEIGHTS,
+    thinkSeconds: 4,
+    hutCap: 5,
+    patch: 0,
+    muster: 4,
+    settle: 1,
+    bridges: false,
+    preachers: 2,
+    towers: 1,
+    escort: 1,
+    defend: true,
+  },
   steady: DEFAULT_AI_WEIGHTS,
   builder: { ...DEFAULT_AI_WEIGHTS, thinkSeconds: 2, hutCap: 6, patch: 4, muster: 5, settle: 3 },
-  raider: { ...DEFAULT_AI_WEIGHTS, thinkSeconds: 1.5, hutCap: 3, buildReach: 0.3, patch: 2, muster: 2, settle: 2 },
+  raider: {
+    ...DEFAULT_AI_WEIGHTS,
+    thinkSeconds: 1.5,
+    hutCap: 4,
+    buildReach: 0.3,
+    patch: 2,
+    muster: 2,
+    settle: 2,
+    firewarriors: 3,
+  },
   warlord: {
     ...DEFAULT_AI_WEIGHTS,
     thinkSeconds: 1,
@@ -35,6 +60,11 @@ export const PERSONALITIES: Readonly<Record<PersonalityName, AiWeights>> = {
     patch: 2,
     muster: 4,
     settle: 3,
+    preachers: 2,
+    firewarriors: 3,
+    towers: 2,
+    escort: 3,
+    defend: true,
   },
 }
 
@@ -57,6 +87,11 @@ export function aiWeights(spec: AiSpec | undefined): AiWeights {
     muster: weights.muster ?? base.muster,
     settle: weights.settle ?? base.settle,
     bridges: weights.bridges ?? base.bridges,
+    preachers: weights.preachers ?? base.preachers,
+    firewarriors: weights.firewarriors ?? base.firewarriors,
+    towers: weights.towers ?? base.towers,
+    escort: weights.escort ?? base.escort,
+    defend: weights.defend ?? base.defend,
   }
 }
 

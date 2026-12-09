@@ -78,6 +78,19 @@ void FollowerSet::hash(StateHash& out) const {
     out.add(f.hut);
     out.add(f.tree);
     out.add3(f.push);
+    // The fight: who it has taken on, the leash, the march, the bolt and the
+    // sermon under way.
+    out.add(f.target);
+    out.add3(f.post);
+    out.add(f.has_post);
+    out.add(f.returning);
+    out.add(f.attacker);
+    out.add(f.attack_move);
+    add_point(out, f.march);
+    out.add(f.chase_wait);
+    out.add(f.shot_wait);
+    out.add(f.channel_target);
+    out.add(f.channel);
   }
 }
 
@@ -98,6 +111,8 @@ void HutSet::hash(StateHash& out) const {
     out.add_all(hut.footprint);
     out.add(hut.door);
     out.add(hut.reach);
+    out.add(static_cast<std::int32_t>(hut.garrison));
+    out.add(hut.shot_wait);
   }
 }
 
@@ -163,6 +178,11 @@ void TribeAi::hash(StateHash& out) const {
     out.add(p.muster);
     out.add(p.settle);
     out.add(p.bridges);
+    out.add(p.preachers);
+    out.add(p.firewarriors);
+    out.add(p.towers);
+    out.add(p.escort);
+    out.add(p.defend);
   }
 }
 

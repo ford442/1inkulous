@@ -10,7 +10,8 @@
  */
 import type { Vec3 } from '../src/engine/math.ts'
 import { createGame } from '../src/game/game.ts'
-import { openingWorld } from './worlds.ts'
+import { openingWorld, shippedWorld } from './worlds.ts'
+import { PERSONALITIES } from '../src/world/personalities.ts'
 import type { InputSnapshot, PointerSnapshot } from '../src/input/input.ts'
 import { createSimulationHandle } from '../src/sim/handle.ts'
 import { serveCore, type HostPort } from '../src/sim/host.ts'
@@ -239,6 +240,79 @@ async function run(shared: boolean) {
   channel.port2.close()
 }
 
+// Temple Reach behind the worker: conversions, bolts and garrisons cross the
+// snapshot as the in-process core makes them, step for step.
+async function templeReach(shared: boolean) {
+  const label = `temple-reach ${shared ? 'shared' : 'transfer'}`
+  console.log(`\n--- ${label}`)
+  const core = await createSimulation()
+  const handle = createSimulationHandle(core)
+  const game = createGame(handle.simulation, { scenario: shippedWorld('temple-reach') })
+  const reference = await createSimulation()
+  playCommands(reference, handle.log)
+  const channel = new MessageChannel()
+  serveCore(channel.port2 as unknown as HostPort)
+  const worker: WorkerSimulation = await handle.moveToWorker(channel.port1 as unknown as ClientPort, {
+    clock: 'manual',
+    shared,
+  })
+  // Both sides on the AI, as warlords: they build and use every new kind.
+  for (const sim of [worker, reference] as const) {
+    for (const tribe of game.world.tribes) {
+      sim.enableAi(tribe.tribe)
+      sim.configureAi(tribe.tribe, PERSONALITIES.warlord)
+    }
+  }
+  await worker.flush()
+
+  // Attack-move goes through the worker as an order like any other.
+  const tribe = game.match.playerTribe
+  const home = game.match.playerHome!
+  const out: Vec3 = [home[0] + 0.06, home[1] - 0.03, home[2]]
+  for (const sim of [worker, reference] as const) {
+    sim.clearFollowerSelection()
+    sim.setFollowerSelected(1, true)
+    sim.setFollowerSelected(2, true)
+  }
+  const ordered = worker.orderFollowerAttack(out)
+  check(`${label}: an attack-move is a command on the worker, answered as in-process`,
+    (await ordered) === reference.orderFollowerAttack(out), `${await ordered}`)
+
+  const seen = new Set<string>()
+  let agreed = true
+  let firstDisagreement = ''
+  for (let t = 0; t < 400_000 && !(seen.has('converted') && seen.has('bolt')); t += STEP) {
+    worker.advance(STEP)
+    reference.tick(STEP)
+    await worker.flush()
+    worker.tick(STEP)
+    const mine = JSON.stringify(worker.stepEvents)
+    const theirs = JSON.stringify(reference.stepEvents)
+    if (agreed && mine !== theirs) {
+      agreed = false
+      firstDisagreement = `step ${reference.stepCount}: ${mine.slice(0, 120)} vs ${theirs.slice(0, 120)}`
+    }
+    for (const event of worker.stepEvents) seen.add(event.type)
+  }
+  check(`${label}: the worker reports a conversion and a bolt`, seen.has('converted') && seen.has('bolt'),
+    `${[...seen].join(', ')} by step ${worker.stepCount}`)
+  check(`${label}: every step's events match the in-process core's, origins and all`, agreed, firstDisagreement)
+  const garrisons = (sim: Simulation | WorkerSimulation) =>
+    Array.from({ length: sim.hutCount }, (_, id) => `${sim.hutKind(id)}:${sim.hutGarrison(id)}`).join(' ')
+  check(`${label}: who is in each tower comes with the snapshot`,
+    garrisons(worker) === garrisons(reference) && garrisons(worker).includes(`${HutKind.tower}:`) &&
+      Array.from({ length: worker.hutCount }, (_, id) => worker.hutGarrison(id)).some((role) => role >= 0),
+    garrisons(worker))
+  check(`${label}: and the worlds are the same`, stateDigest(worker) === stateDigest(reference) &&
+    worker.stepCount === reference.stepCount, `step ${worker.stepCount}`)
+  check(`${label}: the HUD's role counts read off the worker's buffer`,
+    game.followers.roleCounts.reduce((sum, count) => sum + count, 0) === game.followers.count - (worker.shamanId(tribe) >= 0 ? 1 : 0),
+    game.followers.roleCounts.join(','))
+  worker.dispose()
+  channel.port1.close()
+  channel.port2.close()
+}
+
 // Without a reply the client must not hang, nor take a wrong world.
 async function rejectsAMismatch() {
   console.log('\n--- a replay that does not match')
@@ -265,6 +339,8 @@ async function rejectsAMismatch() {
 
 await run(true)
 await run(false)
+await templeReach(true)
+await templeReach(false)
 await rejectsAMismatch()
 
 if (failures.length > 0) {

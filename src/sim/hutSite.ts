@@ -20,5 +20,29 @@ export const HutKind = {
   dwelling: 0,
   /** Turns one brave and some wood into a warrior. */
   training: 1,
+  /** Turns one brave and some wood into a preacher. */
+  temple: 2,
+  /** Turns one brave and some wood into a firewarrior. */
+  fireHut: 3,
+  /** Holds one warrior or firewarrior, who shoots from it. */
+  tower: 4,
 } as const
 export type HutKind = (typeof HutKind)[keyof typeof HutKind]
+
+/** Every kind, in id order. */
+export const HUT_KINDS: readonly HutKind[] = [
+  HutKind.dwelling,
+  HutKind.training,
+  HutKind.temple,
+  HutKind.fireHut,
+  HutKind.tower,
+]
+
+/** What the HUD calls each kind. */
+export const HUT_KIND_TEXT: Readonly<Record<HutKind, string>> = {
+  [HutKind.dwelling]: 'hut',
+  [HutKind.training]: 'training hut',
+  [HutKind.temple]: 'temple',
+  [HutKind.fireHut]: 'fire hut',
+  [HutKind.tower]: 'guard tower',
+}

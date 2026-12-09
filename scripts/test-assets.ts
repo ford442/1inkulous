@@ -41,18 +41,7 @@ import { followerGlb, followerParts } from './follower-glb.ts'
 import { buildGlb, writeGlb, type GlbPart } from './glb-writer.ts'
 import { INDEXED_FOLDERS, scanAssets } from './assets-index.mjs'
 import { clampFraction, createStartupProgress, loadingPercent, loadingText, type LoadingReadout } from '../src/ui/loading.ts'
-
-const failures: string[] = []
-
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ''}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
+import { check, finish } from './lib/check.ts'
 
 async function rejects(promise: Promise<unknown>, type: abstract new (...args: never[]) => Error, match: RegExp) {
   try {
@@ -819,7 +808,7 @@ const MINI = {
   // A file dropped into public/ that the manifest does not name would be shipped
   // and never loaded: say so here rather than leave someone wondering.
   const publicDir = new URL('../public/', import.meta.url)
-  const listed = new Set(urls)
+  const listed = new Set<string>(urls)
   const strays: string[] = []
   for (const folder of ['models', 'audio']) {
     const dir = new URL(`${folder}/`, publicDir)
@@ -861,8 +850,4 @@ const MINI = {
     !['src/sim', 'src/game'].some((dir) => readdirSync(new URL(`../${dir}/`, import.meta.url)).some((f) => /from '\.\.\/assets\/gltf/.test(read(`${dir}/${f}`)))))
 }
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} asset check(s) failed`)
-  process.exit(1)
-}
-console.log('\nall asset checks passed')
+finish('asset')

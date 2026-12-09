@@ -29,24 +29,14 @@ import { AiAction, DEFAULT_AI_WEIGHTS } from '../src/sim/ai.ts'
 import { HutKind, Role, Spell, SpellResult, createSimulation, type Simulation } from '../src/sim/simulation.ts'
 import { roleOfFlags } from '../src/sim/role.ts'
 import { matchBanner, opponentLine, type MatchReadout } from '../src/ui/hud.ts'
+import { nth, triple } from './lib/nth.ts'
+import { check, finish } from './lib/check.ts'
 
 /** The tribe the core plays against the player in these checks: red. */
 const ENEMY_TRIBE = 1
 
-const failures: string[] = []
-
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ''}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
-
 const normalize = (v: Vec3): Vec3 => {
-  const length = Math.hypot(v[0], v[1], v[2])
+  const length = Math.hypot(...triple(v))
   return [v[0] / length, v[1] / length, v[2] / length]
 }
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -97,10 +87,10 @@ function tickUntil(sim: Simulation, maxSeconds: number, done: () => boolean): nu
 const positionOf = (sim: Simulation, id: number): Vec3 => {
   const data = sim.followerInstances()
   const base = id * sim.followerInstanceFloats
-  return normalize([data[base], data[base + 1], data[base + 2]])
+  return normalize(triple(data, base))
 }
 const walking = (sim: Simulation, id: number) =>
-  (sim.followerInstances()[id * sim.followerInstanceFloats + 7] & 2) !== 0
+  (nth(sim.followerInstances(), id * sim.followerInstanceFloats + 7) & 2) !== 0
 
 /** Ids of `tribe`'s followers that are `role` (the shaman counts as a brave). */
 function members(sim: Simulation, tribe: number, role?: Role): number[] {
@@ -108,7 +98,7 @@ function members(sim: Simulation, tribe: number, role?: Role): number[] {
   const stride = sim.followerInstanceFloats
   const out: number[] = []
   for (let id = 0; id < data.length / stride; id += 1) {
-    if (data[id * stride + 6] === tribe && (role === undefined || roleOfFlags(data[id * stride + 7]) === role)) {
+    if (nth(data, id * stride + 6) === tribe && (role === undefined || roleOfFlags(nth(data, id * stride + 7)) === role)) {
       out.push(id)
     }
   }
@@ -197,14 +187,14 @@ function digMoat(sim: Simulation, centre: Vec3, a: Vec3, b: Vec3, radius: number
   check('core: it builds a training hut once it has the wood', hutsOf(core, ENEMY_TRIBE, HutKind.training) === 1)
   check('core: trains a warrior in it', members(core, ENEMY_TRIBE, Role.warrior).length === 1 &&
     watch.seen.includes(AiAction.train), `${core.wood(ENEMY_TRIBE)} wood left`)
-  const warrior = members(core, ENEMY_TRIBE, Role.warrior)[0]
+  const warrior = nth(members(core, ENEMY_TRIBE, Role.warrior), 0)
   const startGap = angle(positionOf(core, warrior), target)
   seconds(core, 2 * core.aiThinkSeconds)
-  const nowWarrior = members(core, ENEMY_TRIBE, Role.warrior)[0]
+  const nowWarrior = nth(members(core, ENEMY_TRIBE, Role.warrior), 0)
   check('core: and walks him at the player\'s shaman',
     core.aiLastAction(ENEMY_TRIBE) === AiAction.attack || walking(core, nowWarrior))
   seconds(core, 5)
-  const gap = angle(positionOf(core, members(core, ENEMY_TRIBE, Role.warrior)[0]), target)
+  const gap = angle(positionOf(core, nth(members(core, ENEMY_TRIBE, Role.warrior), 0)), target)
   check('core: closing on her', gap < startGap - 0.1, `${startGap.toFixed(2)} -> ${gap.toFixed(2)} rad`)
   check('core: the flat ground never needed a Flatten', core.lastSpellEnd(ENEMY_TRIBE).count === 0)
 }
@@ -286,7 +276,7 @@ async function islandMatch() {
       core.lastSpellEnd(ENEMY_TRIBE).count === 0 && core.landBridgePlan() === null,
     `${core.mana(ENEMY_TRIBE).toFixed(0)} mana; did ${watch.seen.join(',')}`)
   check('core: and the strait is still a strait',
-    core.module._core_nav_route(...positionOf(core, members(core, ENEMY_TRIBE, Role.warrior)[0]), ...target, 0) === -1)
+    core.module._core_nav_route(...positionOf(core, nth(members(core, ENEMY_TRIBE, Role.warrior), 0)), ...target, 0) === -1)
 
   core.setMana(ENEMY_TRIBE, core.manaMax)
   const took = tickUntil(core, 30, () =>
@@ -295,13 +285,13 @@ async function islandMatch() {
   check('core: able to pay, she bridges it', ending.spell === Spell.landBridge && ending.result === SpellResult.ok &&
     core.landBridgePlan() !== null, `after ${took.toFixed(1)}s`)
   check('core: paid for at the price the player pays',
-    core.mana(ENEMY_TRIBE) < core.manaMax - core.spellRules[Spell.landBridge].cost + 30)
-  const soldier = members(core, ENEMY_TRIBE, Role.warrior)[0]
+    core.mana(ENEMY_TRIBE) < core.manaMax - nth(core.spellRules, Spell.landBridge).cost + 30)
+  const soldier = nth(members(core, ENEMY_TRIBE, Role.warrior), 0)
   check('core: the warrior can walk to her now',
     core.module._core_nav_route(...positionOf(core, soldier), ...target, 0) > 0)
   const before = angle(positionOf(core, soldier), target)
   seconds(core, 2 * core.aiThinkSeconds + 6)
-  const after = angle(positionOf(core, members(core, ENEMY_TRIBE, Role.warrior)[0]), target)
+  const after = angle(positionOf(core, nth(members(core, ENEMY_TRIBE, Role.warrior), 0)), target)
   check('core: and goes', after < before - 0.1, `${before.toFixed(2)} -> ${after.toFixed(2)} rad`)
 }
 
@@ -377,7 +367,7 @@ async function islandMatch() {
   core.spawnShaman(home, ENEMY_TRIBE)
   const reds = [east, north, west].map((dir) => core.spawnFollower(along(home, dir, 0.08), ENEMY_TRIBE))
   core.enableAi(ENEMY_TRIBE)
-  core.setFollowerSelected(reds[0], true)
+  core.setFollowerSelected(nth(reds, 0), true)
   check('core: before she falls, her people can be picked up and ordered',
     core.selectedFollowerCount === 1 && core.orderFollowerMove(along(home, east, 0.15)) === 1)
   seconds(core, 2)
@@ -487,8 +477,4 @@ async function islandMatch() {
   check('match: and it garrisons and defends at home', actions.has(AiAction.garrison) && actions.has(AiAction.defend))
 }
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} FAILED`)
-  process.exit(1)
-}
-console.log('\nall AI checks passed')
+finish('AI')

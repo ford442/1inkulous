@@ -40,10 +40,12 @@
     "test:audio": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-audio.ts",
     "test:events": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-events.ts",
     "test:scenarios": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-scenarios.ts",
-    "test:bundle": "node scripts/test-bundle.mjs"
+    "test:bundle": "node --experimental-strip-types scripts/test-bundle.mjs",
+    "test:types": "tsc -p tsconfig.scripts.json"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.7",
     "@webgpu/types": "^0.1.71",
     "eslint": "^10.15.0",
     "globals": "^17.14.0",

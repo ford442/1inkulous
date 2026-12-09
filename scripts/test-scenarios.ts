@@ -52,17 +52,7 @@ import { aiWeights, PERSONALITIES } from '../src/world/personalities.ts'
 import { nodeCountFor, parseScenario, readScenario, ScenarioError, type Scenario } from '../src/world/schema.ts'
 import { skirmishWorld } from '../src/world/skirmish.ts'
 import { shippedCatalog, shippedWorld, WORLDS_DIR } from './worlds.ts'
-
-const failures: string[] = []
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ''}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
+import { check, finish } from './lib/check.ts'
 
 const angle = (a: readonly number[], b: readonly number[]) => {
   const d = (a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!) / Math.hypot(a[0]!, a[1]!, a[2]!) / Math.hypot(b[0]!, b[1]!, b[2]!)
@@ -466,8 +456,4 @@ for (const id of ids) {
   check('campaign: with every world won, the last is where it opens', nextWorld(catalog, all) === ids[ids.length - 1])
 }
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} FAILED`)
-  process.exit(1)
-}
-console.log('\nall scenario checks passed')
+finish('scenario')

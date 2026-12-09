@@ -21,16 +21,7 @@ import {
   renderMarkdown,
   runCli,
 } from './bundle-size.mjs'
-
-const failures = []
-function check(name, condition, detail = '') {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ''}`)
-    return
-  }
-  failures.push(detail ? `${name} — ${detail}` : name)
-  console.error(`FAIL ${detail ? `${name} — ${detail}` : name}`)
-}
+import { check, finish } from './lib/check.ts'
 
 const html = `<!doctype html><html><head>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
@@ -158,8 +149,4 @@ function spawnWithSummary(dist, budget, summary) {
 
 check('sizes read as people say them', formatBytes(512) === '512 B' && formatBytes(2048) === '2.00 kB' && formatBytes(51200) === '50.0 kB' && formatBytes(NaN) === '—')
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} bundle check(s) failed`)
-  process.exit(1)
-}
-console.log('\nall bundle checks passed')
+finish('bundle')

@@ -24,18 +24,8 @@ import { createSimulation, type Simulation } from '../src/sim/simulation.ts'
 import { MAX_FOLLOWERS, MAX_HUTS } from '../src/wasm/core-limits.ts'
 import { coreDir } from './core-dir.mjs'
 import { readMemoryLimitsFile } from './wasm-memory.mjs'
-
-const failures: string[] = []
-
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ''}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
+import { nth, triple } from './lib/nth.ts'
+import { check, finish } from './lib/check.ts'
 
 const MB = 1024 * 1024
 const megabytes = (bytes: number) => `${(bytes / MB).toFixed(2)}MB`
@@ -55,7 +45,7 @@ function watchHeap(simulation: Simulation) {
 }
 
 const normalize = (v: Vec3): Vec3 => {
-  const length = Math.hypot(v[0], v[1], v[2])
+  const length = Math.hypot(...triple(v))
   return [v[0] / length, v[1] / length, v[2] / length]
 }
 
@@ -125,12 +115,8 @@ async function fillToTheCaps(resolution: number, label: string, wantAllHuts: boo
   const land: Vec3[] = []
   const heights = simulation.navHeights()
   for (let node = 0; node < graph.nodeCount; node += 1) {
-    if (heights[node] > 0) {
-      land.push([
-        graph.directions[node * 3],
-        graph.directions[node * 3 + 1],
-        graph.directions[node * 3 + 2],
-      ])
+    if (nth(heights, node) > 0) {
+      land.push(triple(graph.directions, node * 3))
     }
   }
   check(`${label}: there is land to fill`, land.length > MAX_HUTS, `${land.length} land nodes`)
@@ -145,22 +131,22 @@ async function fillToTheCaps(resolution: number, label: string, wantAllHuts: boo
   for (let tribe = 0; tribe < 4; tribe += 1) simulation.setWood(tribe, 1_000_000)
   let huts = 0
   for (let i = 0; i < land.length && huts < MAX_HUTS; i += 1) {
-    if (simulation.placeHut(land[i], land[(i + 1) % land.length], i % 4) >= 0) huts += 1
+    if (simulation.placeHut(nth(land, i), nth(land, (i + 1) % land.length), i % 4) >= 0) huts += 1
   }
   check(`${label}: huts fill ${wantAllHuts ? 'to the ceiling' : 'the land'}`,
     simulation.hutCount === huts && (wantAllHuts ? huts === MAX_HUTS : huts > 0),
     `${huts} of ${MAX_HUTS}`)
 
   for (let i = 0; simulation.followerCount < MAX_FOLLOWERS; i += 1) {
-    if (simulation.spawnFollower(land[(i * 7) % land.length], i % 4) < 0) break
+    if (simulation.spawnFollower(nth(land, (i * 7) % land.length), i % 4) < 0) break
   }
   check(`${label}: the tribe fills to the ceiling`, simulation.followerCount === MAX_FOLLOWERS,
     `${simulation.followerCount} followers`)
 
   // One search each for the whole tribe, then the long steady state.
   selectAll(simulation)
-  const far = land[Math.floor(land.length / 2)]
-  const routed = simulation.orderFollowerMove(normalize([-far[0], -far[1], -far[2]]))
+  const [farX, farY, farZ] = nth(land, Math.floor(land.length / 2))
+  const routed = simulation.orderFollowerMove(normalize([-farX, -farY, -farZ]))
   runSeconds(simulation, 20)
 
   check(`${label}: a full tribe routes`, routed > 0, `${routed} of ${simulation.followerCount}`)
@@ -171,8 +157,4 @@ async function fillToTheCaps(resolution: number, label: string, wantAllHuts: boo
 await fillToTheCaps(24, 'default planet', false)
 await fillToTheCaps(48, 'twice the resolution', true)
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} memory check(s) failed`)
-  process.exit(1)
-}
-console.log('\nall memory checks passed')
+finish('memory')

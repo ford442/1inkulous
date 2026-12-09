@@ -74,6 +74,7 @@ CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
 | `npm test` | Every `test:*` script below, one after another, with a summary. This is what CI runs |
 | `npm run test:lint` | ESLint (typescript-eslint, flat config) over `src/` and `scripts/` |
 | `npm run gen:abi` | Regenerates `src/wasm/core-abi.d.ts` from `core_abi.h` |
+| `npm run test:types` | `tsc` over `src/` and every `scripts/**/*.ts` with the project's strict options (`tsconfig.scripts.json`): a test script that reads `array[i]` unchecked, or drifts from a type it uses, is a compile error. Tests read indexed data through `nth`/`triple` in `scripts/lib/nth.ts`, which throw instead of yielding `undefined`; they share `check`/`finish` from `scripts/lib/check.ts` |
 | `npm run test:abi` | `core-abi.d.ts` is what `core_abi.h` produces now, and `core_abi.cpp` exports exactly what the header declares; needs no build |
 | `npm run test:core` | Headless checks of the core in Node (no browser needed) |
 | `npm run test:select` | Rubber-band selection and the pointer gestures behind it |
@@ -1534,6 +1535,7 @@ Plaintext
 ├── index.html           # Main HTML canvas container
 ├── package.json         # NPM dependencies and scripts
 ├── tsconfig.json        # TypeScript configuration
+├── tsconfig.scripts.json # the same, plus scripts/**/*.ts and Node's types (`npm run test:types`)
 └── vite.config.ts       # Bundler config (you will add WASM support here)
 3. Why This Structure Works
 Strict Separation of Concerns: By isolating src/ (TypeScript) and cpp/ (C++), you prevent the two ecosystems from getting tangled. The browser handles what it does best (graphics, input, audio), and C++ handles what it does best (raw CPU number-crunching).

@@ -45,18 +45,8 @@ import {
   type StampedCommand,
 } from '../src/sim/replay.ts'
 import { createSimulation, type Simulation } from '../src/sim/simulation.ts'
-
-const failures: string[] = []
-
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ''}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
+import { nth } from './lib/nth.ts'
+import { check, finish } from './lib/check.ts'
 
 const hex = (hash: number) => hash.toString(16).padStart(8, '0')
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -124,7 +114,7 @@ async function recordMatch(seed: number, nudge = 0): Promise<Recorded> {
   while (sim.stepCount < MATCH_STEPS) {
     const owed = MATCH_STEPS - sim.stepCount
     // The last frames in whole steps, so the recording stops exactly on MATCH_STEPS.
-    const ms = owed * sim.stepMs <= 250 ? sim.stepMs : FRAMES[frame++ % FRAMES.length]
+    const ms = owed * sim.stepMs <= 250 ? sim.stepMs : nth(FRAMES, frame++ % FRAMES.length)
     const before = sim.stepCount
     sim.tick(ms)
     for (let step = before + 1; step <= sim.stepCount; step += 1) {
@@ -161,7 +151,7 @@ if (files.length > 0) {
         (played.divergedAt ? `, first apart at the checkpoint on step ${played.divergedAt.step}` : '') +
         (played.sameCore ? '' : ` (recorded on core ${replay.coreVersion})`))
   }
-  finish()
+  end()
 }
 
 // --- no Math.random on the TypeScript side of the simulation --------------------
@@ -200,7 +190,7 @@ check('and the AI played both sides', live.aiActions(PLAYER_TRIBE) > 0 && live.a
   `${live.aiActions(PLAYER_TRIBE)} and ${live.aiActions(ENEMY_TRIBE)} actions`)
 check('every command carries its step, in order, and the seed comes first',
   replay.commands[0]?.op === 'seedMatch' && replay.seed === MATCH_SEED &&
-  replay.commands.every((c, i) => Number.isInteger(c.step) && (i === 0 || c.step >= replay.commands[i - 1].step)))
+  replay.commands.every((c, i) => Number.isInteger(c.step) && (i === 0 || c.step >= nth(replay.commands, i - 1).step)))
 check('player orders were stamped on the steps they were given, not the frames',
   replay.commands.some((c) => c.op === 'orderFollowerMove' && c.step === at(40)) &&
   replay.commands.some((c) => c.op === 'orderFollowerMove' && c.step === at(1500)) &&
@@ -279,13 +269,9 @@ if (args.includes('--record')) {
     `${hex(fixture.final.hash)} vs ${hex(replay.final.hash)}`)
 }
 
-finish()
+end()
 
-function finish(): never {
-  if (failures.length > 0) {
-    console.error(`\n${failures.length} replay check(s) failed`)
-    process.exit(1)
-  }
-  console.log('\nall replay checks passed')
-  process.exit(0)
+function end(): never {
+  finish('replay')
+  process.exit()
 }

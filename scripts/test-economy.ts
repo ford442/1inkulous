@@ -26,21 +26,11 @@ import { Role, roleOfFlags } from '../src/sim/role.ts'
 import { createSimulation, type Simulation } from '../src/sim/simulation.ts'
 import { followerLine, hutLine, shamanLine, treeLine } from '../src/ui/hud.ts'
 import { CANVAS_ASPECT } from '../src/viewport.ts'
-
-const failures: string[] = []
-
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ''}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
+import { nth, triple } from './lib/nth.ts'
+import { check, finish } from './lib/check.ts'
 
 const normalize = (v: Vec3): Vec3 => {
-  const length = Math.hypot(v[0], v[1], v[2])
+  const length = Math.hypot(...triple(v))
   return [v[0] / length, v[1] / length, v[2] / length]
 }
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -79,10 +69,10 @@ function bodies(sim: Simulation): Body[] {
     const base = id * stride
     out.push({
       id,
-      at: normalize([data[base], data[base + 1], data[base + 2]]),
-      tribe: data[base + 6],
-      flags: data[base + 7],
-      role: roleOfFlags(data[base + 7]),
+      at: normalize(triple(data, base)),
+      tribe: nth(data, base + 6),
+      flags: nth(data, base + 7),
+      role: roleOfFlags(nth(data, base + 7)),
     })
   }
   return out
@@ -91,7 +81,7 @@ function bodies(sim: Simulation): Body[] {
 function treeAt(sim: Simulation, id: number): Vec3 {
   const data = sim.treeInstances()
   const base = id * sim.treeInstanceFloats
-  return normalize([data[base], data[base + 1], data[base + 2]])
+  return normalize(triple(data, base))
 }
 
 function treePositions(sim: Simulation): Vec3[] {
@@ -149,11 +139,11 @@ const tickSeconds = (sim: Simulation, seconds: number) => {
     core.treeInstanceFloats === 8 && core.treeInstances().length === 60 * 8, `${planted} planted`)
   check('core: every one on dry land', forest.every((at) => core.terrainHeightAt(at) > 0))
   check('core: the same seed plants the same forest',
-    plant(7) === 60 && treePositions(core).every((at, i) => angle(at, forest[i]) < 1e-7))
+    plant(7) === 60 && treePositions(core).every((at, i) => angle(at, nth(forest, i)) < 1e-7))
   check('core: another seed another', plant(8) === 60 &&
-    treePositions(core).some((at, i) => angle(at, forest[i]) > 1e-3))
+    treePositions(core).some((at, i) => angle(at, nth(forest, i)) > 1e-3))
   check('core: the forest is drawn, not the seed spent', plant(7) === 60 && core.matchSeed === 7 &&
-    core.spawnTrees(60) === 60 && treePositions(core).some((at, i) => angle(at, forest[i]) > 1e-3))
+    core.spawnTrees(60) === 60 && treePositions(core).some((at, i) => angle(at, nth(forest, i)) > 1e-3))
   plant(7)
 
   // The tree nearest home, and a brave a short walk off.
@@ -257,11 +247,11 @@ const tickSeconds = (sim: Simulation, seconds: number) => {
   // --- going in and coming back out ----------------------------------------
 
   const settlers = [0.08, 0.09, 0.1].map((d) => core.spawnFollower(along(dwelling, east, d), 0))
-  core.setFollowerRole(settlers[2], Role.warrior)
+  core.setFollowerRole(nth(settlers, 2), Role.warrior)
   selectOnly(core, settlers)
   check('core: only braves go into a hut', core.orderEnterHut(first) === 2)
-  core.setFollowerRole(settlers[2], Role.brave)
-  selectOnly(core, [settlers[2]])
+  core.setFollowerRole(nth(settlers, 2), Role.brave)
+  selectOnly(core, [nth(settlers, 2)])
   core.orderEnterHut(first)
   tickUntil(core, 20, () => core.hutOccupants(first) === 3)
   check('core: three inside', core.hutOccupants(first) === 3)
@@ -273,7 +263,7 @@ const tickSeconds = (sim: Simulation, seconds: number) => {
   check('core: as braves of the hut\'s tribe, rejoining the follower set',
     out.length === 3 && out.every((body) => body.role === Role.brave && body.tribe === 0))
   {
-    const heading: Vec3 = [core.hutInstances()[3], core.hutInstances()[4], core.hutInstances()[5]]
+    const heading: Vec3 = triple(core.hutInstances(), 3)
     const door = along(dwelling, heading, 0.08)
     const back = along(dwelling, [-heading[0], -heading[1], -heading[2]], 0.08)
     check('core: standing at the door, clear of the pad', out.every((body) =>
@@ -282,7 +272,7 @@ const tickSeconds = (sim: Simulation, seconds: number) => {
   }
   check('core: an empty hut ejects nobody', core.ejectHut(first) === 0 && core.ejectHut(99) === 0)
   check('core: an ejected brave can go straight back in', (() => {
-    selectOnly(core, [out[0].id])
+    selectOnly(core, [nth(out, 0).id])
     return core.orderEnterHut(first) === 1
   })())
 
@@ -308,12 +298,12 @@ const tickSeconds = (sim: Simulation, seconds: number) => {
   tickSeconds(core, 1.5)
   const trained = bodies(core).filter((body) => body.role === Role.warrior)
   check('core: then a warrior steps out', core.hutOccupants(school) === 0 && trained.length === 1 &&
-    core.followerCount === 2 && trained[0].tribe === 0, `${trained.length} warriors`)
+    core.followerCount === 2 && nth(trained, 0).tribe === 0, `${trained.length} warriors`)
   check('core: the role rides in the flags the renderer reads, beside the brave\'s',
-    trained.length === 1 && (trained[0].flags >> 3) === Role.warrior &&
+    trained.length === 1 && (nth(trained, 0).flags >> 3) === Role.warrior &&
       bodies(core).some((body) => (body.flags >> 3) === Role.brave))
   check('core: and the warrior will not go back in', (() => {
-    selectOnly(core, [trained[0].id])
+    selectOnly(core, [nth(trained, 0).id])
     return core.orderEnterHut(school) === 0 && core.orderEnterHut(first) === 0
   })())
 
@@ -480,7 +470,7 @@ const tickSeconds = (sim: Simulation, seconds: number) => {
   const hutPoint = (id: number): Vec3 => {
     const data = sim.hutInstances()
     const base = id * sim.hutInstanceFloats
-    const at: Vec3 = [data[base], data[base + 1], data[base + 2]]
+    const at: Vec3 = triple(data, base)
     const up = normalize(at)
     return [at[0] + up[0] * huts.radius * 0.5, at[1] + up[1] * huts.radius * 0.5, at[2] + up[2] * huts.radius * 0.5]
   }
@@ -519,8 +509,4 @@ function m_clear(sim: Simulation): void {
   sim.module._core_followers_clear()
 }
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} economy check(s) failed`)
-  process.exit(1)
-}
-console.log('\nall economy checks passed')
+finish('economy')

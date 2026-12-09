@@ -27,18 +27,7 @@ import type { SimEvent } from '../src/sim/simulation.ts'
 import type { ClientPort, WorkerSimulation } from '../src/sim/workerClient.ts'
 import type { HostPort } from '../src/sim/host.ts'
 import { CANVAS_ASPECT } from '../src/viewport.ts'
-
-const failures: string[] = []
-
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ''}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
+import { check, finish } from './lib/check.ts'
 
 const idle: InputSnapshot = {
   keys: new Set(),
@@ -471,9 +460,5 @@ await scenarios('core')
 await scenarios('transfer')
 await scenarios('shared')
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} event check(s) failed`)
-  process.exit(1)
-}
-console.log('\nall event checks passed')
-process.exit(0)
+finish('event')
+process.exit()

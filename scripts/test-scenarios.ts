@@ -34,7 +34,7 @@ import { createGame } from '../src/game/game.ts'
 import { createPlanet } from '../src/game/planet.ts'
 import { createTerrain } from '../src/game/terrain.ts'
 import { createSimulation, HutKind, HutSite, Spell, type Simulation } from '../src/sim/simulation.ts'
-import { roleOfFlags } from '../src/sim/role.ts'
+import { Role, roleOfFlags } from '../src/sim/role.ts'
 import { buildWorld } from '../src/world/build.ts'
 import {
   CAMPAIGN_KEY,
@@ -229,7 +229,8 @@ for (const id of ids) {
   const world = buildWorld(sim, scenario)
   check(`${id}: builds with nothing refused`, world.problems.length === 0, world.problems.join('; '))
   for (const spec of scenario.tribes) {
-    const wanted = ((spec.shaman ?? true) ? 1 : 0) + (spec.braves ?? 0) + (spec.warriors ?? 0) + (spec.units?.length ?? 0)
+    const wanted = ((spec.shaman ?? true) ? 1 : 0) + (spec.braves ?? 0) + (spec.warriors ?? 0) + (spec.preachers ?? 0) +
+      (spec.firewarriors ?? 0) + (spec.units?.length ?? 0)
     const got = people(sim, spec.tribe)
     check(`${id}: ${spec.name} has its ${wanted} people, its shaman, ${spec.huts?.length ?? 0} huts and ${spec.wood ?? 0} wood`,
       got.length === wanted && got.filter((p) => p.shaman).length === 1 &&
@@ -262,7 +263,42 @@ for (const id of ids) {
     separate ? routes.every((r) => !r) : routes.every(Boolean), routes.join(','))
 }
 
-check('every personality is the eight weights the core takes', Object.values(PERSONALITIES).every((w) => Object.keys(w).length === 8))
+// --- Temple Reach: the world that teaches conversion ------------------------------
+
+{
+  const scenario = shippedWorld('temple-reach')
+  const sim = await createSimulation()
+  const world = buildWorld(sim, scenario)
+  const player = world.tribes.find((tribe) => tribe.tribe === 0)!.tribe
+  const rival = world.tribes.find((tribe) => tribe.tribe !== 0)!.tribe
+  check('temple-reach: comes second, straight after the world that teaches warriors', ids[1] === 'temple-reach')
+  check('temple-reach: the briefing says what a preacher does, and what stops one',
+    /preacher/i.test(scenario.description ?? '') && /temple/i.test(scenario.description ?? '') &&
+      /strikes a preacher/i.test(scenario.description ?? ''), scenario.description ?? '')
+  check('temple-reach: the player starts with two preachers and a temple to make more',
+    people(sim, player).filter((one) => one.role === Role.preacher).length === 2 &&
+      hutsOf(sim, player).some((id) => sim.hutKind(id) === HutKind.temple))
+  check('temple-reach: the rival keeps a guard tower, and preaches too',
+    hutsOf(sim, rival).some((id) => sim.hutKind(id) === HutKind.tower) && sim.aiWeights(rival).preachers > 0)
+  check('temple-reach: won by numbers, so a convert counts as much as a birth',
+    scenario.rules?.victory?.some((one) => one.kind === 'population') === true)
+  // A preacher beside an enemy brave: one channel later, that brave is ours.
+  const preacher = people(sim, player).find((one) => one.role === Role.preacher)!
+  const data = sim.followerInstances()
+  const base = preacher.id * sim.followerInstanceFloats
+  const at: Vec3 = [data[base]!, data[base + 1]!, data[base + 2]!]
+  const length = Math.hypot(...at)
+  const beside: Vec3 = [at[0] / length + 0.02, at[1] / length, at[2] / length - 0.01]
+  const convert = sim.spawnFollower(beside, rival)
+  // Head counts are taken on a step.
+  sim.runSteps(1)
+  const before = sim.population(player)
+  sim.runSteps(Math.ceil((sim.convertSeconds + 1) * 20))
+  check('temple-reach: a preacher left beside an enemy brave brings them over', convert >= 0 &&
+    sim.population(player) === before + 1, `${before} -> ${sim.population(player)}`)
+}
+
+check('every personality is the thirteen weights the core takes', Object.values(PERSONALITIES).every((w) => Object.keys(w).length === 13))
 
 // --- baked is the same world ----------------------------------------------------------
 
@@ -282,7 +318,9 @@ for (const id of ids) {
 // --- the editor round trip ------------------------------------------------------------
 
 {
-  const id = ids[1]!
+  // The sites below were chosen on The Narrows' ground; name it, rather than
+  // take whichever world happens to be second in the campaign.
+  const id = 'the-narrows'
   const sim = await createSimulation()
   const game = createGame(sim, { scenario: shippedWorld(id), mode: 'edit' })
   check('the editor\'s world stands still: nobody on the AI', game.world.tribes.every((t) => !sim.aiEnabled(t.tribe)))
@@ -306,6 +344,8 @@ for (const id of ids) {
   const edits: [string, (d: Scenario) => Scenario][] = [
     ['a brave placed', (d) => placeUnit(d, 0, 'brave', near(0.12, 0.3))],
     ['a warrior placed', (d) => placeUnit(d, 0, 'warrior', near(0.14, 1.2))],
+    ['a preacher placed', (d) => placeUnit(d, 0, 'preacher', near(0.13, 1.8))],
+    ['a firewarrior placed', (d) => placeUnit(d, 0, 'firewarrior', near(0.15, 3.6))],
     ['the shaman moved', (d) => placeUnit(d, 0, 'shaman', near(0.1, 2.5))],
     ['a hut built', (d) => {
       // Where the editor would show a green ghost: ground a pad can be levelled on.

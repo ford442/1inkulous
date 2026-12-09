@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "1inkulous/events.hpp"
@@ -23,9 +24,11 @@
 // apart; then everyone's feet are put back on the ground. Positions are free
 // on the surface, not snapped to nodes, so a group spreads around a waypoint
 // instead of queueing on one vertex. A body that cannot take that step for
-// several fixed steps repaths once from the node it is anchored to. A fourth
-// pass is the fight: every warrior strikes the nearest enemy in reach, and
-// anyone left with no health is taken out of the set.
+// several fixed steps repaths once from the node it is anchored to. Then the
+// fight: everyone who fights looks for an enemy (follower_engage.cpp) and
+// chases it on a leash; every warrior strikes the nearest enemy in reach, a
+// firewarrior shoots, a preacher channels; anyone left with no health is
+// taken out of the set, and anyone a preacher has talked round changes tribe.
 
 namespace inkulous {
 
@@ -49,42 +52,58 @@ constexpr std::int32_t kFlagWalking = 1 << 1;
 // The tribe's shaman: walks, paths and is selected like anyone else, but is
 // drawn apart and never goes into a hut. See shaman.hpp.
 constexpr std::int32_t kFlagShaman = 1 << 2;
-// The role sits above the flags, three bits wide: room for the preachers and
-// firewarriors that come later without another instance float.
+// The role sits above the flags, three bits wide: room for eight roles
+// without another instance float.
 constexpr std::int32_t kRoleShift = 3;
 constexpr std::int32_t kRoleMask = 0x7 << kRoleShift;
-// A shaman standing to cast a spell, for as long as the cast lasts. Set and
-// cleared by Shamans; above the role bits so roles keep their room.
+// A shaman standing to cast a spell, for as long as the cast lasts, or a
+// preacher channelling on someone. Set and cleared by Shamans for her, and
+// by the fight for a preacher; above the role bits so roles keep their room.
 constexpr std::int32_t kFlagCasting = 1 << 6;
 
-// What a follower is for. Everyone is born a brave; a training hut turns a
-// brave into a warrior. The shaman is not a role but a flag on a brave.
-// Values cross the ABI as ints.
+// What a follower is for. Everyone is born a brave; a training hut, a temple
+// or a fire hut turns a brave into one of the others. The shaman is not a
+// role but a flag on a brave. Values cross the ABI as ints.
 enum class Role : std::int32_t {
   // Gathers, builds a village's population, goes into huts. Does not fight.
   kBrave = 0,
-  // Fights. Does not chop or go into huts.
+  // Fights hand to hand. Does not chop or go into huts but a guard tower.
   kWarrior = 1,
+  // Talks enemy braves and warriors round to its own tribe. Does not strike.
+  kPreacher = 2,
+  // Fights from a distance: a bolt, then a rest. Can man a guard tower.
+  kFirewarrior = 3,
 };
-constexpr std::int32_t kRoleCount = 2;
+constexpr std::int32_t kRoleCount = 4;
+static_assert(kRoleCount <= 8, "roles ride in three bits of the instance flags");
 
-// What a role changes, and nothing else: how fast it walks and how hard it
-// hits. Combat is the smallest thing that makes the role matter — a warrior
-// in reach of an enemy wears down its health on the fixed step, and at zero
-// the enemy is gone. No formations, no ranged, no fire.
+// What a role changes, and nothing else: how fast it walks, how it fights and
+// how far it looks for someone to fight.
 struct RoleStats {
   // Multiplies the set's walking speed.
   double speed;
-  // Health taken per second from one enemy in reach. Zero: does not fight.
+  // Health taken per second from one enemy in reach, hand to hand. Zero: does
+  // not strike.
   double damage_per_second;
-  // Centre to centre, in world units along the ground.
+  // Centre to centre, in world units along the ground: how close it must be
+  // to strike, to shoot or to preach.
   double reach;
+  // How far an idle one looks for an enemy to take on, and chases it.
+  // Zero: never seeks anyone out (a brave, the shaman).
+  double aggro;
+  // A shot: health one bolt takes, and the seconds before the next. Zero
+  // damage: no ranged attack.
+  double shot_damage;
+  double shot_seconds;
+  // Seconds of uninterrupted preaching that turn someone. Zero: does not
+  // preach.
+  double convert_seconds;
 };
 
 // Health everyone starts with, whatever the role.
 constexpr double kFollowerHealth = 100.0;
 
-enum class DamageKind : std::int32_t { kMelee = 0, kSpell = 1, kBuilding = 2 };
+enum class DamageKind : std::int32_t { kMelee = 0, kSpell = 1, kBuilding = 2, kRanged = 3 };
 
 struct Damage {
   std::int32_t target = -1;
@@ -96,11 +115,30 @@ struct Damage {
 
 constexpr RoleStats kRoleStats[kRoleCount] = {
     // Brave.
-    {1.0, 0.0, 0.0},
-    // Warrior: a shade quicker, five seconds to cut down a brave alone, and
-    // a reach that covers anyone standing a spacing or so off.
-    {1.25, 20.0, 0.04},
+    {1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
+    // Warrior: a shade quicker, five seconds to cut down a brave alone, a
+    // reach that covers anyone standing a spacing or so off, and an eye for
+    // anyone within a few strides.
+    {1.25, 20.0, 0.04, 0.14, 0.0, 0.0, 0.0},
+    // Preacher: slow, harmless, and six quiet seconds from turning a brave
+    // or a warrior who stays in earshot.
+    {0.9, 0.0, 0.07, 0.12, 0.0, 0.0, 6.0},
+    // Firewarrior: a bolt of 25 every two seconds from nearly three times a
+    // warrior's reach — less than a warrior's blows hand to hand, but first.
+    {1.1, 0.0, 0.11, 0.16, 25.0, 2.0, 0.0},
 };
+
+// The furthest any role looks or reaches: the cell size of the index the
+// fight is judged on.
+constexpr double kSeekReach = 0.16;
+// World units a fighter that took an enemy on will go from where it stood
+// before it gives up and walks back (or on with its attack-move).
+constexpr double kEngageLeash = 0.3;
+// Seconds between a chaser's routes to where its quarry is now.
+constexpr double kChaseRepath = 0.5;
+// A chaser stops when its quarry is this share of its reach away, so a step
+// either way keeps it in reach.
+constexpr double kEngageHold = 0.8;
 
 inline const RoleStats& role_stats(Role role) {
   const auto index = static_cast<std::int32_t>(role);
@@ -147,7 +185,14 @@ class FollowerSet {
   std::int32_t order_move_selected(double x, double y, double z);
   // The same order for an explicit list of ids. Every listed follower drops
   // any hut it was heading into; an enter order sets that again afterwards.
+  // It also drops any fight: a plain move walks past enemies (a warrior
+  // still strikes whoever is in reach as he goes).
   std::int32_t order_move(const std::vector<std::int32_t>& ids, double x, double y, double z);
+  // The attack-move: the same walk, but anyone who fights takes on an enemy
+  // that comes within its aggro on the way, on the leash, and then walks on
+  // to its spot. Others in the group just walk.
+  std::int32_t order_attack_selected(double x, double y, double z);
+  std::int32_t order_attack(const std::vector<std::int32_t>& ids, double x, double y, double z);
 
   // Places a follower on the exact direction when the ground there will hold
   // it, and on the nearest walkable node otherwise. Same result as spawn().
@@ -207,6 +252,32 @@ class FollowerSet {
   void halt(std::int32_t id);
   Role role(std::int32_t id) const { return followers_[static_cast<std::size_t>(id)].role; }
   bool is_brave(std::int32_t id) const { return role(id) == Role::kBrave; }
+  // Warriors and firewarriors: the ones who hurt people, and who can man a
+  // guard tower.
+  bool is_fighter(std::int32_t id) const {
+    return !is_shaman(id) && (role(id) == Role::kWarrior || role(id) == Role::kFirewarrior);
+  }
+  // The enemy follower `id` has taken on (chasing it, or standing in reach),
+  // or -1. Ids shift as followers leave the set; the set keeps this in step.
+  std::int32_t target(std::int32_t id) const {
+    return id >= 0 && id < count() ? followers_[static_cast<std::size_t>(id)].target : -1;
+  }
+  bool engaged(std::int32_t id) const { return target(id) >= 0; }
+  // Walking back to where it stood after a chase it gave up.
+  bool returning(std::int32_t id) const {
+    return id >= 0 && id < count() && followers_[static_cast<std::size_t>(id)].returning;
+  }
+  // On an attack-move that has not yet arrived.
+  bool attack_moving(std::int32_t id) const {
+    return id >= 0 && id < count() && followers_[static_cast<std::size_t>(id)].attack_move;
+  }
+  // A preacher's channel: whom it is talking to (-1) and for how long.
+  std::int32_t channel_target(std::int32_t id) const {
+    return id >= 0 && id < count() ? followers_[static_cast<std::size_t>(id)].channel_target : -1;
+  }
+  double channel(std::int32_t id) const {
+    return id >= 0 && id < count() ? followers_[static_cast<std::size_t>(id)].channel : 0.0;
+  }
   double health(std::int32_t id) const { return followers_[static_cast<std::size_t>(id)].health; }
 
   // Changes follower `id`'s role. A training hut does this to the warrior it
@@ -219,6 +290,9 @@ class FollowerSet {
 
   // Makes follower `id` its tribe's shaman. False for a bad id.
   bool make_shaman(std::int32_t id);
+  // Moves follower `id` to `tribe`: what a preacher does, and tests. Drops
+  // every order and fight it had. False for a bad id or tribe, or the shaman.
+  bool convert(std::int32_t id, std::int32_t tribe);
 
   // Whether `tribe`'s shaman is down. Her people stop
   // taking orders from that step on: they are deselected and stopped, a
@@ -334,6 +408,28 @@ class FollowerSet {
     // Tree this follower was sent to chop, or -1. See TreeSet.
     std::int32_t tree = -1;
 
+    // The fight (follower_engage.cpp). The enemy it has taken on, or -1.
+    std::int32_t target = -1;
+    // Where it stood when it took that enemy on: the leash is measured from
+    // here, and an idle guard walks back here when the fight is over.
+    double post[3] = {0.0, 0.0, 0.0};
+    bool has_post = false;
+    // Walking back to the post; it takes nobody on until it gets there.
+    bool returning = false;
+    // Who last hurt it, to answer, or -1. Set by a blow, read by the next
+    // engage pass, cleared there.
+    std::int32_t attacker = -1;
+    // An attack-move is under way, to `march`.
+    bool attack_move = false;
+    NavPoint march;
+    // Seconds before a chaser routes again to where its quarry is now.
+    double chase_wait = 0.0;
+    // A firewarrior's seconds before the next bolt.
+    double shot_wait = 0.0;
+    // A preacher's listener (-1) and the seconds it has been talking to them.
+    std::int32_t channel_target = -1;
+    double channel = 0.0;
+
     // Separation push gathered this step, world units in the tangent plane.
     double push[3] = {0.0, 0.0, 0.0};
 
@@ -409,9 +505,28 @@ class FollowerSet {
   void watch_progress(Follower& follower, double dt_seconds);
   void separate();
   void settle(Follower& follower);
-  // Every warrior strikes the nearest enemy in its reach; then anyone with no
-  // health left is taken out of the set. Needs the neighbour index current.
+  // Whether `other` is someone `self` would take on: alive, of another tribe,
+  // and — for a preacher — a brave or a warrior who is not a shaman.
+  bool enemy_of(const Follower& self, std::int32_t other) const;
+  // Everyone who fights picks up, chases, holds or lets go of an enemy, and
+  // answers whoever struck it. Needs the neighbour index at kSeekReach.
+  void engage(double dt_seconds);
+  // Drops `follower`'s fight; `post` too unless it is walking back to it.
+  void disengage(Follower& follower);
+  // Sends an engaged follower that has no one left to fight back to its post,
+  // or on with its attack-move.
+  void stand_down(Follower& follower);
+  // Every warrior strikes the nearest enemy in its reach, every firewarrior
+  // whose bolt is ready shoots the nearest in its, every idle preacher talks
+  // on; then anyone with no health left is taken out of the set and anyone
+  // talked round changes tribe. Needs the neighbour index current.
   void fight(double dt_seconds);
+  void preach(double dt_seconds);
+  // Follower `id` has left the set: the fight's ids above it shift down.
+  void forget(std::int32_t id);
+  // Plain move or attack-move: see order_move and order_attack.
+  std::int32_t order_walk(
+      const std::vector<std::int32_t>& ids, double x, double y, double z, bool attack);
 
   // Lays out up to `wanted` standing spots round `centre`, reachable from
   // `goal_node`, centre first. Fills `slots_`.
@@ -456,6 +571,8 @@ class FollowerSet {
   // fight: health each follower loses this step, by id.
   std::vector<double> damage_scratch_;
   std::vector<Damage> blows_;
+  // preach: (preacher, listener) pairs whose channel completed this step.
+  std::vector<std::pair<std::int32_t, std::int32_t>> conversions_;
   std::uint32_t flood_generation_ = 0;
   // See fallen().
   std::array<bool, kMaxTribes> fallen_{};

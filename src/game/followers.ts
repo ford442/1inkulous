@@ -2,7 +2,7 @@ import type { Vec3 } from '../engine/math'
 import { MAX_FOLLOWERS } from '../wasm/core-limits'
 import { screenRay, worldToNdc, type Ray, type RayCamera } from '../engine/picking'
 import type { DragRect, InputSnapshot } from '../input/input'
-import { Role, roleOfFlags } from '../sim/role'
+import { Role, ROLES, roleOfFlags } from '../sim/role'
 import type { SimulationClient } from '../sim/simulation'
 import type { NavGraph } from './navGraph'
 import { isSculptModifierHeld, isSculptModifierIn } from './sculpt'
@@ -23,6 +23,19 @@ import { MAX_WALKABLE_SLOPE, type Terrain } from './terrain'
 /** Mirrors kFlagSelected / kFlagWalking in cpp/include/1inkulous/followers.hpp. */
 const FLAG_SELECTED = 1 << 0
 const FLAG_WALKING = 1 << 1
+/** Mirrors kFlagShaman: the shaman is a flag on a brave, never picked by role. */
+const FLAG_SHAMAN = 1 << 2
+
+/** Keys that select every one of the player's followers of a role. */
+export const ROLE_SELECT_KEYS: readonly (readonly [string, Role])[] = [
+  ['Digit5', Role.brave],
+  ['Digit6', Role.warrior],
+  ['Digit7', Role.preacher],
+  ['Digit8', Role.firewarrior],
+]
+
+/** Held while right-clicking, it makes the order an attack-move. Ctrl does too. */
+export const ATTACK_MOVE_KEY = 'KeyR'
 
 /** Instance layout, in floats: position(3), heading(3), tribe, flags. */
 const OFFSET_POSITION = 0
@@ -147,6 +160,10 @@ export type Followers = {
   readonly walkingCount: number
   /** How many of them are warriors. */
   readonly warriorCount: number
+  /** The player's followers of each role, shaman left out, in Role order. */
+  readonly roleCounts: readonly number[]
+  /** The selected ones of each role, in Role order. */
+  readonly selectedRoleCounts: readonly number[]
   /**
    * The selection box currently on screen, or null when the player is not
    * dragging one — including while the sculpt modifier owns the gesture.
@@ -277,6 +294,30 @@ export function createFollowers(
     return total
   }
 
+  /** Selects every one of the player's followers of `role`; Shift adds. */
+  const selectRole = (role: Role, additive: boolean) => {
+    if (!additive) {
+      simulation.clearFollowerSelection()
+    }
+    // Ids first: each select refreshes the instance buffer.
+    const data = simulation.followerInstances()
+    const stride = simulation.followerInstanceFloats
+    const ids: number[] = []
+    for (let id = 0; id < data.length / stride; id += 1) {
+      const flags = data[id * stride + OFFSET_FLAGS]!
+      if (
+        data[id * stride + OFFSET_TRIBE] === PLAYER_TRIBE &&
+        (flags & FLAG_SHAMAN) === 0 &&
+        roleOfFlags(flags) === role
+      ) {
+        ids.push(id)
+      }
+    }
+    for (const id of ids) {
+      simulation.setFollowerSelected(id, true)
+    }
+  }
+
   const applyDragSelection = (drag: DragRect, view: FollowerViewContext) => {
     // Sample positions before any selection write: the core refreshes the
     // instance buffer on each select, and the ids are all this pass needs.
@@ -327,6 +368,18 @@ export function createFollowers(
     get warriorCount() {
       return countMine((flags) => roleOfFlags(flags) === Role.warrior)
     },
+    /** The player's followers of each role, shaman left out, in Role order. */
+    get roleCounts() {
+      return ROLES.map((role) => countMine((flags) => (flags & FLAG_SHAMAN) === 0 && roleOfFlags(flags) === role))
+    },
+    /** The selected followers of each role, shaman left out, in Role order. */
+    get selectedRoleCounts() {
+      return ROLES.map((role) =>
+        countMine(
+          (flags) => (flags & FLAG_SELECTED) !== 0 && (flags & FLAG_SHAMAN) === 0 && roleOfFlags(flags) === role,
+        ),
+      )
+    },
 
     update(_deltaMs: number, input: InputSnapshot, view: FollowerViewContext) {
       const live = input.pointer.dragRect
@@ -337,6 +390,12 @@ export function createFollowers(
         live && live.button === 'left' && !sculpting && !isSculptModifierIn(live.held)
           ? live
           : null
+
+      for (const [code, role] of ROLE_SELECT_KEYS) {
+        if (input.pressed.has(code)) {
+          selectRole(role, input.keys.has('ShiftLeft') || input.keys.has('ShiftRight'))
+        }
+      }
 
       for (const drag of input.pointer.drags) {
         if (drag.button !== 'left') {
@@ -373,7 +432,14 @@ export function createFollowers(
             continue
           }
           const target = planet.pickDirection(ray)
-          if (target) {
+          if (!target) {
+            continue
+          }
+          // Ctrl or R makes it an attack-move: fighters take on what they
+          // meet on the way instead of walking past it.
+          if (click.ctrlKey || click.held.has(ATTACK_MOVE_KEY)) {
+            simulation.orderFollowerAttack(target)
+          } else {
             simulation.orderFollowerMove(target)
           }
           continue

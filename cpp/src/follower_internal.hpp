@@ -82,11 +82,17 @@ constexpr double kProgressFraction = 0.25;
 // from their ids, spread round the circle by the golden angle.
 constexpr double kGoldenAngle = 2.39996322972865332;
 
-// The fight reuses the step's neighbour index, whose cells are kAvoidReach
-// across. A reach past that, less what a body moves in a step, would miss
-// enemies in the next cell but one.
-static_assert(kRoleStats[static_cast<int>(Role::kWarrior)].reach < kAvoidReach * 0.75,
-              "a warrior's reach must fit inside the neighbour index");
+// The fight is judged on an index of its own, built after everyone has moved,
+// whose cells are kSeekReach across: every reach and aggro must fit in it.
+constexpr bool fits_seek_index() {
+  for (const RoleStats& stats : kRoleStats) {
+    if (stats.reach > kSeekReach || stats.aggro > kSeekReach) {
+      return false;
+    }
+  }
+  return true;
+}
+static_assert(fits_seek_index(), "every role's reach and aggro must fit inside the fight's index");
 
 inline double clamp_unit(double value) { return value < -1.0 ? -1.0 : (value > 1.0 ? 1.0 : value); }
 

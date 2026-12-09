@@ -144,6 +144,7 @@ export function serveCore(port: HostPort): void {
       floats[at + HUT_META.tribe] = sim.hutTribe(id)
       floats[at + HUT_META.kind] = sim.hutKind(id)
       floats[at + HUT_META.occupants] = sim.hutOccupants(id)
+      floats[at + HUT_META.garrison] = sim.hutGarrison(id)
     }
   }
 

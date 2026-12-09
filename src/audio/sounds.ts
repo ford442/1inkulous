@@ -21,6 +21,8 @@ export const SOUND_IDS = [
   'spellCast',
   'spellImpact',
   'death',
+  'convert',
+  'bolt',
   'click',
 ] as const
 export type SoundId = (typeof SOUND_IDS)[number]
@@ -35,6 +37,8 @@ export const SOUND_SAMPLE_KEYS = {
   spellCast: 'audio.spellCast',
   spellImpact: 'audio.spellImpact',
   death: 'audio.death',
+  convert: 'audio.convert',
+  bolt: 'audio.bolt',
   click: 'audio.click',
 } as const satisfies Record<SoundId, AssetKey>
 
@@ -181,6 +185,23 @@ const death: Synth = (voice) => {
   return 0.6
 }
 
+/** Someone changes sides: three soft notes climbing a major triad. */
+const convert: Synth = (voice) => {
+  for (const [start, hz] of [[0, 392.0], [0.09, 493.88], [0.18, 587.33]] as const) {
+    tone(voice, 'sine', hz, hz, start, 0.02, 0.5, 0.35)
+    tone(voice, 'triangle', hz * 2, hz * 2, start, 0.01, 0.25, 0.08)
+  }
+  return 0.75
+}
+
+/** A shot of fire: a hiss sweeping down with a crackle at the front. */
+const bolt: Synth = (voice) => {
+  tone(voice, 'sawtooth', 900, 140, 0, 0.004, 0.22, 0.18, { type: 'lowpass', frequency: 2400, to: 400, q: 1.2 })
+  burst(voice, 'bandpass', 3200, 1.2, 0, 0.002, 0.18, 0.45)
+  burst(voice, 'highpass', 5200, 0.8, 0, 0.001, 0.05, 0.25)
+  return 0.3
+}
+
 /** A small, dry tick. */
 const click: Synth = (voice) => {
   tone(voice, 'sine', 920, 640, 0, 0.001, 0.035, 0.5)
@@ -193,6 +214,8 @@ export const SOUNDS: Readonly<Record<SoundId, SoundSpec>> = {
   spellCast: { bus: 'sfx', positional: true, gain: 0.7, maxVoices: 2, cooldownMs: 300, jitter: 0.03, synth: spellCast },
   spellImpact: { bus: 'sfx', positional: true, gain: 0.95, maxVoices: 3, cooldownMs: 200, jitter: 0.06, synth: spellImpact },
   death: { bus: 'sfx', positional: true, gain: 0.7, maxVoices: 3, cooldownMs: 120, jitter: 0.12, synth: death },
+  convert: { bus: 'sfx', positional: true, gain: 0.6, maxVoices: 2, cooldownMs: 200, jitter: 0.02, synth: convert },
+  bolt: { bus: 'sfx', positional: true, gain: 0.55, maxVoices: 4, cooldownMs: 70, jitter: 0.1, synth: bolt },
   click: { bus: 'ui', positional: false, gain: 0.6, maxVoices: 2, cooldownMs: 40, jitter: 0, synth: click },
 }
 

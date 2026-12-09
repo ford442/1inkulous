@@ -20,8 +20,12 @@ export const PARTICLE_CAPACITY = 8192
 export const PARTICLE_BYTES = { f32: 48, f16: 32 } as const
 /** Mirrors MAX_BURSTS in particle_step.wgsl. */
 export const MAX_BURSTS = 16
-/** Mirrors `struct Step`: params(4) counts(4) then four vec4s per burst. */
-export const STEP_FLOATS = 8 + MAX_BURSTS * 16
+/** Floats per burst: five vec4s, mirroring `struct Burst`. */
+export const BURST_FLOATS = 20
+/** Mirrors `struct Step`: params(4) counts(4) then the bursts. */
+export const STEP_FLOATS = 8 + MAX_BURSTS * BURST_FLOATS
+/** Bursts that may wait for a later frame once one frame's MAX_BURSTS are used. */
+export const MAX_PENDING_BURSTS = 128
 const WORKGROUP = 64
 
 export type ParticleBurst = {
@@ -41,6 +45,13 @@ export type ParticleBurst = {
   spread: number
   /** How much each particle's colour varies, 0..1. */
   variation: number
+  /**
+   * Makes it a streak: particles start along the arc from `center` to this
+   * surface point instead of on a disc round `center`.
+   */
+  to?: Vec3
+  /** How far a streak is lifted off the ground, world units. */
+  lift?: number
 }
 
 export type PackedBursts = {
@@ -51,6 +62,8 @@ export type PackedBursts = {
   cursor: number
   /** Bursts kept: at most MAX_BURSTS, and only those with particles. */
   bursts: number
+  /** How many of the bursts given were dealt with (kept or empty); the rest wait. */
+  used: number
 }
 
 /**
@@ -70,19 +83,25 @@ export function packBursts(
   let next = cursor % capacity
   let total = 0
   let kept = 0
+  let used = 0
   for (const burst of bursts) {
     if (kept >= MAX_BURSTS) {
       break
     }
+    used += 1
     const count = Math.min(Math.max(0, Math.floor(burst.count)), capacity - total)
     if (count === 0) {
       continue
     }
-    const base = 8 + kept * 16
+    const base = 8 + kept * BURST_FLOATS
     data.set([burst.center[0], burst.center[1], burst.center[2], burst.radius], base)
     data.set([burst.color[0], burst.color[1], burst.color[2], burst.size], base + 4)
     data.set([next, count, burst.speed, burst.life], base + 8)
     data.set([((options.seed ?? 0) + kept * 7919 + next) % 16777216, burst.variation, burst.spread, 0], base + 12)
+    if (burst.to) {
+      // w > 0 marks a streak, so a lift of exactly 0 is nudged off it.
+      data.set([burst.to[0], burst.to[1], burst.to[2], Math.max(burst.lift ?? 0, 1e-6)], base + 16)
+    }
     next = (next + count) % capacity
     total += count
     kept += 1
@@ -93,7 +112,7 @@ export function packBursts(
   data[3] = kept
   counts[0] = capacity
   counts[1] = total
-  return { data, total, cursor: next, bursts: kept }
+  return { data, total, cursor: next, bursts: kept, used }
 }
 
 /**
@@ -138,6 +157,35 @@ export function burstsForLanding(
     default:
       return []
   }
+}
+
+/**
+ * How a bolt looks: a streak of fire from the shooter to the one hit, and a
+ * spit of sparks where it lands. `from` and `to` are surface points; a tower's
+ * bolt starts higher, from the top of the tower.
+ */
+export function burstsForBolt(
+  bolt: { tower: boolean },
+  from: Vec3,
+  to: Vec3,
+  planetRadius: number,
+): ParticleBurst[] {
+  const r = planetRadius
+  const lift = (bolt.tower ? 0.03 : 0.012) * r
+  return [
+    // Negative size: the streak hangs where it was drawn and fades, rather
+    // than dropping out of the air before it has been seen.
+    { center: from, to, lift, radius: 0.0008, color: [3.4, 1.3, 0.3], size: -0.004 * r, count: 70, speed: 0.004 * r, life: 0.35, spread: 1.0, variation: 0.3 },
+    { center: to, radius: 0.004, color: [3.0, 1.2, 0.3], size: 0.005 * r, count: 40, speed: 0.12 * r, life: 0.5, spread: 1.0, variation: 0.4 },
+  ]
+}
+
+/** How a conversion looks: a soft gold column rising off the one talked over. */
+export function burstsForConversion(at: Vec3, planetRadius: number): ParticleBurst[] {
+  const r = planetRadius
+  return [
+    { center: at, radius: 0.006, color: [2.2, 1.8, 0.8], size: -0.005 * r, count: 120, speed: 0.04 * r, life: 1.4, spread: 0.2, variation: 0.3 },
+  ]
 }
 
 export type Particles = {
@@ -223,11 +271,13 @@ export function createParticles(
         gravity: 0.35 * options.planetRadius,
         seed,
       })
-      pending = []
+      // A busy frame's overflow waits for the next, up to a limit: a
+      // backgrounded tab must not come back to a minute of queued bolts.
+      pending = pending.slice(packed.used).slice(-MAX_PENDING_BURSTS)
       cursor = packed.cursor
       seed = (seed * 1103515245 + 12345) % 2147483648
       for (let i = 0; i < packed.bursts; i += 1) {
-        liveFor = Math.max(liveFor, packed.data[8 + i * 16 + 11]! * 1.4)
+        liveFor = Math.max(liveFor, packed.data[8 + i * BURST_FLOATS + 11]! * 1.4)
       }
       device.queue.writeBuffer(stepBuffer, 0, packed.data)
       if (packed.total > 0) {

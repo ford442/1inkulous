@@ -405,6 +405,9 @@ export function connectWorkerSimulation(
       setFollowerSelected: (...args) => command('setFollowerSelected', args, false),
       clearFollowerSelection: () => command('clearFollowerSelection', [], false),
       orderFollowerMove: (...args) => command('orderFollowerMove', args, true) as Promise<number>,
+      orderFollowerAttack: (...args) => command('orderFollowerAttack', args, true) as Promise<number>,
+      followerTarget: offThread('followerTarget') as (id: number) => number,
+      convertFollower: (...args) => command('convertFollower', args, true) as Promise<boolean>,
       followerRole: offThread('followerRole') as (id: number) => Role | -1,
       setFollowerRole: (...args) => command('setFollowerRole', args, true) as Promise<boolean>,
       followerHealth: offThread('followerHealth') as (id: number) => number,
@@ -428,6 +431,7 @@ export function connectWorkerSimulation(
         return header(H.housedCount)
       },
       hutOccupants: (id: number) => Math.max(0, hutMeta(id, HUT_META.occupants)),
+      hutGarrison: (id: number) => hutMeta(id, HUT_META.garrison) as Role | -1,
       orderEnterHut: (...args) => command('orderEnterHut', args, true) as Promise<number>,
       ejectHut: (...args) => command('ejectHut', args, true) as Promise<number>,
       hutInstances: () => floatsAt(shape.huts, header(H.hutCount) * shape.hutFloats),
@@ -437,6 +441,10 @@ export function connectWorkerSimulation(
       trainingCapacity: shadow.trainingCapacity,
       warriorCost: shadow.warriorCost,
       trainSeconds: shadow.trainSeconds,
+      hutCapacities: shadow.hutCapacities,
+      traineeCosts: shadow.traineeCosts,
+      towerReach: shadow.towerReach,
+      convertSeconds: shadow.convertSeconds,
 
       wood: (tribe: number) => tribeField(tribe, T.wood),
       setWood: (...args) => command('setWood', args, false),

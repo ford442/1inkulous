@@ -108,7 +108,7 @@ TEST_CASE("state_hash on a fixed seed is a fixed value") {
 
   const std::uint32_t hash = play();
   CHECK(play() == hash);
-  CHECK(hash == 0xBF8A2CD1u);
+  CHECK(hash == 0x5B6EB491u);
 }
 
 TEST_CASE("the frame rate does not change the world") {

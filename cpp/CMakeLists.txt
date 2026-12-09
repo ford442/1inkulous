@@ -39,6 +39,7 @@ set(CORE_SOURCES
   src/core_abi.cpp
   src/followers.cpp
   src/follower_combat.cpp
+  src/follower_engage.cpp
   src/follower_jobs.cpp
   src/follower_orders.cpp
   src/follower_steering.cpp

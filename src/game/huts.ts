@@ -1,7 +1,7 @@
 import type { Vec3 } from '../engine/math'
 import { screenRay, type Ray, type RayCamera } from '../engine/picking'
 import type { InputSnapshot, PointerClick } from '../input/input'
-import { HutKind, HutSite } from '../sim/hutSite'
+import { HUT_KIND_TEXT, HUT_KINDS, HutKind, HutSite } from '../sim/hutSite'
 import { settle, type SimulationClient } from '../sim/simulation'
 import type { Planet } from './planet'
 import { isSculptModifierHeld, isSculptModifierIn } from './sculpt'
@@ -14,7 +14,8 @@ import { isSculptModifierHeld, isSculptModifierIn } from './sculpt'
  * As with followers, the huts themselves live in the C++ core: it decides
  * where one may stand, what it costs, which nav nodes it blocks, who goes
  * inside, and when a hut breeds or trains. This module is the player's side
- * of it — build mode (B for a hut, T for a training hut) and its ghost,
+ * of it — build mode (B a hut, T a training hut, Y a temple, U a fire hut, I a
+ * guard tower) and its ghost,
  * picking a hut under the cursor, and turning a right-click on one into an
  * enter order, or with nobody selected into an eject. Placing does not
  * sculpt; the flatten brush makes the pad.
@@ -38,9 +39,12 @@ export const GHOST_INVALID = -2
 const NOTICE_MS = 2500
 
 /** One key per kind of building; pressing it again leaves build mode. */
-const BUILD_KEYS: ReadonlyArray<readonly [string, HutKind]> = [
+export const BUILD_KEYS: ReadonlyArray<readonly [string, HutKind]> = [
   ['KeyB', HutKind.dwelling],
   ['KeyT', HutKind.training],
+  ['KeyY', HutKind.temple],
+  ['KeyU', HutKind.fireHut],
+  ['KeyI', HutKind.tower],
 ]
 const CANCEL_KEYS = ['Escape']
 
@@ -75,6 +79,8 @@ export type Huts = {
   /** Wood the player's next dwelling and training hut cost. */
   readonly dwellingCost: number
   readonly trainingCost: number
+  /** Wood the player's next hut of each kind costs, in HutKind order. */
+  readonly costs: readonly number[]
   readonly wood: number
   /** Null outside build mode, while sculpting, or with the cursor off the planet. */
   readonly ghost: HutGhost | null
@@ -141,6 +147,9 @@ export function createHuts(planet: Planet, simulation: SimulationClient): Huts {
     },
     get trainingCost() {
       return simulation.hutCost(HutKind.training, PLAYER_TRIBE)
+    },
+    get costs() {
+      return HUT_KINDS.map((kind) => simulation.hutCost(kind, PLAYER_TRIBE))
     },
     get wood() {
       return simulation.wood(PLAYER_TRIBE)
@@ -293,13 +302,21 @@ export function createHuts(planet: Planet, simulation: SimulationClient): Huts {
 
 /** Why an enter order sent nobody, as the HUD says it. */
 function enterProblem(simulation: SimulationClient, id: number): string {
-  const training = simulation.hutKind(id) === HutKind.training
-  const capacity = training ? simulation.trainingCapacity : simulation.hutCapacity
-  if (simulation.hutOccupants(id) >= capacity) {
-    return training ? 'that training hut is busy' : 'that hut is full'
+  const kind = simulation.hutKind(id)
+  if (kind === -1) {
+    return 'that is not a hut'
   }
-  if (training && simulation.wood(PLAYER_TRIBE) < simulation.warriorCost) {
-    return `training a warrior needs ${simulation.warriorCost} wood`
+  const capacity = simulation.hutCapacities[kind] ?? simulation.hutCapacity
+  if (simulation.hutOccupants(id) >= capacity) {
+    return kind === HutKind.dwelling ? 'that hut is full' : `that ${kindName(kind)} is busy`
+  }
+  if (kind === HutKind.tower) {
+    return 'nobody selected can man a tower — only warriors and firewarriors do'
+  }
+  const kit = simulation.traineeCosts[kind] ?? 0
+  if (kit > simulation.wood(PLAYER_TRIBE)) {
+    const role = kind === HutKind.temple ? 'preacher' : kind === HutKind.fireHut ? 'firewarrior' : 'warrior'
+    return `training a ${role} needs ${kit} wood`
   }
   return 'nobody selected can go in there — only braves do'
 }
@@ -311,7 +328,7 @@ export function woodCost(wood: number): string {
 
 /** What a kind of hut is called on the HUD. */
 export function kindName(kind: HutKind): string {
-  return kind === HutKind.training ? 'training hut' : 'hut'
+  return kind === HutKind.dwelling ? 'hut' : HUT_KIND_TEXT[kind]
 }
 
 /**

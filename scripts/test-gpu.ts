@@ -26,6 +26,9 @@ import {
   VERTEX_FLOATS,
 } from '../src/engine/mesh/cubeSphere.ts'
 import {
+  BURST_FLOATS,
+  burstsForBolt,
+  burstsForConversion,
   burstsForLanding,
   MAX_BURSTS,
   packBursts,
@@ -401,7 +404,7 @@ check('water leaves positive terrain dry',
   const packed = packBursts([burst(100), burst(50)], 8150, { dt: 0.016, planetRadius: 1, gravity: 0.35, capacity: 8192 })
   const counts = new Uint32Array(packed.data.buffer, 16, 4)
   check('bursts take the next slots of the ring and wrap round it',
-    packed.data[8 + 8] === 8150 && packed.data[8 + 16 + 8] === (8150 + 100) % 8192 &&
+    packed.data[8 + 8] === 8150 && packed.data[8 + BURST_FLOATS + 8] === (8150 + 100) % 8192 &&
       packed.cursor === (8150 + 150) % 8192, `cursor ${packed.cursor}`)
   check('the step is told the capacity and how many to spawn', counts[0] === 8192 && counts[1] === 150 && packed.data[3] === 2)
   const flood = packBursts(Array.from({ length: 40 }, () => burst(500)), 0, { dt: 0.016, planetRadius: 1, gravity: 0.35, capacity: 8192 })
@@ -409,7 +412,24 @@ check('water leaves positive terrain dry',
     flood.bursts <= MAX_BURSTS && flood.total <= 8192, `${flood.bursts} bursts, ${flood.total} particles`)
   check('a burst with no particles takes no slot',
     packBursts([burst(0), burst(10)], 0, { dt: 0, planetRadius: 1, gravity: 0, capacity: 64 }).bursts === 1)
-  check('the step block is the size the shader declares', packed.data.length === STEP_FLOATS && STEP_FLOATS === 8 + MAX_BURSTS * 16)
+  check('the step block is the size the shader declares', packed.data.length === STEP_FLOATS && STEP_FLOATS === 8 + MAX_BURSTS * BURST_FLOATS)
+  check('flood: how many bursts were dealt with, so the rest can wait for the next frame',
+    flood.used === flood.bursts && flood.used < 40, `${flood.used} used`)
+  const disc = packed.data[8 + 16 + 3]
+  check('a disc burst is not a streak (its toward.w is 0)', disc === 0, `${disc}`)
+  {
+    const from: [number, number, number] = [0, 1.02, 0]
+    const to: [number, number, number] = [0.1, 1.01, 0]
+    const bolt = burstsForBolt({ tower: false }, from, to, 1)
+    const tower = burstsForBolt({ tower: true }, from, to, 1)
+    const streak = packBursts(bolt, 0, { dt: 0.016, planetRadius: 1, gravity: 0.35, capacity: 8192 })
+    const toward = Array.from(streak.data.subarray(8 + 16, 8 + 20))
+    check('a bolt is a streak from the shooter to the one hit, lifted off the ground',
+      Math.abs(toward[0]! - to[0]) < 1e-6 && Math.abs(toward[1]! - to[1]) < 1e-6 && toward[2] === 0 && toward[3]! > 0, toward.join(','))
+    check('and a spit of sparks where it lands', bolt.length === 2 && bolt[1]!.center === to && !bolt[1]!.to)
+    check("a tower's bolt starts higher than a firewarrior's", (tower[0]!.lift ?? 0) > (bolt[0]!.lift ?? 0))
+    check('a conversion is a rising column', burstsForConversion(to, 1).every((one) => one.size < 0 && one.count > 0))
+  }
 
   const surface: [number, number, number] = [0, 1.01, 0]
   const looks = SPELLS.map((spell) => burstsForLanding({ spell, radius: 0.1 }, surface, 1))

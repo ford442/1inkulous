@@ -31,6 +31,7 @@ add_executable(core_tests
   test_combat.cpp
   test_determinism.cpp
   test_economy.cpp
+  test_engage.cpp
   test_followers.cpp
   test_huts.cpp
   test_nav.cpp

@@ -18,6 +18,10 @@ import { createSpellEvents, type SpellEventSource, type SpellLanding } from './s
  * - **spellCast** — a shaman began a cast, aimed at a place; **spellLanded** —
  *   it landed there (the same landing the particles are made from).
  * - **death** — the core reported a death at its direction.
+ * - **converted** — a preacher talked someone over: `from` the tribe left,
+ *   `tribe` the one joined, `preacher` where the talking came from.
+ * - **bolt** — a firewarrior or a manned tower shot: from `origin` to
+ *   `position`, by `tribe` (`tower` when no follower fired it).
  *
  * Each has a world position (null for a death whose place could not be told),
  * in the same planet-centred units the instance buffers use.
@@ -30,6 +34,20 @@ export type GameEvent =
   | { readonly type: 'spellCast'; readonly position: Vec3; readonly tribe: number; readonly spell: Spell }
   | { readonly type: 'spellLanded'; readonly position: Vec3; readonly tribe: number; readonly spell: Spell }
   | { readonly type: 'death'; readonly position: Vec3 | null; readonly tribe: number }
+  | {
+      readonly type: 'converted'
+      readonly position: Vec3
+      readonly tribe: number
+      readonly from: number
+      readonly preacher: Vec3
+    }
+  | {
+      readonly type: 'bolt'
+      readonly position: Vec3
+      readonly origin: Vec3
+      readonly tribe: number
+      readonly tower: boolean
+    }
 
 /** The instance layouts, in floats; mirrors trees.hpp, huts.hpp and followers.hpp. */
 const TREE_PROGRESS = 7
@@ -279,6 +297,22 @@ export function createGameEvents(
         for (const event of source.stepEvents) {
           if (event.type === 'death') {
             events.push({ type: 'death', position: onSphere(event.dir), tribe: event.tribe })
+          } else if (event.type === 'converted') {
+            events.push({
+              type: 'converted',
+              position: onSphere(event.dir),
+              tribe: event.sourceTribe,
+              from: event.tribe,
+              preacher: onSphere(event.origin),
+            })
+          } else if (event.type === 'bolt') {
+            events.push({
+              type: 'bolt',
+              position: onSphere(event.dir),
+              origin: onSphere(event.origin),
+              tribe: event.sourceTribe,
+              tower: event.sourceId < 0,
+            })
           } else if (event.type === 'treeFelled') {
             events.push({ type: 'treeFelled', position: onSphere(event.dir) })
           } else if (event.type === 'hutPlaced') {

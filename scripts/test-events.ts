@@ -22,7 +22,7 @@ import type { InputSnapshot } from '../src/input/input.ts'
 import { HutKind, HutSite } from '../src/sim/hutSite.ts'
 import { Spell, SpellResult } from '../src/sim/spell.ts'
 import { Role } from '../src/sim/role.ts'
-import { createTripleBuffer, decodeStepEvents, encodeStepEvents, EVENT_FLOATS, H, snapshotLayout, tripleBufferReader, tripleBufferWriter, viewSnapshot } from '../src/sim/protocol.ts'
+import { createTripleBuffer, decodeStepEvents, encodeStepEvents, EVENT_FLOATS, EVENT_TYPES, H, snapshotLayout, tripleBufferReader, tripleBufferWriter, viewSnapshot } from '../src/sim/protocol.ts'
 import type { SimEvent } from '../src/sim/simulation.ts'
 import type { ClientPort, WorkerSimulation } from '../src/sim/workerClient.ts'
 import type { HostPort } from '../src/sim/host.ts'
@@ -62,6 +62,7 @@ const FLAG_SHAMAN = 4
 // DamageKind in cpp/include/1inkulous/followers.hpp.
 const DAMAGE_MELEE = 0
 const DAMAGE_SPELL = 1
+const DAMAGE_RANGED = 3
 const dist = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!)
 const unit = (v: Vec): Vec => {
   const l = Math.hypot(...v)
@@ -90,6 +91,7 @@ async function scenarios(transport: 'core' | 'shared' | 'transfer') {
   const tribe = game.match.playerTribe
 
   const seen: GameEvent[] = []
+  const effects: GameEvent[] = []
   const seenStepEvents: { event: SimEvent; snapshotStep: number }[] = []
   /** Runs `ms` of game time a step at a time, as frames would, collecting what the game reports. */
   const pump = async (ms: number) => {
@@ -104,6 +106,7 @@ async function scenarios(transport: 'core' | 'shared' | 'transfer') {
       seenStepEvents.push(...sim.stepEvents.map((event) => ({ event, snapshotStep: sim.stepCount })))
       game.update(16, idle, CANVAS_ASPECT)
       seen.push(...game.takeEvents())
+      effects.push(...game.takeEffects())
     }
   }
   const since = (from: number, type: GameEvent['type']) => seen.slice(from).filter((e) => e.type === type)
@@ -271,6 +274,51 @@ async function scenarios(transport: 'core' | 'shared' | 'transfer') {
     check(`${label}: lightning cooldown reaches the snapshot`, sim.spellCooldown(tribe, Spell.lightning) > 0)
   }
 
+  // --- a conversion and a bolt: new step events, through to the game and the speakers --
+  {
+    const enemy = openingWorld().tribes.map((one) => one.tribe).find((one) => one !== tribe)!
+    // Left to itself the rival would send its new brave off to chop.
+    await sim.disableAi(enemy)
+    const [preacher, shooter] = braves().slice(0, 2)
+    await sim.setFollowerRole(preacher!.id, Role.preacher)
+    const near = (from: Vec, by: number): Vec => unit([from[0] + by, from[1], from[2] + by * 0.5])
+    const listener = near(unit(preacher!.at), 0.025)
+    const before = seen.length
+    const beforeStep = seenStepEvents.length
+    const convertee = await sim.spawnFollower(listener, enemy)
+    check(`${label}: an enemy brave is set down beside the preacher`, convertee >= 0, `id ${convertee}`)
+    await pump(sim.convertSeconds * 1000 + 1500)
+    const converted = since(before, 'converted') as Extract<GameEvent, { type: 'converted' }>[]
+    check(`${label}: the preacher talks it over: one converted event, from the rival to us`,
+      converted.length === 1 && converted[0]!.tribe === tribe && converted[0]!.from === enemy, JSON.stringify(converted))
+    check(`${label}: placed on the one converted, the preacher as its origin`, converted[0] !== undefined &&
+      dist(unit(converted[0].position), listener) < 0.06 && dist(unit(converted[0].preacher), unit(preacher!.at)) < 0.08)
+    const raw = seenStepEvents.slice(beforeStep).filter(({ event }) => event.type === 'converted')
+    check(`${label}: the step event names the tribe left, the preacher's tribe, and the convert's role`, raw.length === 1 &&
+      raw[0]!.event.tribe === enemy && raw[0]!.event.sourceTribe === tribe && raw[0]!.event.role === Role.brave &&
+      raw[0]!.event.sourceId === preacher!.id &&
+      raw[0]!.event.step === raw[0]!.snapshotStep, JSON.stringify(raw))
+
+    // A firewarrior shoots an enemy inside its reach: a bolt from it to them.
+    const shooterAt = unit(braves().find((one) => one.id === shooter!.id)?.at ?? shooter!.at)
+    await sim.setFollowerRole(shooter!.id, Role.firewarrior)
+    const target = near(shooterAt, -0.04)
+    const beforeBolt = seen.length
+    const beforeBoltStep = seenStepEvents.length
+    await sim.spawnFollower(target, enemy)
+    await pump(1500)
+    const bolts = (since(beforeBolt, 'bolt') as Extract<GameEvent, { type: 'bolt' }>[]).filter((one) => one.tribe === tribe)
+    check(`${label}: a firewarrior's shot is a bolt event, from it, at the enemy`, bolts.length >= 1 && !bolts[0]!.tower &&
+      dist(unit(bolts[0]!.origin), shooterAt) < 0.06 && dist(unit(bolts[0]!.position), target) < 0.08,
+      bolts[0] ? `${dist(unit(bolts[0].origin), shooterAt).toFixed(3)} from the shooter, ${dist(unit(bolts[0].position), target).toFixed(3)} from the target` : 'no bolt')
+    const rawBolts = seenStepEvents.slice(beforeBoltStep).filter(({ event }) => event.type === 'bolt' && event.sourceTribe === tribe)
+    check(`${label}: its step event carries the shooter as source, ranged damage and the shot's size`, rawBolts.length >= 1 &&
+      rawBolts[0]!.event.sourceId >= 0 && rawBolts[0]!.event.role === Role.firewarrior && rawBolts[0]!.event.kind === DAMAGE_RANGED &&
+      rawBolts[0]!.event.amount > 0 && Math.hypot(...rawBolts[0]!.event.origin) > 0.99, JSON.stringify(rawBolts[0]))
+    check(`${label}: and the renderer is handed both, for particles`,
+      effects.some((one) => one.type === 'bolt') && effects.some((one) => one.type === 'converted'))
+  }
+
   worker?.dispose()
   channel.port1.close()
   channel.port2.close()
@@ -368,10 +416,12 @@ async function compareSnapshots(shared: boolean) {
 
 // Exercise the codec and consumers independently of the real-core scenarios.
 {
-  const types = ['death', 'birth', 'treeFelled', 'spellLanded', 'hutPlaced', 'warriorTrained'] as const
+  const types = [...EVENT_TYPES]
+  check('the codec knows the conversion and the bolt', types.includes('converted') && types.includes('bolt'))
   const expected: SimEvent[] = types.map((type, i) => ({
     type, step: 42, tribe: i % 4, sourceTribe: 3, sourceId: 17, kind: i,
     role: 1, shaman: i === 0, dir: [0, 0, 1], amount: 0.25, value: 9,
+    origin: type === 'bolt' || type === 'converted' ? [0.5, -0.75, 0.25] : [0, 0, 0],
   }))
   const layout = snapshotLayout(1, 8, 9, 8)
   const checkSlot = (buffer: ArrayBufferLike, name: string) => {

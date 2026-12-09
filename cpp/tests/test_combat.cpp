@@ -74,9 +74,12 @@ TEST_CASE("two warriors fight each other to the death, and one is left") {
   CHECK(world.sim.followers().count() <= 1);
 }
 
-TEST_CASE("a warrior's reach fits inside the neighbour index") {
-  // The core's static_assert says the same; this is the number it protects.
-  CHECK(inkulous::role_stats(Role::kWarrior).reach < inkulous::kFollowerSpacing * 3.0 * 0.75);
+TEST_CASE("every role's reach and aggro fit inside the fight's index") {
+  // The core's static_assert says the same; these are the numbers it protects.
+  for (const auto& stats : inkulous::kRoleStats) {
+    CHECK(stats.reach <= inkulous::kSeekReach);
+    CHECK(stats.aggro <= inkulous::kSeekReach);
+  }
 }
 
 TEST_CASE("a death event identifies the victim and the last blow for one step") {

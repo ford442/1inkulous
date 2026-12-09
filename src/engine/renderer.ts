@@ -35,7 +35,7 @@ import { consumeDirtyRange, VERTEX_BYTES, VERTEX_FLOATS } from './mesh/cubeSpher
 import { createFollowerMesh, FOLLOWER_VERTEX_BYTES, type FollowerMesh } from './mesh/followerMesh'
 import { createHutMesh, HUT_VERTEX_BYTES } from './mesh/hutMesh'
 import { createTreeMesh, TREE_VERTEX_BYTES } from './mesh/treeMesh'
-import { burstsForLanding, createParticles, STEP_FLOATS } from './particles'
+import { burstsForBolt, burstsForConversion, burstsForLanding, createParticles, STEP_FLOATS } from './particles'
 import atmosphereShader from './shaders/atmosphere.wgsl'
 import compositeShader from './shaders/composite.wgsl'
 import followerShader from './shaders/follower.wgsl'
@@ -614,6 +614,16 @@ export async function createRenderer(
 
       for (const landing of currentGame.takeSpellLandings()) {
         particles.emit(burstsForLanding(landing, planet.surfacePointAt(landing.target), planet.radius))
+      }
+      // Bolts and conversions: where the core said, on the ground as it is now.
+      for (const effect of currentGame.takeEffects()) {
+        if (effect.type === 'bolt') {
+          const from = planet.surfacePointAt(effect.origin)
+          const to = planet.surfacePointAt(effect.position)
+          particles.emit(burstsForBolt(effect, from, to, planet.radius))
+        } else if (effect.type === 'converted') {
+          particles.emit(burstsForConversion(planet.surfacePointAt(effect.position), planet.radius))
+        }
       }
 
       // --- passes ---

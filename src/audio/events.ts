@@ -31,5 +31,12 @@ export function soundForEvent(event: GameEvent): SoundRequest | null {
       return { sound: 'spellImpact', at: event.position }
     case 'death':
       return { sound: 'death', at: event.position }
+    case 'converted':
+      return { sound: 'convert', at: event.position }
+    case 'bolt':
+      // Heard where it was fired from; a tower's is deeper.
+      return event.tower
+        ? { sound: 'bolt', at: event.origin, options: { pitch: 0.75 } }
+        : { sound: 'bolt', at: event.origin }
   }
 }

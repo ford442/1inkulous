@@ -121,6 +121,7 @@ void FollowerSet::remove(std::int32_t id) {
     return;
   }
   followers_.erase(followers_.begin() + id);
+  forget(id);
   refresh_instances();
 }
 
@@ -233,7 +234,8 @@ void FollowerSet::refresh_instances() {
     if (follower.selected) flags |= kFlagSelected;
     if (walking(follower)) flags |= kFlagWalking;
     if (follower.shaman) flags |= kFlagShaman;
-    if (follower.casting) flags |= kFlagCasting;
+    // A preacher talking someone round stands lit like a shaman casting.
+    if (follower.casting || follower.channel_target >= 0) flags |= kFlagCasting;
     flags |= (static_cast<std::int32_t>(follower.role) << kRoleShift) & kRoleMask;
     out[7] = static_cast<float>(flags);
 

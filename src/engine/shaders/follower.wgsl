@@ -20,6 +20,8 @@ const FLAG_CASTING: u32 = 64u;
 const ROLE_SHIFT: u32 = 3u;
 const ROLE_MASK: u32 = 7u;
 const ROLE_WARRIOR: u32 = 1u;
+const ROLE_PREACHER: u32 = 2u;
+const ROLE_FIREWARRIOR: u32 = 3u;
 const PART_RING: f32 = 1.0;
 const PART_BAND: f32 = 2.0;
 const PART_CLUB: f32 = 3.0;
@@ -88,14 +90,22 @@ fn vs_main(
   let selected = f32((flags & FLAG_SELECTED) != 0u);
   let shaman = f32((flags & FLAG_SHAMAN) != 0u);
   let casting = f32((flags & FLAG_CASTING) != 0u);
-  let warrior = f32(((flags >> ROLE_SHIFT) & ROLE_MASK) == ROLE_WARRIOR);
-  let gear = part == PART_BAND || part == PART_CLUB;
+  let role = (flags >> ROLE_SHIFT) & ROLE_MASK;
+  let warrior = f32(role == ROLE_WARRIOR);
+  let preacher = f32(role == ROLE_PREACHER);
+  let firewarrior = f32(role == ROLE_FIREWARRIOR);
+  // Every role but the brave wears the band; only those who fight up close or
+  // shoot carry the club (the firewarrior's is a burning staff).
+  let banded = warrior + preacher + firewarrior;
+  let armed = warrior + firewarrior;
 
-  // The selection ring only exists while the follower is selected, and a
-  // warrior's band and club only on a warrior. Collapsing their triangles to
-  // a point costs one vertex shader invocation and rasterises nothing —
-  // cheaper than a second pipeline or a discard in the fragment stage.
-  if ((part == PART_RING && selected < 0.5) || (gear && warrior < 0.5)) {
+  // The selection ring only exists while the follower is selected, the band
+  // only on a trained role, the club only on a warrior or firewarrior.
+  // Collapsing their triangles to a point costs one vertex shader invocation
+  // and rasterises nothing — cheaper than a second pipeline or a discard in
+  // the fragment stage.
+  if ((part == PART_RING && selected < 0.5) || (part == PART_BAND && banded < 0.5) ||
+      (part == PART_CLUB && armed < 0.5)) {
     output.clipPosition = frame.viewProj * vec4f(instancePosition, 1.0);
     output.worldPosition = instancePosition;
     output.worldNormal = vec3f(0.0, 1.0, 0.0);
@@ -113,9 +123,11 @@ fn vs_main(
   // mild enough that the faceting still lights right.
   // A warrior is a shade stockier as well as armed, so the two still read
   // apart when the club is edge-on to the camera.
-  let girth = mix(mix(1.0, 1.12, warrior), 1.25, shaman);
+  // A preacher is tall and slight, a robed silhouette with no club; a
+  // firewarrior between brave and warrior, with a glowing staff.
+  let girth = mix(1.0 + 0.12 * warrior + 0.06 * firewarrior - 0.06 * preacher, 1.25, shaman);
   // The ring widens with her but stays on the ground.
-  let stature = select(mix(1.0, 1.7, shaman), 1.0, part == PART_RING);
+  let stature = select(mix(1.0 + 0.22 * preacher, 1.7, shaman), 1.0, part == PART_RING);
   let scaled = vec3f(position.x * girth, position.y * stature, position.z * girth);
   let world = instancePosition + toWorld(basis, scaled);
   let worldNormal = toWorld(basis, normal);
@@ -126,12 +138,19 @@ fn vs_main(
   // A pale robe over the tribe colour: still her tribe's, plainly not a brave.
   // A warrior's band is bone white and the club dark wood, whatever the tribe.
   var tint = mix(tribeColor(instanceTribe), vec3f(0.96, 0.92, 1.0), 0.45 * shaman);
+  // A preacher's robe is darkened to violet, a firewarrior's to ember: a
+  // shift, not a new colour, so the tribe still reads first.
+  tint = mix(tint, vec3f(0.36, 0.22, 0.52), 0.4 * preacher);
+  tint = mix(tint, vec3f(0.78, 0.26, 0.08), 0.35 * firewarrior);
   // Casting, her robe takes the gold of the disc pulsing where it will land.
   tint = mix(tint, vec3f(1.0, 0.82, 0.38), 0.6 * casting);
   if (part == PART_BAND) {
+    // Bone for a warrior, gold for a preacher, soot for a firewarrior.
     tint = vec3f(0.95, 0.92, 0.84);
+    tint = mix(tint, vec3f(0.96, 0.78, 0.30), preacher);
+    tint = mix(tint, vec3f(0.18, 0.14, 0.12), firewarrior);
   } else if (part == PART_CLUB) {
-    tint = vec3f(0.30, 0.19, 0.10);
+    tint = mix(vec3f(0.30, 0.19, 0.10), vec3f(1.0, 0.48, 0.12), firewarrior);
   }
   output.tint = tint;
   output.selected = selected;

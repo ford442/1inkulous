@@ -4,10 +4,12 @@ import {
   MAX_STEP_EVENTS,
   MAX_TREES,
   MAX_TRIBES,
+  STEP_EVENT_FLOATS,
 } from '../wasm/core-limits'
 import type { StampedCommand } from './replay'
 import type { SimEvent, SimEventType, Simulation } from './simulation'
 import { SPELLS } from './spell'
+import { HUT_KINDS } from './hutSite'
 
 /**
  * What crosses between the main thread and the core's worker.
@@ -38,6 +40,8 @@ export const COMMAND_OPS = [
   'setFollowerSelected',
   'clearFollowerSelection',
   'orderFollowerMove',
+  'orderFollowerAttack',
+  'convertFollower',
   'setFollowerRole',
   'setFollowerHealth',
   'placeHut',
@@ -140,9 +144,12 @@ export {
   MAX_TRIBES,
 }
 export const SPELL_COUNT = SPELLS.length
-export const HUT_KIND_COUNT = 2
-export const EVENT_FLOATS = 12
-const EVENT_TYPES: readonly SimEventType[] = ['death', 'birth', 'treeFelled', 'spellLanded', 'hutPlaced', 'warriorTrained']
+export const HUT_KIND_COUNT = HUT_KINDS.length
+export const EVENT_FLOATS = STEP_EVENT_FLOATS
+/** In the core's EventType order, from 1. */
+export const EVENT_TYPES: readonly SimEventType[] = [
+  'death', 'birth', 'treeFelled', 'spellLanded', 'hutPlaced', 'warriorTrained', 'converted', 'bolt',
+]
 
 /** Decode the packed core ABI or a snapshot copy, without retaining its backing memory. */
 export function decodeStepEvents(data: Float32Array, step: number): SimEvent[] {
@@ -156,6 +163,7 @@ export function decodeStepEvents(data: Float32Array, step: number): SimEvent[] {
       kind: data[at + 4]!, role: data[at + 5]!, shaman: data[at + 6]! !== 0,
       dir: [data[at + 7]!, data[at + 8]!, data[at + 9]!],
       amount: data[at + 10]!, value: data[at + 11]!,
+      origin: [data[at + 12]!, data[at + 13]!, data[at + 14]!],
     })
   }
   return events
@@ -167,6 +175,7 @@ export function encodeStepEvents(events: readonly SimEvent[], out: Float32Array,
     out.set([
       EVENT_TYPES.indexOf(event.type) + 1, event.tribe, event.sourceTribe, event.sourceId,
       event.kind, event.role, event.shaman ? 1 : 0, ...event.dir, event.amount, event.value,
+      ...event.origin,
     ], offset + index * EVENT_FLOATS)
   }
 }
@@ -238,7 +247,7 @@ export const T = {
 } as const
 
 /** Per-hut fields in the hut table. */
-export const HUT_META = { tribe: 0, kind: 1, occupants: 2, size: 3 } as const
+export const HUT_META = { tribe: 0, kind: 1, occupants: 2, garrison: 3, size: 4 } as const
 
 export type SnapshotLayout = {
   readonly nodeCount: number

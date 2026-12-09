@@ -198,24 +198,30 @@ export const AiSchema = v.union(
       muster: v.optional(whole(1, MAX_FOLLOWERS, 'ai.muster')),
       settle: v.optional(whole(0, MAX_FOLLOWERS, 'ai.settle')),
       bridges: v.optional(v.boolean()),
+      preachers: v.optional(whole(0, MAX_FOLLOWERS, 'ai.preachers')),
+      firewarriors: v.optional(whole(0, MAX_FOLLOWERS, 'ai.firewarriors')),
+      towers: v.optional(whole(0, MAX_HUTS, 'ai.towers')),
+      escort: v.optional(whole(0, MAX_FOLLOWERS, 'ai.escort')),
+      defend: v.optional(v.boolean()),
     }),
   ],
   `ai is a personality (${PERSONALITY_NAMES.join(', ')}) or { personality, …weights }`,
 )
 export type AiSpec = v.InferOutput<typeof AiSchema>
 
-export const UNIT_ROLES = ['shaman', 'brave', 'warrior'] as const
+export const UNIT_ROLES = ['shaman', 'brave', 'warrior', 'preacher', 'firewarrior'] as const
 export type UnitRole = (typeof UNIT_ROLES)[number]
 export const UnitSchema = v.strictObject({
-  role: v.picklist(UNIT_ROLES, 'a unit is a "shaman", "brave" or "warrior"'),
+  role: v.picklist(UNIT_ROLES, 'a unit is a "shaman", "brave", "warrior", "preacher" or "firewarrior"'),
   at: Vec3Schema,
 })
 export type UnitSpec = v.InferOutput<typeof UnitSchema>
 
-export const HUT_KINDS = ['dwelling', 'training'] as const
+/** In the core's HutKind order: a name's index is its kind. */
+export const HUT_KINDS = ['dwelling', 'training', 'temple', 'fireHut', 'tower'] as const
 export type HutKindName = (typeof HUT_KINDS)[number]
 export const HutSchema = v.strictObject({
-  kind: v.picklist(HUT_KINDS, 'a hut is a "dwelling" or a "training" hut'),
+  kind: v.picklist(HUT_KINDS, 'a hut is a "dwelling", "training", "temple", "fireHut" or "tower"'),
   /** Where it stands. Left out: at the tribe's home, then round it. */
   at: v.optional(Vec3Schema),
   /** Which way its door faces. Left out: towards the nearest other village. */
@@ -234,9 +240,11 @@ export const TribeSchema = v.strictObject({
   home: v.optional(v.union([v.literal('auto'), Vec3Schema], 'home is "auto" or a direction [x, y, z]')),
   /** A shaman at the heart of the village. Default true. */
   shaman: v.optional(v.boolean()),
-  /** Braves and warriors spread round home, after the shaman. */
+  /** Braves, warriors, preachers and firewarriors spread round home, after the shaman. */
   braves: v.optional(whole(0, MAX_FOLLOWERS, 'braves')),
   warriors: v.optional(whole(0, MAX_FOLLOWERS, 'warriors')),
+  preachers: v.optional(whole(0, MAX_FOLLOWERS, 'preachers')),
+  firewarriors: v.optional(whole(0, MAX_FOLLOWERS, 'firewarriors')),
   /** Each one where it stands, after those. */
   units: v.optional(v.array(UnitSchema)),
   huts: v.optional(v.array(HutSchema)),
@@ -308,7 +316,8 @@ export function crossCheck(scenario: Scenario): string[] {
     if (shamans > 1) {
       problems.push(`${at}: a tribe has one shaman, not ${shamans} (set "shaman": false to place her by hand)`)
     }
-    followers += shamans + (tribe.braves ?? 0) + (tribe.warriors ?? 0) +
+    followers += shamans + (tribe.braves ?? 0) + (tribe.warriors ?? 0) + (tribe.preachers ?? 0) +
+      (tribe.firewarriors ?? 0) +
       (tribe.units ?? []).filter((u) => u.role !== 'shaman').length
     huts += (tribe.huts ?? []).length
   })

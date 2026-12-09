@@ -18,7 +18,8 @@ extern "C" {
 // Encoded as MAJOR * 10000 + MINOR * 100 + PATCH.
 int core_version(void);
 
-// Latest completed step's packed events: 12 floats per event, at most 64.
+// Latest completed step's packed events: 15 floats per event (kStepEventFloats),
+// at most 64.
 int core_event_count(void);
 const float* core_events(void);
 
@@ -221,8 +222,14 @@ void core_follower_clear_selection(void);
 int core_follower_selected_count(void);
 
 // Paths every selected follower to the terrain point under the direction.
-// Returns how many found a route.
+// Returns how many found a route. A plain move: fighters walk past enemies
+// (a warrior still strikes whoever he passes within reach).
 int core_follower_order_move(double x, double y, double z);
+// The attack-move: the same walk, but every warrior, preacher and
+// firewarrior among them takes on an enemy that comes within its aggro on
+// the way, chases it on the leash, then walks on. Returns how many found a
+// route.
+int core_follower_order_attack(double x, double y, double z);
 
 // Copies the waypoints follower `id` has still to reach into the route buffer
 // and returns how many: 0 when it is idle, -1 for a bad id. Read-only debug
@@ -242,8 +249,9 @@ int core_follower_hut(int id);
 // The tree a follower has been sent to chop, or -1 (also for a bad id).
 int core_follower_tree(int id);
 
-// A follower's role: 0 brave, 1 warrior; -1 for a bad id. Mirrors
-// inkulous::Role, and rides in the instance flags from bit 3 up.
+// A follower's role: 0 brave, 1 warrior, 2 preacher, 3 firewarrior; -1 for a
+// bad id. Mirrors inkulous::Role, and rides in the instance flags from bit 3
+// up.
 int core_follower_role(int id);
 // Changes it. Returns 1 on success, 0 for a bad id or role, or for the
 // shaman. For tests and scenario setup; a training hut is the way in play.
@@ -255,10 +263,33 @@ double core_follower_max_health(void);
 // Sets health, clamped to [0, max]. For tests and scenario setup.
 void core_follower_set_health(int id, double health);
 
+// The fight. The enemy follower `id` has taken on — chasing it or standing
+// in reach — or -1 (also for a bad id).
+int core_follower_target(int id);
+// 1 while follower `id` walks back to where it stood after a chase.
+int core_follower_returning(int id);
+// A preacher's listener, or -1; and the seconds it has been talking to them.
+int core_follower_channel_target(int id);
+double core_follower_channel(int id);
+// Moves follower `id` to `tribe` with no preacher: for tests and scenario
+// setup. Returns 1, or 0 for a bad id or tribe, or the shaman.
+int core_follower_convert(int id, int tribe);
+
+// Each role's fixed numbers, in world units along the ground: how close it
+// must be to strike, shoot or preach, and how far an idle one looks for an
+// enemy; 0 for a bad role. The leash: how far from where it stood a fighter
+// chases before it walks back. And the seconds a preacher needs.
+double core_role_reach(int role);
+double core_role_aggro(int role);
+double core_engage_leash(void);
+double core_convert_seconds(void);
+
 // --- huts -----------------------------------------------------------------
 //
 // The buildings: kind 0 a dwelling, which houses and breeds; kind 1 a
-// training hut, which turns a brave and some wood into a warrior. Mirrors
+// training hut, 2 a temple and 3 a fire hut, which turn a brave and some
+// wood into a warrior, a preacher and a firewarrior; kind 4 a guard tower,
+// which a warrior or firewarrior mans and shoots from. Mirrors
 // inkulous::HutKind. Either stands on the nav node nearest the point it is
 // placed at, and that node with its neighbours is its footprint: dry, level,
 // and from then on blocked to every route and step, like water.
@@ -305,12 +336,18 @@ int core_hut_tribe(int id);
 // Kind of hut `id`, or -1 for a bad id.
 int core_hut_kind(int id);
 
-// Sends selected braves into hut `id`, as many as it has room for. A
-// training hut takes nobody while its tribe is short of a warrior's wood.
-// Returns how many were sent.
+// The role of whoever mans guard tower `id`, or -1 if it is empty, not a
+// tower, or a bad id.
+int core_hut_garrison(int id);
+
+// Sends selected braves into hut `id`, as many as it has room for — or, into
+// a guard tower, selected warriors and firewarriors. A hut that trains takes
+// nobody while its tribe is short of a trainee's wood. Returns how many were
+// sent.
 int core_hut_order_enter(int id);
-// Sends everyone inside hut `id` back out of the door as braves, as far as
-// the follower ceiling allows. Returns how many came out.
+// Sends everyone inside hut `id` back out of the door as braves (a tower's
+// garrison as what he was), as far as the follower ceiling allows. Returns
+// how many came out.
 int core_hut_eject(int id);
 
 // Fixed rules, so TypeScript draws and picks huts at the size the core
@@ -323,6 +360,13 @@ int core_training_capacity(void);
 // long it takes.
 int core_warrior_cost(void);
 double core_train_seconds(void);
+// The same for every kind: people it holds, wood a trainee costs (0 for a
+// kind that trains nobody) and the seconds training takes; 0 for a bad kind.
+// And how far a guard tower shoots, in world units.
+int core_hut_kind_capacity(int kind);
+int core_hut_trainee_cost(int kind);
+double core_hut_train_seconds(int kind);
+double core_tower_reach(void);
 
 // --- wood and trees -------------------------------------------------------
 //
@@ -491,8 +535,10 @@ int core_ai_enabled(int tribe);
 // What the tribe's last think did — 0 waited, 1 cast a spell, 2 sent the
 // shaman to the shore to bridge from, 3 built a hut, 4 flattened a pad, 5
 // sent braves to chop, 6 sent a brave to train, 7 sent warriors to attack, 8
-// sent braves home to breed (mirrors inkulous::AiAction) — how many thinks
-// did something, and how many there have been.
+// sent braves home to breed, 9 manned a guard tower, 10 turned out to
+// defend the village, 11 sent preachers to convert (mirrors
+// inkulous::AiAction) — how many thinks did something, and how many there
+// have been.
 int core_ai_last_action(int tribe);
 int core_ai_actions(int tribe);
 int core_ai_thinks(int tribe);
@@ -502,9 +548,11 @@ double core_ai_think_seconds(void);
 // between thinks, the huts it stops at, how far round home it builds and
 // forages in world units, the fewest enemies a Swamp or Blast must catch (0
 // never), idle warriors it gathers at home before marching, braves it keeps
-// housed to breed, and whether it bridges (0 or 1). Each is clamped. Kept
-// across core_ai_enable; core_world_clear puts the defaults back. Returns 1,
-// or 0 for a bad tribe.
+// housed to breed, whether it bridges (0 or 1), the preachers and
+// firewarriors it keeps and the guard towers it builds (0 none), the escort
+// of fighters each band of preachers takes, and whether it defends the
+// village (0 or 1). Each is clamped. Kept across core_ai_enable;
+// core_world_clear puts the defaults back. Returns 1, or 0 for a bad tribe.
 int core_ai_configure(int tribe,
                       double think_seconds,
                       int hut_cap,
@@ -513,9 +561,14 @@ int core_ai_configure(int tribe,
                       int patch,
                       int muster,
                       int settle,
-                      int bridges);
+                      int bridges,
+                      int preachers,
+                      int firewarriors,
+                      int towers,
+                      int escort,
+                      int defend);
 // One weight as the AI holds it, in the order core_ai_configure takes them
-// (0 think_seconds .. 7 bridges); 0 for a bad tribe or field.
+// (0 think_seconds .. 7 bridges .. 12 defend); 0 for a bad tribe or field.
 double core_ai_personality(int tribe, int field);
 
 #ifdef __cplusplus

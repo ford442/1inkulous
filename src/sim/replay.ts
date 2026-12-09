@@ -29,7 +29,7 @@ export type Checkpoint = { readonly step: number; readonly hash: number }
 
 export type Replay = {
   readonly format: typeof REPLAY_FORMAT
-  /** The core that recorded it, e.g. "0.12.0". Another core may well disagree. */
+  /** The core that recorded it, e.g. "0.13.0". Another core may well disagree. */
   readonly coreVersion: string
   /** What the match was seeded with; the seeding itself is in `commands`. */
   readonly seed: number

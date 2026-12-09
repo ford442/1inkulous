@@ -507,10 +507,8 @@ std::int32_t FollowerSet::order_move_selected(double x, double y, double z) {
   return order_move(ids, x, y, z);
 }
 
-std::int32_t FollowerSet::order_move(const std::vector<std::int32_t>& ids,
-                                     double x,
-                                     double y,
-                                     double z) {
+std::int32_t FollowerSet::order_walk(
+    const std::vector<std::int32_t>& ids, double x, double y, double z, bool attack) {
   if (grid_ == nullptr || !grid_->ready()) {
     return 0;
   }
@@ -531,6 +529,10 @@ std::int32_t FollowerSet::order_move(const std::vector<std::int32_t>& ids,
     Follower& follower = followers_[static_cast<std::size_t>(id)];
     follower.hut = -1;
     follower.tree = -1;
+    // An order ends any fight; an attack-move starts a march that takes on
+    // what it meets, for those who fight at all.
+    disengage(follower);
+    follower.attack_move = attack && role_stats(follower.role).aggro > 0.0 && !follower.shaman;
     ++follower.orders;
     const std::int32_t start = start_node(follower);
     members_.push_back(Member{id, start, 0.0});
@@ -606,11 +608,13 @@ std::int32_t FollowerSet::order_move(const std::vector<std::int32_t>& ids,
       // No route — an island the follower cannot reach, or ground walled off by
       // slopes. It keeps standing where it is.
       stop(follower);
+      follower.attack_move = false;
       continue;
     }
     // Its own route is the way in, then out along the flood to its spot.
     extend_to_slot(member.start, slot.node);
     follow(follower, member.start, path_scratch_, slot);
+    follower.march = slot;
     ++routed;
   }
 

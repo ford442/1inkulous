@@ -85,8 +85,8 @@ TEST_CASE("at the population target the AI empties dwellings and cancels incomin
   World world(24);
   world.sim.shamans().spawn(kHome[0], kHome[1], kHome[2], 1);
   const Vec3 pad = step_towards(kHome, {0.0, 1.0, 0.0}, 0.3);
-  const std::int32_t hut = world.sim.huts().place(
-      pad[0], pad[1], pad[2], 1.0, 0.0, 0.0, 1, inkulous::HutKind::kDwelling);
+  const std::int32_t hut = world.sim.huts().place(pad[0], pad[1], pad[2], 1.0, 0.0, 0.0, 1,
+                                                  inkulous::HutKind::kDwelling);
   REQUIRE(hut >= 0);
   const auto first = world.sim.followers().spawn(kHome[0], kHome[1], kHome[2], 1);
   REQUIRE(world.sim.huts().order_enter({first}, hut) == 1);
@@ -107,4 +107,124 @@ TEST_CASE("at the population target the AI empties dwellings and cancels incomin
   CHECK(world.sim.huts().incoming(hut) == 0);
   world.run(60.0);
   CHECK(world.sim.shamans().population(1) == inkulous::kAiPopulationTarget);
+}
+
+namespace {
+
+std::int32_t huts_of(World& world, std::int32_t tribe, inkulous::HutKind kind) {
+  std::int32_t total = 0;
+  for (std::int32_t h = 0; h < world.sim.huts().count(); ++h) {
+    if (world.sim.huts().tribe(h) == tribe &&
+        world.sim.huts().kind(h) == static_cast<std::int32_t>(kind)) {
+      ++total;
+    }
+  }
+  return total;
+}
+
+std::int32_t with_role(World& world, std::int32_t tribe, inkulous::Role role) {
+  std::int32_t total = 0;
+  for (std::int32_t f = 0; f < world.sim.followers().count(); ++f) {
+    if (world.sim.followers().tribe(f) == tribe && world.sim.followers().role(f) == role) {
+      ++total;
+    }
+  }
+  return total;
+}
+
+// Tribe 1 on open flat ground with wood to spend and hands to spend it.
+void rich_tribe(World& world) {
+  settle_tribe(world, 12);
+  world.sim.stores().set_wood(1, 400);
+  world.sim.shamans().set_mana(1, 1000.0);
+}
+
+}  // namespace
+
+TEST_CASE("the default personality builds and trains none of the newer roles") {
+  World world(24);
+  rich_tribe(world);
+  REQUIRE(world.sim.ai().enable(1));
+  world.run(150.0);
+  CHECK(huts_of(world, 1, inkulous::HutKind::kTraining) >= 1);
+  CHECK(huts_of(world, 1, inkulous::HutKind::kTemple) == 0);
+  CHECK(huts_of(world, 1, inkulous::HutKind::kFireHut) == 0);
+  CHECK(huts_of(world, 1, inkulous::HutKind::kTower) == 0);
+  CHECK(with_role(world, 1, inkulous::Role::kPreacher) == 0);
+  CHECK(with_role(world, 1, inkulous::Role::kFirewarrior) == 0);
+}
+
+TEST_CASE("a personality that wants them builds a temple, a fire hut and a tower, and fills them") {
+  World world(24);
+  rich_tribe(world);
+  inkulous::AiPersonality weights;
+  weights.hut_cap = 6;
+  weights.preachers = 1;
+  weights.firewarriors = 2;
+  weights.towers = 1;
+  weights.settle = 0;
+  REQUIRE(world.sim.ai().configure(1, weights));
+  REQUIRE(world.sim.ai().enable(1));
+  bool garrisoned = false;
+  bool preached = false;
+  world.run_until(400.0, [&] {
+    for (std::int32_t h = 0; h < world.sim.huts().count(); ++h) {
+      garrisoned = garrisoned || world.sim.huts().garrison(h) >= 0;
+    }
+    preached = preached || world.sim.ai().last_action(1) == AiAction::kPreach;
+    return garrisoned && with_role(world, 1, inkulous::Role::kPreacher) >= 1 &&
+           with_role(world, 1, inkulous::Role::kFirewarrior) >= 1;
+  });
+  CHECK(huts_of(world, 1, inkulous::HutKind::kTemple) == 1);
+  CHECK(huts_of(world, 1, inkulous::HutKind::kFireHut) == 1);
+  CHECK(huts_of(world, 1, inkulous::HutKind::kTower) == 1);
+  CHECK(garrisoned);
+  CHECK(with_role(world, 1, inkulous::Role::kPreacher) >= 1);
+  CHECK(with_role(world, 1, inkulous::Role::kFirewarrior) >= 1);
+}
+
+TEST_CASE("idle preachers are sent at the nearest enemy brave, with an escort") {
+  World world(24);
+  settle_tribe(world, 0);
+  auto& followers = world.sim.followers();
+  const std::int32_t preacher = followers.spawn(kHome[0], kHome[1], kHome[2], 1);
+  REQUIRE(followers.set_role(preacher, inkulous::Role::kPreacher));
+  const std::int32_t guard = followers.spawn(kHome[0], kHome[1], kHome[2], 1);
+  REQUIRE(followers.set_role(guard, inkulous::Role::kWarrior));
+  const Vec3 there = step_towards(kHome, {1.0, 0.0, 0.0}, 0.5);
+  followers.spawn(there[0], there[1], there[2], 2);
+  inkulous::AiPersonality weights;
+  weights.escort = 1;
+  weights.muster = 5;
+  REQUIRE(world.sim.ai().configure(1, weights));
+  REQUIRE(world.sim.ai().enable(1));
+  world.run_until(10.0, [&] { return world.sim.ai().last_action(1) == AiAction::kPreach; });
+  REQUIRE(world.sim.ai().last_action(1) == AiAction::kPreach);
+  CHECK(followers.attack_moving(preacher));
+  CHECK(followers.attack_moving(guard));
+}
+
+TEST_CASE("a personality that defends turns out on enemies in the village") {
+  for (const bool defend : {false, true}) {
+    CAPTURE(defend);
+    World world(24);
+    settle_tribe(world, 0);
+    auto& followers = world.sim.followers();
+    const std::int32_t guard = followers.spawn(kHome[0], kHome[1], kHome[2], 1);
+    REQUIRE(followers.set_role(guard, inkulous::Role::kWarrior));
+    // Inside the village, outside his own eye.
+    const Vec3 there = step_towards(kHome, {1.0, 0.0, 0.0}, 0.3);
+    followers.spawn(there[0], there[1], there[2], 2);
+    inkulous::AiPersonality weights;
+    weights.defend = defend;
+    weights.muster = 5;
+    REQUIRE(world.sim.ai().configure(1, weights));
+    REQUIRE(world.sim.ai().enable(1));
+    bool defended = false;
+    world.run_until(10.0, [&] {
+      defended = defended || world.sim.ai().last_action(1) == AiAction::kDefend;
+      return defended;
+    });
+    CHECK(defended == defend);
+  }
 }

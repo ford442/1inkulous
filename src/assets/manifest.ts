@@ -64,6 +64,8 @@ export const MANIFEST = {
     group: 'deferred',
   },
   'audio.death': { kind: 'audio', url: 'audio/death.ogg', optional: true, group: 'deferred' },
+  'audio.convert': { kind: 'audio', url: 'audio/convert.ogg', optional: true, group: 'deferred' },
+  'audio.bolt': { kind: 'audio', url: 'audio/bolt.ogg', optional: true, group: 'deferred' },
   'audio.click': { kind: 'audio', url: 'audio/click.ogg', optional: true, group: 'deferred' },
 
   // A looping bed on the music bus. There is no synthesised stand-in: without

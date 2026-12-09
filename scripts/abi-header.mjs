@@ -49,6 +49,11 @@ export const CEILINGS = [
     symbol: 'kMaxStepEvents',
     name: 'MAX_STEP_EVENTS',
   },
+  {
+    header: 'cpp/include/1inkulous/events.hpp',
+    symbol: 'kStepEventFloats',
+    name: 'STEP_EVENT_FLOATS',
+  },
 ]
 
 const root = new URL('../', import.meta.url)

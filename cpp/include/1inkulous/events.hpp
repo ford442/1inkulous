@@ -13,12 +13,28 @@ enum class EventType : std::int32_t {
   kTreeFelled = 3,
   kSpellLanded = 4,
   kHutPlaced = 5,
+  // A trainee stepped out of a training hut, temple or fire hut; `role` says
+  // which it became.
   kWarriorTrained = 6,
+  // A preacher talked someone round. As with a death, `tribe` is the side it
+  // happened to (the tribe they left) and `source_tribe` the side that did it
+  // (the preacher's, which they joined); `source_id` the preacher, `role` what
+  // the convert is; the direction is theirs and the origin the preacher's.
+  kConverted = 7,
+  // A firewarrior or a guard tower shot: `tribe` is the tribe of the one hit,
+  // `source_tribe` the shooter's; `source_id` the firewarrior, or -1 for a
+  // tower; `kind` the damage kind (ranged, or building for a tower), `role`
+  // the shooter's role (or the garrison's), `amount` the damage. The origin
+  // is the shooter, the direction the one hit. Drawn as a bolt, simulated as
+  // a hit there and then.
+  kBolt = 8,
 };
 
 // Packed floats for the snapshot ABI. Directions are unit vectors; amount is
 // wood for a tree and angular radius for a spell. Source ids are dense indices
-// at the time of the hit and may shift when followers are removed.
+// at the time of the hit and may shift when followers are removed. The
+// origin is a second unit direction, for events between two places (a bolt,
+// a conversion); zero otherwise.
 struct StepEvent {
   float type = 0;
   float tribe = -1;
@@ -32,8 +48,13 @@ struct StepEvent {
   float z = 0;
   float amount = 0;
   float value = 0;
+  float ox = 0;
+  float oy = 0;
+  float oz = 0;
 };
-static_assert(sizeof(StepEvent) == 12 * sizeof(float), "event ABI must be packed");
+// Floats per event in core_events().
+constexpr std::int32_t kStepEventFloats = 15;
+static_assert(sizeof(StepEvent) == kStepEventFloats * sizeof(float), "event ABI must be packed");
 
 inline StepEvent make_event(EventType type, std::int32_t tribe, const double* direction) {
   StepEvent event;
@@ -43,6 +64,12 @@ inline StepEvent make_event(EventType type, std::int32_t tribe, const double* di
   event.y = static_cast<float>(direction[1]);
   event.z = static_cast<float>(direction[2]);
   return event;
+}
+
+inline void set_origin(StepEvent& event, const double* direction) {
+  event.ox = static_cast<float>(direction[0]);
+  event.oy = static_cast<float>(direction[1]);
+  event.oz = static_cast<float>(direction[2]);
 }
 
 class StepEvents {

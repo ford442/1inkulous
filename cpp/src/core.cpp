@@ -17,9 +17,9 @@ namespace {
 #define INKULOUS_STRINGIFY_(x) #x
 #define INKULOUS_STRINGIFY(x) INKULOUS_STRINGIFY_(x)
 constexpr const char* kVersionText =
-    INKULOUS_STRINGIFY(0) "." INKULOUS_STRINGIFY(12) "." INKULOUS_STRINGIFY(0);
+    INKULOUS_STRINGIFY(0) "." INKULOUS_STRINGIFY(13) "." INKULOUS_STRINGIFY(0);
 
-static_assert(kVersionMajor == 0 && kVersionMinor == 12 && kVersionPatch == 0,
+static_assert(kVersionMajor == 0 && kVersionMinor == 13 && kVersionPatch == 0,
               "kVersionText must be kept in step with the version constants");
 
 }  // namespace

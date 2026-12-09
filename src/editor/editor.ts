@@ -44,8 +44,9 @@ import {
  *   hold C          sculpt, as in play: left raises, right lowers, Shift-left
  *                   flattens; the ground is saved as an exact height field
  *                   once the stroke ends
- *   click           the tool: a brave, warrior or shaman of the chosen tribe,
- *                   a dwelling or training hut, a tree, or erase the nearest
+ *   click           the tool: a brave, warrior, preacher, firewarrior or
+ *                   shaman of the chosen tribe, a dwelling, training hut,
+ *                   temple, fire hut or guard tower, a tree, or erase the nearest
  *   right-drag      orbits, wheel zooms, as in play
  *
  * The panel holds the rest: the world's name and seed, the generator and its
@@ -74,9 +75,14 @@ const PAD_SCALE = 1.8
 const TOOLS: readonly { readonly label: string; readonly tool: Tool }[] = [
   { label: 'Brave', tool: { kind: 'unit', role: 'brave' } },
   { label: 'Warrior', tool: { kind: 'unit', role: 'warrior' } },
+  { label: 'Preacher', tool: { kind: 'unit', role: 'preacher' } },
+  { label: 'Firewarrior', tool: { kind: 'unit', role: 'firewarrior' } },
   { label: 'Shaman', tool: { kind: 'unit', role: 'shaman' } },
   { label: 'Dwelling', tool: { kind: 'hut', hut: 'dwelling' } },
   { label: 'Training hut', tool: { kind: 'hut', hut: 'training' } },
+  { label: 'Temple', tool: { kind: 'hut', hut: 'temple' } },
+  { label: 'Fire hut', tool: { kind: 'hut', hut: 'fireHut' } },
+  { label: 'Guard tower', tool: { kind: 'hut', hut: 'tower' } },
   { label: 'Tree', tool: { kind: 'tree' } },
   { label: 'Erase', tool: { kind: 'erase' } },
 ]

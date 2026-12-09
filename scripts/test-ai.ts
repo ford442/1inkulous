@@ -20,7 +20,9 @@ import type { Vec3 } from '../src/engine/math.ts'
 import { createGame } from '../src/game/game.ts'
 import { buildNavGraph } from '../src/game/navGraph.ts'
 import { matchOutcome } from '../src/world/match.ts'
-import { openingWorld } from './worlds.ts'
+import { openingWorld, shippedWorld } from './worlds.ts'
+import { buildWorld } from '../src/world/build.ts'
+import { PERSONALITIES } from '../src/world/personalities.ts'
 import { PLAYER_TRIBE } from '../src/game/shaman.ts'
 import { MAX_WALKABLE_SLOPE } from '../src/game/terrain.ts'
 import { AiAction, DEFAULT_AI_WEIGHTS } from '../src/sim/ai.ts'
@@ -58,6 +60,8 @@ const along = (from: Vec3, toward: Vec3, distance: number): Vec3 =>
   ])
 
 const RADIUS = 1
+/** DamageKind::kRanged in followers.hpp. */
+const DAMAGE_RANGED = 3
 const MAX_HEIGHT = 0.06
 const LAND = MAX_HEIGHT / 3
 const graph = buildNavGraph(createPlanetMesh({ resolution: 24, radius: RADIUS }))
@@ -438,6 +442,49 @@ async function islandMatch() {
   tickUntil(simulation, 180, () => simulation.population(ENEMY_TRIBE) > startingPopulation)
   check('game: the opening enemy grows too', simulation.population(ENEMY_TRIBE) > startingPopulation,
     `${startingPopulation} -> ${simulation.population(ENEMY_TRIBE)}`)
+}
+
+// --- a full match with every new role: two warlords on Temple Reach ----------
+
+{
+  // Both sides played by the warlord, who wants a temple, a fire hut and two
+  // towers. Twenty minutes of game time at most; it is over well before.
+  const sim = await createSimulation()
+  const world = buildWorld(sim, shippedWorld('temple-reach'))
+  for (const tribe of world.tribes) {
+    sim.enableAi(tribe.tribe)
+    sim.configureAi(tribe.tribe, PERSONALITIES.warlord)
+  }
+  const trained = new Set<number>()
+  const actions = new Set<AiAction>()
+  let garrisoned = false
+  let converted = 0
+  let firewarriorBolts = 0
+  let towerBolts = 0
+  let rangedDeaths = 0
+  const done = () => trained.has(Role.preacher) && trained.has(Role.firewarrior) && trained.has(Role.warrior) &&
+    garrisoned && converted > 0 && firewarriorBolts > 0 && towerBolts > 0 && actions.has(AiAction.preach) &&
+    actions.has(AiAction.garrison)
+  for (let step = 0; step < 20 * 1200 && !done() && !sim.matchOver; step += 1) {
+    sim.runSteps(1)
+    for (const event of sim.stepEvents) {
+      if (event.type === 'warriorTrained') trained.add(event.role)
+      else if (event.type === 'converted') converted += 1
+      else if (event.type === 'bolt' && event.sourceId >= 0) firewarriorBolts += 1
+      else if (event.type === 'bolt') towerBolts += 1
+      else if (event.type === 'death' && event.kind === DAMAGE_RANGED) rangedDeaths += 1
+    }
+    for (let id = 0; id < sim.hutCount && !garrisoned; id += 1) garrisoned = sim.hutGarrison(id) >= 0
+    for (const tribe of world.tribes) actions.add(sim.aiLastAction(tribe.tribe))
+  }
+  const at = `${(sim.stepCount / 20).toFixed(0)}s`
+  check('match: the AI trains warriors, preachers and firewarriors', trained.has(Role.warrior) &&
+    trained.has(Role.preacher) && trained.has(Role.firewarrior), `${[...trained].join(',')} by ${at}`)
+  check('match: mans a guard tower, which shoots', garrisoned && towerBolts > 0, `${towerBolts} tower bolts by ${at}`)
+  check('match: sends its preachers out, and they convert someone', actions.has(AiAction.preach) && converted > 0,
+    `${converted} converted by ${at}`)
+  check('match: its firewarriors shoot', firewarriorBolts > 0, `${firewarriorBolts} bolts, ${rangedDeaths} ranged deaths by ${at}`)
+  check('match: and it garrisons and defends at home', actions.has(AiAction.garrison) && actions.has(AiAction.defend))
 }
 
 if (failures.length > 0) {

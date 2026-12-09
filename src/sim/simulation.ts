@@ -1,6 +1,6 @@
 import type { Vec3 } from '../engine/math'
 import createCoreModule, { type CoreModule } from '../wasm/core.js'
-import { HutKind, type HutSite } from './hutSite'
+import { HUT_KINDS, HutKind, type HutSite } from './hutSite'
 import type { Spell, SpellResult } from './spell'
 import type { Role } from './role'
 import type { AiAction, AiWeights } from './ai'
@@ -34,7 +34,7 @@ export type NavCommitOptions = {
 /** An inclusive run of nav node ids. */
 export type NodeRange = { readonly first: number; readonly last: number }
 
-export { HutKind, HutSite } from './hutSite'
+export { HUT_KIND_TEXT, HUT_KINDS, HutKind, HutSite } from './hutSite'
 export { Spell, SpellResult, SPELLS, SPELL_NEVER } from './spell'
 export { Role } from './role'
 export { AiAction } from './ai'
@@ -131,7 +131,15 @@ export type SpellEnd = {
   readonly result: SpellResult
 }
 
-export type SimEventType = 'death' | 'birth' | 'treeFelled' | 'spellLanded' | 'hutPlaced' | 'warriorTrained'
+export type SimEventType =
+  | 'death'
+  | 'birth'
+  | 'treeFelled'
+  | 'spellLanded'
+  | 'hutPlaced'
+  | 'warriorTrained'
+  | 'converted'
+  | 'bolt'
 
 /** An event in the latest completed simulation step. Direction is a unit vector. */
 export type SimEvent = {
@@ -145,9 +153,14 @@ export type SimEvent = {
   readonly role: number
   readonly shaman: boolean
   readonly dir: Vec3
-  /** Wood for a tree, angular radius for a spell. */
+  /** Wood for a tree, angular radius for a spell, damage for a bolt. */
   readonly amount: number
   readonly value: number
+  /**
+   * Where an event between two places started — the shooter of a bolt, the
+   * preacher of a conversion — as a unit vector; zeros for the rest.
+   */
+  readonly origin: Vec3
 }
 
 export type Simulation = {
@@ -266,7 +279,16 @@ export type Simulation = {
   clearFollowerSelection: () => void
   /** Sends every selected follower to a terrain direction. Returns how many routed. */
   orderFollowerMove: (direction: Vec3) => number
-  /** 0 brave, 1 warrior; -1 for a bad id. */
+  /**
+   * The attack-move: the same walk, but warriors, preachers and firewarriors
+   * take on an enemy that comes near on the way, then walk on.
+   */
+  orderFollowerAttack: (direction: Vec3) => number
+  /** The enemy a follower has taken on, or -1. */
+  followerTarget: (id: number) => number
+  /** For tests and scenarios: moves a follower to another tribe. */
+  convertFollower: (id: number, tribe: number) => boolean
+  /** 0 brave, 1 warrior, 2 preacher, 3 firewarrior; -1 for a bad id. */
   followerRole: (id: number) => Role | -1
   /** For tests and scenarios: false for a bad id or the shaman. */
   setFollowerRole: (id: number, role: Role) => boolean
@@ -309,7 +331,9 @@ export type Simulation = {
   /** Followers inside every hut together. */
   readonly housedCount: number
   hutOccupants: (id: number) => number
-  /** Sends selected braves into a hut, as many as fit. Returns how many went. */
+  /** The role manning a guard tower, or -1 (empty, not a tower, bad id). */
+  hutGarrison: (id: number) => Role | -1
+  /** Sends selected braves into a hut (fighters into a tower), as many as fit. Returns how many went. */
   orderEnterHut: (id: number) => number
   /** Sends everyone inside a hut back out of the door as braves. Returns how many. */
   ejectHut: (id: number) => number
@@ -324,6 +348,14 @@ export type Simulation = {
   /** Wood one warrior's training costs, and how long it takes. */
   readonly warriorCost: number
   readonly trainSeconds: number
+  /** Per hut kind, in id order: how many it holds. */
+  readonly hutCapacities: readonly number[]
+  /** Per hut kind, in id order: wood a trainee's kit costs (0 for a kind that trains nobody). */
+  readonly traineeCosts: readonly number[]
+  /** How far a manned guard tower shoots, in world units. */
+  readonly towerReach: number
+  /** Seconds a preacher talks before someone changes tribe. */
+  readonly convertSeconds: number
 
   /** Wood a tribe holds. */
   wood: (tribe: number) => number
@@ -451,6 +483,8 @@ export function settle<T, R>(value: Deferred<T>, then: (value: T) => R): R | und
 /** Commands whose result only arrives after the core has run them. */
 type DeferredOp =
   | 'orderFollowerMove'
+  | 'orderFollowerAttack'
+  | 'convertFollower'
   | 'sculptTerrain'
   | 'flattenTerrain'
   | 'spawnFollower'
@@ -725,6 +759,18 @@ export async function createSimulation(
       return module._core_follower_order_move(direction[0], direction[1], direction[2])
     },
 
+    orderFollowerAttack(direction: Vec3) {
+      return module._core_follower_order_attack(direction[0], direction[1], direction[2])
+    },
+
+    followerTarget(id: number) {
+      return module._core_follower_target(id)
+    },
+
+    convertFollower(id: number, tribe: number) {
+      return module._core_follower_convert(id, tribe) === 1
+    },
+
     followerRole(id: number) {
       return module._core_follower_role(id) as Role | -1
     },
@@ -812,6 +858,10 @@ export async function createSimulation(
       return module._core_hut_occupants(id)
     },
 
+    hutGarrison(id: number) {
+      return module._core_hut_garrison(id) as Role | -1
+    },
+
     orderEnterHut(id: number) {
       return module._core_hut_order_enter(id)
     },
@@ -835,6 +885,10 @@ export async function createSimulation(
     trainingCapacity: module._core_training_capacity(),
     warriorCost: module._core_warrior_cost(),
     trainSeconds: module._core_train_seconds(),
+    hutCapacities: HUT_KINDS.map((kind) => module._core_hut_kind_capacity(kind)),
+    traineeCosts: HUT_KINDS.map((kind) => module._core_hut_trainee_cost(kind)),
+    towerReach: module._core_tower_reach(),
+    convertSeconds: module._core_convert_seconds(),
 
     wood(tribe: number) {
       return module._core_wood(tribe)
@@ -1049,6 +1103,11 @@ export async function createSimulation(
           weights.muster,
           weights.settle,
           weights.bridges ? 1 : 0,
+          weights.preachers,
+          weights.firewarriors,
+          weights.towers,
+          weights.escort,
+          weights.defend ? 1 : 0,
         ) === 1
       )
     },
@@ -1064,6 +1123,11 @@ export async function createSimulation(
         muster: field(5),
         settle: field(6),
         bridges: field(7) !== 0,
+        preachers: field(8),
+        firewarriors: field(9),
+        towers: field(10),
+        escort: field(11),
+        defend: field(12) !== 0,
       }
     },
   }

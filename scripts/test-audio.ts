@@ -682,6 +682,13 @@ const ofType = (events: GameEvent[], type: GameEvent['type']) => events.filter((
   }
   check('the felling is a lower, heavier chop than the blows', soundForEvent(cases[1]![0])!.options!.pitch! < 1 && soundForEvent(cases[1]![0])!.options!.gain! > 1)
   check('an unplaced death is still a sound', soundForEvent({ type: 'death', position: null, tribe: 0 })?.at === null)
+  const convert = soundForEvent({ type: 'converted', position: at, tribe: 0, from: 1, preacher: [0, 1, 0] })
+  check('a conversion chimes where the convert stands', convert?.sound === 'convert' && convert.at === at)
+  const origin: Vec3 = [0, 0, 1]
+  const shot = soundForEvent({ type: 'bolt', position: at, origin, tribe: 0, tower: false })
+  const towerShot = soundForEvent({ type: 'bolt', position: at, origin, tribe: 0, tower: true })
+  check("a bolt is heard where it was fired from, a tower's deeper", shot?.sound === 'bolt' && shot.at === origin &&
+    towerShot?.sound === 'bolt' && (towerShot.options?.pitch ?? 1) < 1 && shot.options === undefined)
   check('every sound in the manifest has a place, and every sound a manifest entry',
     SOUND_IDS.every((id) => SOUND_SAMPLE_KEYS[id] in MANIFEST) && Object.keys(MANIFEST).filter((k) => k.startsWith('audio.') && k !== 'audio.music').length === SOUND_IDS.length)
 }

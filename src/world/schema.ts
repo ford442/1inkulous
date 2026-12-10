@@ -1,5 +1,14 @@
 import * as v from 'valibot'
 import { fromBase64, toBase64 } from '../sim/base64'
+import {
+  HUT_KIND_IDS,
+  PERSONALITY_NAMES,
+  ROLE_IDS,
+  SPELL_IDS,
+  type HutKindId,
+  type PersonalityName,
+  type SpellId,
+} from '../sim/catalog.gen'
 import { MAX_FOLLOWERS, MAX_HUTS, MAX_TREES, MAX_TRIBES } from '../wasm/core-limits'
 
 /**
@@ -124,8 +133,9 @@ const TreesSchema = v.strictObject({
 
 // --- rules ------------------------------------------------------------------
 
-export const SPELL_KEYS = ['landBridge', 'blast', 'flatten', 'swamp', 'lightning'] as const
-export type SpellKey = (typeof SPELL_KEYS)[number]
+/** The spells a scenario may hold back: every row of content/catalog.json. */
+export const SPELL_KEYS = SPELL_IDS
+export type SpellKey = SpellId
 
 /** "now", "never", or the population the tribe must first reach. */
 export const UnlockSchema = v.union(
@@ -134,13 +144,12 @@ export const UnlockSchema = v.union(
 )
 export type UnlockSpec = v.InferOutput<typeof UnlockSchema>
 
-const SpellsSchema = v.strictObject({
-  landBridge: v.optional(UnlockSchema),
-  blast: v.optional(UnlockSchema),
-  flatten: v.optional(UnlockSchema),
-  swamp: v.optional(UnlockSchema),
-  lightning: v.optional(UnlockSchema),
-})
+type SpellEntries = { readonly [K in SpellKey]: v.OptionalSchema<typeof UnlockSchema, undefined> }
+// One optional unlock per catalog spell, so a new row is a valid scenario key
+// with no edit here. `fromEntries` loses the keys' names; SpellEntries gives them back.
+const SpellsSchema = v.strictObject(
+  Object.fromEntries(SPELL_KEYS.map((key) => [key, v.optional(UnlockSchema)])) as SpellEntries,
+)
 export type SpellsSpec = v.InferOutput<typeof SpellsSchema>
 
 const VictorySchema = v.variant(
@@ -179,8 +188,7 @@ const RulesSchema = v.strictObject({
 
 // --- tribes -----------------------------------------------------------------
 
-export const PERSONALITY_NAMES = ['steady', 'gentle', 'builder', 'raider', 'warlord'] as const
-export type PersonalityName = (typeof PERSONALITY_NAMES)[number]
+export { PERSONALITY_NAMES, type PersonalityName }
 
 const PersonalityName = v.picklist(PERSONALITY_NAMES, `ai must be one of ${PERSONALITY_NAMES.join(', ')}`)
 
@@ -209,19 +217,19 @@ export const AiSchema = v.union(
 )
 export type AiSpec = v.InferOutput<typeof AiSchema>
 
-export const UNIT_ROLES = ['shaman', 'brave', 'warrior', 'preacher', 'firewarrior'] as const
+export const UNIT_ROLES = ['shaman', ...ROLE_IDS] as const
 export type UnitRole = (typeof UNIT_ROLES)[number]
 export const UnitSchema = v.strictObject({
-  role: v.picklist(UNIT_ROLES, 'a unit is a "shaman", "brave", "warrior", "preacher" or "firewarrior"'),
+  role: v.picklist(UNIT_ROLES, `a unit is one of ${UNIT_ROLES.map((role) => `"${role}"`).join(', ')}`),
   at: Vec3Schema,
 })
 export type UnitSpec = v.InferOutput<typeof UnitSchema>
 
 /** In the core's HutKind order: a name's index is its kind. */
-export const HUT_KINDS = ['dwelling', 'training', 'temple', 'fireHut', 'tower'] as const
-export type HutKindName = (typeof HUT_KINDS)[number]
+export const HUT_KINDS = HUT_KIND_IDS
+export type HutKindName = HutKindId
 export const HutSchema = v.strictObject({
-  kind: v.picklist(HUT_KINDS, 'a hut is a "dwelling", "training", "temple", "fireHut" or "tower"'),
+  kind: v.picklist(HUT_KINDS, `a hut is one of ${HUT_KINDS.map((kind) => `"${kind}"`).join(', ')}`),
   /** Where it stands. Left out: at the tribe's home, then round it. */
   at: v.optional(Vec3Schema),
   /** Which way its door faces. Left out: towards the nearest other village. */

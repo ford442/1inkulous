@@ -62,18 +62,8 @@ import {
   effectivePixelRatio,
   MAX_PIXEL_RATIO,
 } from '../src/viewport.ts'
-
-const failures: string[] = []
-
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ''}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
+import { nth } from './lib/nth.ts'
+import { check, finish } from './lib/check.ts'
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const withoutComments = (source: string) =>
@@ -169,7 +159,7 @@ check('a buffer past the guaranteed size is requested, alone',
 
 const tooBig = planRequiredLimits({ maxBufferSize: 2 * 1024 ** 3, maxUniformBufferBindingSize: 192 }, adapter)
 check('one the adapter cannot give is a shortfall with a reason, not a request',
-  tooBig.shortfalls.length === 1 && tooBig.shortfalls[0].includes('maxBufferSize') &&
+  tooBig.shortfalls.length === 1 && nth(tooBig.shortfalls, 0).includes('maxBufferSize') &&
     Object.keys(tooBig.requiredLimits).length === 0, tooBig.shortfalls[0])
 
 check('an adapter that does not report the limit at all cannot be assumed to have it',
@@ -212,7 +202,7 @@ check('and copes with a loss that has no message',
   send('a fifth kind')
   send('a fourth kind')
   check('past the limit it says so once and goes quiet', reported.length === 4 &&
-    /suppressed/.test(reported[3]), `${reported.length} reports`)
+    /suppressed/.test(nth(reported, 3)), `${reported.length} reports`)
   check('every event is cancelled, so the browser adds no console flood of its own',
     prevented === 1000 + 5, `${prevented} prevented`)
 }
@@ -606,8 +596,4 @@ check('the canvas context gets no tone mapping of its own',
 check('optional features are requested only from the plan',
   /requiredFeatures:\s*featurePlan\.requiredFeatures/.test(configure))
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} gpu check(s) failed`)
-  process.exit(1)
-}
-console.log('\nall gpu checks passed')
+finish('gpu')

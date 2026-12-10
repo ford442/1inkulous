@@ -1,4 +1,4 @@
-import { extname, join } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { coreDir, coreRedirected } from './core-dir.mjs'
 
@@ -12,7 +12,9 @@ export async function resolve(specifier, context, nextResolve) {
     return nextResolve(pathToFileURL(join(coreDir(), 'core.js')).href, context)
   }
   const relative = specifier.startsWith('./') || specifier.startsWith('../')
-  if (relative && extname(specifier) === '') {
+  // `./catalog.gen` has an "extension" (.gen) that is part of the name, so test
+  // for the extensions a real file would carry rather than for any at all.
+  if (relative && !/\.(?:[cm]?[jt]s|json|wgsl|css|wasm|node)$/.test(specifier)) {
     return nextResolve(`${specifier}.ts`, context)
   }
   return nextResolve(specifier, context)

@@ -34,6 +34,7 @@ import { createGame } from '../src/game/game.ts'
 import { createPlanet } from '../src/game/planet.ts'
 import { createTerrain } from '../src/game/terrain.ts'
 import { createSimulation, HutKind, HutSite, Spell, type Simulation } from '../src/sim/simulation.ts'
+import { SPELL_IDS } from '../src/sim/spell.ts'
 import { Role, roleOfFlags } from '../src/sim/role.ts'
 import { buildWorld } from '../src/world/build.ts'
 import {
@@ -52,17 +53,7 @@ import { aiWeights, PERSONALITIES } from '../src/world/personalities.ts'
 import { nodeCountFor, parseScenario, readScenario, ScenarioError, type Scenario } from '../src/world/schema.ts'
 import { skirmishWorld } from '../src/world/skirmish.ts'
 import { shippedCatalog, shippedWorld, WORLDS_DIR } from './worlds.ts'
-
-const failures: string[] = []
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ''}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
+import { check, finish } from './lib/check.ts'
 
 const angle = (a: readonly number[], b: readonly number[]) => {
   const d = (a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!) / Math.hypot(a[0]!, a[1]!, a[2]!) / Math.hypot(b[0]!, b[1]!, b[2]!)
@@ -221,8 +212,6 @@ async function groundOf(params: Parameters<Simulation['generateTerrain']>[0]): P
 
 // --- the builder ------------------------------------------------------------------
 
-const UNLOCK = { landBridge: Spell.landBridge, blast: Spell.blast, flatten: Spell.flatten, swamp: Spell.swamp, lightning: Spell.lightning } as const
-
 for (const id of ids) {
   const scenario = shippedWorld(id)
   const sim = await createSimulation()
@@ -236,11 +225,11 @@ for (const id of ids) {
       got.length === wanted && got.filter((p) => p.shaman).length === 1 &&
         hutsOf(sim, spec.tribe).length === (spec.huts?.length ?? 0) && sim.wood(spec.tribe) === (spec.wood ?? 0),
       `${got.length} people, ${hutsOf(sim, spec.tribe).length} huts`)
-    for (const key of ['landBridge', 'blast', 'flatten', 'swamp', 'lightning'] as const) {
+    for (const key of SPELL_IDS) {
       const unlock = spec.spells?.[key] ?? scenario.rules?.spells?.[key] ?? 'now'
       const expected = unlock === 'now' ? 0 : unlock === 'never' ? -1 : unlock
-      if (sim.spellUnlockAt(spec.tribe, UNLOCK[key]) !== expected) {
-        check(`${id}: ${spec.name}'s ${key} unlocks as the file says`, false, `${sim.spellUnlockAt(spec.tribe, UNLOCK[key])} vs ${expected}`)
+      if (sim.spellUnlockAt(spec.tribe, Spell[key]) !== expected) {
+        check(`${id}: ${spec.name}'s ${key} unlocks as the file says`, false, `${sim.spellUnlockAt(spec.tribe, Spell[key])} vs ${expected}`)
       }
     }
     const isAi = spec.control === 'ai'
@@ -466,8 +455,4 @@ for (const id of ids) {
   check('campaign: with every world won, the last is where it opens', nextWorld(catalog, all) === ids[ids.length - 1])
 }
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} FAILED`)
-  process.exit(1)
-}
-console.log('\nall scenario checks passed')
+finish('scenario')

@@ -13,18 +13,7 @@ import { selectionBandLayout } from '../src/ui/hud.ts'
 import type { DragRect, InputSnapshot, PointerSnapshot } from '../src/input/input.ts'
 import type { Simulation } from '../src/sim/simulation.ts'
 import { CANVAS_ASPECT, CANVAS_HEIGHT, CANVAS_WIDTH } from '../src/viewport.ts'
-
-const failures: string[] = []
-
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
+import { check, finish } from './lib/check.ts'
 
 function sameIds(actual: readonly number[], expected: readonly number[]): boolean {
   if (actual.length !== expected.length) {
@@ -625,8 +614,4 @@ snap = input.snapshot()
 check('losing focus cancels the box without selecting', snap.pointer.dragRect === null && snap.pointer.drags.length === 0)
 input.endFrame()
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} failed`)
-  process.exit(1)
-}
-console.log('\nall rubber-band checks passed')
+finish('rubber-band')

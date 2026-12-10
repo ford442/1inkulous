@@ -27,21 +27,11 @@ import { createTerrain, MAX_WALKABLE_SLOPE } from '../src/game/terrain.ts'
 import type { InputSnapshot, PointerClick, PointerSnapshot } from '../src/input/input.ts'
 import { HutKind, HutSite } from '../src/sim/hutSite.ts'
 import { createSimulation, Role, type Simulation } from '../src/sim/simulation.ts'
-import { Spell, SpellResult } from '../src/sim/spell.ts'
+import { Spell, SPELL_COUNT, SPELL_ROWS, SpellResult, SPELLS } from '../src/sim/spell.ts'
 import { shamanLine, spellLine } from '../src/ui/hud.ts'
 import { CANVAS_ASPECT } from '../src/viewport.ts'
-
-const failures: string[] = []
-
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ''}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
+import { nth, triple } from './lib/nth.ts'
+import { check, finish } from './lib/check.ts'
 
 /** Mirror kFlagShaman and kFlagCasting in cpp/include/1inkulous/followers.hpp. */
 const FLAG_SHAMAN = 1 << 2
@@ -49,7 +39,7 @@ const FLAG_CASTING = 1 << 6
 const OFFSET_FLAGS = 7
 
 const normalize = (v: Vec3): Vec3 => {
-  const length = Math.hypot(v[0], v[1], v[2])
+  const length = Math.hypot(...triple(v))
   return [v[0] / length, v[1] / length, v[2] / length]
 }
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -99,10 +89,10 @@ function digMoat(sim: Simulation, home: Vec3, east: Vec3, north: Vec3): void {
 const positionOf = (sim: Simulation, id: number): Vec3 => {
   const data = sim.followerInstances()
   const base = id * sim.followerInstanceFloats
-  return normalize([data[base], data[base + 1], data[base + 2]])
+  return normalize(triple(data, base))
 }
 const flagsOf = (sim: Simulation, id: number) =>
-  sim.followerInstances()[id * sim.followerInstanceFloats + OFFSET_FLAGS]
+  nth(sim.followerInstances(), id * sim.followerInstanceFloats + OFFSET_FLAGS)
 const walking = (sim: Simulation, id: number) => (flagsOf(sim, id) & 2) !== 0
 const shamanAtIn = (sim: Simulation, tribe = PLAYER_TRIBE): Vec3 =>
   positionOf(sim, sim.shamanId(tribe))
@@ -130,17 +120,21 @@ function routeOf(sim: Simulation, from: Vec3, to: Vec3): Vec3[] | null {
   if (count < 0) return null
   const base = sim.module._core_route_points() >> 2
   const heap = sim.module.HEAPF32
-  return [from, ...Array.from({ length: count }, (_, i): Vec3 => [heap[base + i * 3], heap[base + i * 3 + 1], heap[base + i * 3 + 2]])]
+  return [from, ...Array.from({ length: count }, (_, i): Vec3 => triple(heap, base + i * 3))]
 }
+
+/** The direction a fraction `t` of the way from `a` to `b`, on the sphere. */
+const lerp3 = (a: Vec3, b: Vec3, t: number): Vec3 =>
+  normalize([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t])
 
 /** Every point of a polyline of directions, sampled finely, over dry ground. */
 const staysDry = (sim: Simulation, points: Vec3[]) => {
   for (let i = 0; i + 1 < points.length; i += 1) {
     for (let k = 0; k <= 40; k += 1) {
-      const a = points[i]
-      const b = points[i + 1]
+      const a = nth(points, i)
+      const b = nth(points, i + 1)
       const t = k / 40
-      const p = normalize([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t])
+      const p = lerp3(a, b, t)
       if (!(sim.terrainHeightAt(p) > 0)) return false
     }
   }
@@ -151,7 +145,7 @@ const staysDry = (sim: Simulation, points: Vec3[]) => {
 const nodesWithin = (centre: Vec3, radius: number) => {
   const ids: number[] = []
   for (let node = 0; node < graph.nodeCount; node += 1) {
-    const d: Vec3 = [graph.directions[node * 3], graph.directions[node * 3 + 1], graph.directions[node * 3 + 2]]
+    const d: Vec3 = triple(graph.directions, node * 3)
     if (angle(d, centre) < radius) ids.push(node)
   }
   return ids
@@ -163,9 +157,7 @@ function closestApproach(points: Vec3[], centre: Vec3): number {
   for (let i = 0; i + 1 < points.length; i += 1) {
     for (let k = 0; k <= 40; k += 1) {
       const t = k / 40
-      const a = points[i]
-      const b = points[i + 1]
-      const p = normalize([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t])
+      const p = lerp3(nth(points, i), nth(points, i + 1), t)
       best = Math.min(best, angle(p, centre))
     }
   }
@@ -230,8 +222,8 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
   check('core: the seed is the terrain, with nothing dirty', core.navReady &&
     core.takeTerrainDirty() === null && core.terrainHeightAt([0.3, 0.2, 0.9]) === Math.fround(LAND))
 
-  check('core: five spells, every one costing about what a bridge does',
-    core.spellRules.length === 5 &&
+  check('core: a spell for every catalog row, every one costing about what a bridge does',
+    core.spellRules.length === SPELL_COUNT &&
       core.spellRules.every((rules) => rules.cost >= 150 && rules.cost <= 250 && rules.range > 0),
     core.spellRules.map((rules) => rules.cost).join(', '))
   check('core: each takes long enough to cancel, and rests a few seconds after',
@@ -239,11 +231,22 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
       rules.cooldownSeconds <= 8),
     core.spellRules.map((rules) => `${rules.castSeconds}s/${rules.cooldownSeconds}s`).join(', '))
 
+  // Both the core's table and the generated TypeScript come from content/catalog.json;
+  // this is the proof the build that is running used the same file.
+  check('core: its spell rules are the catalog rows, number for number',
+    SPELLS.every((spell) => {
+      const have = nth(core.spellRules, spell)
+      const row = SPELL_ROWS[spell]
+      return have.cost === row.cost && have.range === row.range &&
+        have.castSeconds === row.castSeconds && have.cooldownSeconds === row.cooldownSeconds
+    }),
+    SPELLS.map((spell) => SPELL_ROWS[spell].id).join(', '))
+
   check('core: with no shaman nothing is cast',
-    [Spell.landBridge, Spell.blast, Spell.flatten, Spell.swamp, Spell.lightning].every((spell) =>
+    SPELLS.every((spell) =>
       core.checkSpell(spell, PLAYER_TRIBE, along(home, east, 0.1)) === SpellResult.noShaman))
   check('core: and an unknown spell is named as one',
-    core.module._core_spell_check(9, PLAYER_TRIBE, ...home, 0, 0, 0) === SpellResult.unknownSpell)
+    core.module._core_spell_check(SPELL_COUNT, PLAYER_TRIBE, ...home, 0, 0, 0) === SpellResult.unknownSpell)
 
   const shamanId = core.spawnShaman(home, PLAYER_TRIBE)
   core.spawnFollower(along(home, east, 0.05), PLAYER_TRIBE)
@@ -268,7 +271,7 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
 
   const snapshot = Float32Array.from(core.navHeights())
   const untouched = () => core.takeTerrainDirty() === null && sameHeights(core, snapshot)
-  const bridgeCost = core.spellRules[Spell.landBridge].cost
+  const bridgeCost = nth(core.spellRules, Spell.landBridge).cost
 
   core.setMana(PLAYER_TRIBE, 0)
   check('core: a bridge with no mana is refused at the start',
@@ -300,7 +303,7 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
   const landed = waitCast(core)
   check('core: it lands when its time is up',
     landed.ended && landed.spell === Spell.landBridge && landed.result === SpellResult.ok &&
-      Math.abs(landed.seconds + 0.5 - core.spellRules[Spell.landBridge].castSeconds) < 0.06,
+      Math.abs(landed.seconds + 0.5 - nth(core.spellRules, Spell.landBridge).castSeconds) < 0.06,
     `after ${(landed.seconds + 0.5).toFixed(2)}s`)
   check('core: and is paid for then', core.mana(PLAYER_TRIBE) === core.manaMax - bridgeCost,
     `${core.mana(PLAYER_TRIBE)} left`)
@@ -318,7 +321,7 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
     raised ? `${changed.length} nodes in ${raised.first}..${raised.last}` : 'clean')
   const plan = core.landBridgePlan()
   check('core: the stamps it laid are still there to draw',
-    plan !== null && plan.stamps.length >= 3 && angle(plan.stamps[0], home) < 1e-5,
+    plan !== null && plan.stamps.length >= 3 && angle(nth(plan.stamps, 0), home) < 1e-5,
     `${plan?.stamps.length} stamps`)
 
   const northShore = along(home, north, 0.28)
@@ -327,7 +330,7 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
       core.castSpell(Spell.landBridge, PLAYER_TRIBE, northShore) === SpellResult.cooling &&
       core.spellCasting(PLAYER_TRIBE) === null,
     `${core.spellCooldown(PLAYER_TRIBE, Spell.landBridge).toFixed(2)}s to go`)
-  seconds(core, core.spellRules[Spell.landBridge].cooldownSeconds)
+  seconds(core, nth(core.spellRules, Spell.landBridge).cooldownSeconds)
   check('core: and goes ahead once it is over',
     core.spellCooldown(PLAYER_TRIBE, Spell.landBridge) === 0 &&
       core.checkSpell(Spell.landBridge, PLAYER_TRIBE, northShore) === SpellResult.ok)
@@ -405,7 +408,7 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
     core.tick(50)
   }
   check('core: and a second straight after is refused for a few seconds',
-    refused === 20 && core.mana(PLAYER_TRIBE) >= core.manaMax - core.spellRules[Spell.blast].cost,
+    refused === 20 && core.mana(PLAYER_TRIBE) >= core.manaMax - nth(core.spellRules, Spell.blast).cost,
     `${refused} of 20 refused, ${core.mana(PLAYER_TRIBE).toFixed(0)} mana`)
 }
 
@@ -430,7 +433,7 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
   core.tick(50)
   const ours = core.lastSpellEnd(PLAYER_TRIBE)
   check('core: theirs lands and throws ours out of range',
-    theirs.result === SpellResult.ok && angle(shamanAtIn(core), reach) * RADIUS > core.spellRules[Spell.blast].range,
+    theirs.result === SpellResult.ok && angle(shamanAtIn(core), reach) * RADIUS > nth(core.spellRules, Spell.blast).range,
     `${(angle(shamanAtIn(core), reach) * RADIUS).toFixed(3)} from her target`)
   check('core: which ends ours with nothing spent',
     ours.count === 1 && ours.result === SpellResult.outOfRange && core.mana(PLAYER_TRIBE) === core.manaMax &&
@@ -464,7 +467,7 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
     Array.from({ length: core.followerCount }, (_, id) => id)
       .filter((id) => id !== core.shamanId(PLAYER_TRIBE))
       .every((id) => angle(positionOf(core, id), target) >= radius))
-  seconds(core, core.spellRules[Spell.blast].cooldownSeconds)
+  seconds(core, nth(core.spellRules, Spell.blast).cooldownSeconds)
   core.module._core_terrain_set_max_height(core.terrainHeightAt(target))
   core.sculptTerrain(target, radius, 1)
   check('core: with the hill at the ceiling and nobody on it, there is nothing to blast',
@@ -495,7 +498,7 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
   check('core: even a click a little off its centre',
     offCentre.every((at) => core.hutSite(at, HutKind.dwelling, PLAYER_TRIBE).site === HutSite.ok))
   check('core: and the hut goes up', core.placeHut(pad, east, PLAYER_TRIBE) >= 0)
-  seconds(core, core.spellRules[Spell.flatten].cooldownSeconds)
+  seconds(core, nth(core.spellRules, Spell.flatten).cooldownSeconds)
   check('core: flattening it again would do nothing',
     core.checkSpell(Spell.flatten, PLAYER_TRIBE, pad) === SpellResult.nothing)
   const pond = along(home, west, 0.15)
@@ -553,13 +556,13 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
   const base = core.module._core_route_points() >> 2
   const heap = core.module.HEAPF32
   const rest: Vec3[] = [positionOf(core, traveller)]
-  for (let i = 0; i < left; i += 1) rest.push([heap[base + i * 3], heap[base + i * 3 + 1], heap[base + i * 3 + 2]])
+  for (let i = 0; i < left; i += 1) rest.push(triple(heap, base + i * 3))
   check('core: the brave already on the way was routed round it too',
     walking(core, traveller) && left > 1 && staysDry(core, rest), `${left} waypoints left`)
   seconds(core, 25)
   check('core: and gets there dry', angle(positionOf(core, traveller), bottom) < 0.04 &&
     core.terrainHeightAt(positionOf(core, traveller)) > 0)
-  seconds(core, core.spellRules[Spell.swamp].cooldownSeconds)
+  seconds(core, nth(core.spellRules, Spell.swamp).cooldownSeconds)
   const lake = along(home, west, 0.2)
   core.sculptTerrain(lake, 0.3, -1)
   check('core: a Swamp on open water would do nothing',
@@ -591,7 +594,7 @@ const flagged = () => {
   const stride = simulation.followerInstanceFloats
   const ids: number[] = []
   for (let id = 0; id < data.length / stride; id += 1) {
-    if ((data[id * stride + OFFSET_FLAGS] & FLAG_SHAMAN) !== 0) ids.push(id)
+    if ((nth(data, id * stride + OFFSET_FLAGS) & FLAG_SHAMAN) !== 0) ids.push(id)
   }
   return ids
 }
@@ -617,7 +620,7 @@ const meshMatchesCore = () => {
   const heights = simulation.navHeights()
   const { mesh } = planet
   for (let v = 0; v < mesh.vertexCount; v += 1) {
-    if (mesh.heights[v] !== heights[mesh.weldIds[v]]) return false
+    if (nth(mesh.heights, v) !== nth(heights, nth(mesh.weldIds, v))) return false
   }
   return true
 }
@@ -698,7 +701,7 @@ const taken = ['KeyB', 'KeyC', 'KeyF', 'KeyT', 'KeyW', 'KeyA', 'KeyS', 'KeyD', '
   'Digit0', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'BracketLeft', 'BracketRight', 'Escape']
 check('no spell key is a key something else already owns',
   Object.values(SPELL_KEYS).every((code) => !taken.includes(code)) &&
-    new Set(Object.values(SPELL_KEYS)).size === 5 && SPELL_KEYS[Spell.landBridge] === 'KeyL')
+    new Set(Object.values(SPELL_KEYS)).size === SPELL_COUNT && SPELL_KEYS[Spell.landBridge] === 'KeyL')
 
 frame(['KeyL'])
 check('L aims a Land Bridge from her to the cursor',
@@ -743,7 +746,7 @@ const farHeight = planet.heightAt(farShore)
 const bridged = playOutCast()
 check('it lands', bridged.result === SpellResult.ok && shaman.notice === 'the land rises', `${shaman.notice}`)
 check('the mana is spent',
-  simulation.mana(PLAYER_TRIBE) === simulation.manaMax - simulation.spellRules[Spell.landBridge].cost,
+  simulation.mana(PLAYER_TRIBE) === simulation.manaMax - nth(simulation.spellRules, Spell.landBridge).cost,
   `${simulation.mana(PLAYER_TRIBE)} left`)
 check('the core raised it before the mesh knew',
   !planet.isWaterAt(along(village, frame0.east, MOAT)) && planet.mesh.revision === revision,
@@ -762,7 +765,7 @@ check('the spell row shows it resting', /L Land Bridge 200 \(\ds\)/.test(spellLi
 
 // --- shore to shore, by dragging ---------------------------------------------
 
-seconds(simulation, simulation.spellRules[Spell.landBridge].cooldownSeconds)
+seconds(simulation, nth(simulation.spellRules, Spell.landBridge).cooldownSeconds)
 simulation.setMana(PLAYER_TRIBE, simulation.manaMax)
 const nearSide = along(village, frame0.north, 0.1)
 const farSide = along(village, frame0.north, 0.28)
@@ -882,8 +885,4 @@ check('and she gets there', angle(shamanAt(), farShore) < 0.04,
       core.orderFollowerMove(along(home, east, 0.5)) === 1 && !shamanLine(readout).includes('fallen'))
 }
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} shaman check(s) failed`)
-  process.exit(1)
-}
-console.log('\nall shaman checks passed')
+finish('shaman')

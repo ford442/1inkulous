@@ -25,23 +25,14 @@ import { buildNavGraph } from '../src/game/navGraph.ts'
 import { MAX_WALKABLE_SLOPE } from '../src/game/terrain.ts'
 import { createSimulation, HutKind } from '../src/sim/simulation.ts'
 import { stepAlphaAt } from '../src/sim/workerClient.ts'
-
-const failures: string[] = []
-
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ''}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
+import { nth, triple } from './lib/nth.ts'
+import { check, finish } from './lib/check.ts'
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const normalize = (v: ArrayLike<number>): Vec3 => {
-  const length = Math.hypot(v[0], v[1], v[2])
-  return [v[0] / length, v[1] / length, v[2] / length]
+  const [x, y, z] = triple(v)
+  const length = Math.hypot(x, y, z)
+  return [x / length, y / length, z / length]
 }
 const angle = (a: ArrayLike<number>, b: ArrayLike<number>) => {
   const p = normalize(a)
@@ -79,14 +70,14 @@ const LAND = 0.02
   const start = at(0)
   const end = at(1)
   const half = at(0.5)
-  check('blend: at 0 it is the previous pose', Math.abs(start[0] - data[8]) < 1e-6 && Math.abs(start[3] - 1) < 1e-6)
-  check('blend: at 1 the current one', Math.abs(end[0] - data[0]) < 1e-6 && Math.abs(end[4] - 1) < 1e-6)
+  check('blend: at 0 it is the previous pose', Math.abs(nth(start, 0) - nth(data, 8)) < 1e-6 && Math.abs(nth(start, 3) - 1) < 1e-6)
+  check('blend: at 1 the current one', Math.abs(nth(end, 0) - nth(data, 0)) < 1e-6 && Math.abs(nth(end, 4) - 1) < 1e-6)
   check('blend: halfway it stands on the sphere, at the height halfway',
-    Math.abs(Math.hypot(half[0], half[1], half[2]) - 1.02) < 1e-6 &&
+    Math.abs(Math.hypot(...triple(half)) - 1.02) < 1e-6 &&
     Math.abs(angle(half, before) - angle(half, after)) < 1e-6)
   check('blend: and faces halfway round the turn, a unit vector',
-    Math.abs(Math.hypot(half[3], half[4], half[5]) - 1) < 1e-6 && Math.abs(half[3] - half[4]) < 1e-6)
-  check('blend: alpha out of range is clamped', at(-1)[0] === start[0] && at(2)[0] === end[0])
+    Math.abs(Math.hypot(...triple(half, 3)) - 1) < 1e-6 && Math.abs(nth(half, 3) - nth(half, 4)) < 1e-6)
+  check('blend: alpha out of range is clamped', nth(at(-1), 0) === nth(start, 0) && nth(at(2), 0) === nth(end, 0))
   data.set([0, 0, -1], FOLLOWER_PREVIOUS_OFFSET + 3)
   data.set([0, 0, 1], 3)
   const flipped = at(0.5)
@@ -158,7 +149,7 @@ for (let frame = 0; frame < DISPLAY_HZ * 3; frame += 1) {
   lastDrawn = drawn
   lastRaw = raw
 }
-const walking = (core.followerInstances()[walker * stride + 7] & 2) !== 0
+const walking = (nth(core.followerInstances(), walker * stride + 7) & 2) !== 0
 const smooth = spread(drawnSteps)
 const stuttering = spread(rawSteps)
 const still = rawSteps.filter((d) => d < 1e-7).length / rawSteps.length
@@ -220,8 +211,4 @@ check('drawn where the step left it, it would stutter: still most frames, then a
     /shaderLocation: 8, offset: FOLLOWER_PREVIOUS_OFFSET \* 4 \+ 12/.test(renderer))
 }
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} interpolation check(s) failed`)
-  process.exit(1)
-}
-console.log('\nall interpolation checks passed')
+finish('interpolation')

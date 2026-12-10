@@ -73,7 +73,7 @@ void HutSet::collect_footprint(std::int32_t node) {
   }
 }
 
-HutSite HutSet::judge(const double centre[3], std::int32_t node) const {
+HutSite HutSet::judge(const double centre[3], std::int32_t node, HutKind kind) const {
   float lowest = 0.0f;
   float highest = 0.0f;
   bool any = false;
@@ -98,7 +98,8 @@ HutSite HutSet::judge(const double centre[3], std::int32_t node) const {
   double e2[3];
   tangent_basis(centre, e1, e2);
   const double radius = grid_->planet_radius();
-  const double rings[2] = {kHutRadius / radius, kHutRadius * 0.5 / radius};
+  const double footprint = hut_rules(kind).footprint;
+  const double rings[2] = {footprint / radius, footprint * 0.5 / radius};
   for (const double ring : rings) {
     for (int k = 0; k < kSiteRingSamples; ++k) {
       const double theta = (static_cast<double>(k) / kSiteRingSamples) * 6.283185307179586;
@@ -181,7 +182,7 @@ HutSite HutSet::check_site(double x, double y, double z, HutKind kind, std::int3
   site_point_[2] = static_cast<float>(centre[2]);
   site_point_[3] = static_cast<float>(extent);
 
-  const HutSite site = judge(centre, node);
+  const HutSite site = judge(centre, node, kind);
   if (site != HutSite::kOk) {
     return site;
   }

@@ -262,14 +262,16 @@ SpellResult Shamans::judge(Spell spell, const double* shaman_at, const SpellTarg
       (spell == Spell::kLandBridge && angle_between(shaman_at, target.from) > reach)) {
     return SpellResult::kOutOfRange;
   }
-  if (spell == Spell::kLandBridge) {
-    double a[3];
-    double b[3];
-    return bridge_ends(target.from, target.at, a, b);
-  }
 
   const double angle = spell_angle(spell);
+  // No `default:`: with every Spell named, a catalog row whose judgement is
+  // missing here is a -Wswitch error rather than a spell that quietly fails.
   switch (spell) {
+    case Spell::kLandBridge: {
+      double a[3];
+      double b[3];
+      return bridge_ends(target.from, target.at, a, b);
+    }
     case Spell::kBlast:
       // Something to raise, or someone to throw.
       return terrain_->would_sculpt(target.at, angle, kBlastHeight) ||
@@ -292,9 +294,9 @@ SpellResult Shamans::judge(Spell spell, const double* shaman_at, const SpellTarg
     case Spell::kLightning:
       return lightning_target(target.at, shaman_at, angle) >= 0 ? SpellResult::kOk
                                                                : SpellResult::kNothing;
-    default:
-      return SpellResult::kUnknownSpell;
   }
+  // Only a value that is not a Spell at all.
+  return SpellResult::kUnknownSpell;
 }
 
 SpellResult Shamans::check(Spell spell, std::int32_t tribe, const SpellTarget& target) const {

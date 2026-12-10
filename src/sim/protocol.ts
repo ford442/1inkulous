@@ -378,12 +378,27 @@ export function tripleBufferReader(shared: SharedSnapshots) {
 
 // --- digest -----------------------------------------------------------------
 
+/** What `stateDigest` reads, so a worker's client (whose commands answer later) can be digested too. */
+export type DigestSource = Pick<
+  Simulation,
+  | 'followerInstances'
+  | 'hutInstances'
+  | 'treeInstances'
+  | 'navHeights'
+  | 'stepCount'
+  | 'selectedFollowerCount'
+  | 'wood'
+  | 'mana'
+  | 'shamanId'
+  | 'aiEnabled'
+>
+
 /**
  * A hash of everything a replay has to reproduce: who stands where, the huts,
  * the trees, the ground and every tribe's stock. Equal on both sides of the
  * channel, or the worker did not rebuild the same world.
  */
-export function stateDigest(simulation: Simulation): number {
+export function stateDigest(simulation: DigestSource): number {
   let hash = 0x811c9dc5
   const mix = (value: number) => {
     hash = Math.imul(hash ^ (value | 0), 0x01000193)

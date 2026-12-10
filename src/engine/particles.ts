@@ -155,9 +155,15 @@ export function burstsForLanding(
         { ...at, color: [2.4, 3.2, 4.0], size: 0.008 * r, count: 240, speed: 0.38 * r, life: 0.8, spread: 0.8, variation: 0.4 },
       ]
     default:
-      return []
+      // Every Spell is handled above. A new catalog row makes `landing.spell`
+      // something other than `never` here, which is a compile error until it
+      // has a look; the empty list is only for a value from outside the catalog.
+      return unlisted(landing.spell)
   }
 }
+
+/** Compile-time proof that a switch named every member of a union. */
+const unlisted = (_unhandled: never): ParticleBurst[] => []
 
 /**
  * How a bolt looks: a streak of fire from the shooter to the one hit, and a

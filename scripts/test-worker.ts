@@ -19,18 +19,8 @@ import { stateDigest } from '../src/sim/protocol.ts'
 import { decodeReplay, encodeReplay, playCommands, playReplay } from '../src/sim/replay.ts'
 import { createSimulation, HutKind, HutSite, Spell, type Simulation } from '../src/sim/simulation.ts'
 import type { ClientPort, WorkerSimulation } from '../src/sim/workerClient.ts'
-
-const failures: string[] = []
-
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ''}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
+import { nth } from './lib/nth.ts'
+import { check, finish } from './lib/check.ts'
 
 const pointer = (partial: Partial<PointerSnapshot> = {}): PointerSnapshot => ({
   position: { x: 0, y: 0 },
@@ -198,7 +188,7 @@ async function run(shared: boolean) {
   check(`${label}: with the live commands stamped after the setup`,
     replay.commands.length > handle.log.length &&
     replay.commands.slice(handle.log.length).some((c) => c.op === 'orderFollowerMove' && c.step > 0) &&
-    replay.commands.every((c, i) => i === 0 || c.step >= replay.commands[i - 1].step))
+    replay.commands.every((c, i) => i === 0 || c.step >= nth(replay.commands, i - 1).step))
   const played = playReplay(await createSimulation(), decodeReplay(encodeReplay(replay)))
   check(`${label}: and replays to the same hash on a fresh core`, played.matches,
     `${played.final.hash.toString(16)}, diverged at ${played.divergedAt?.step ?? 'none'}`)
@@ -343,8 +333,4 @@ await templeReach(true)
 await templeReach(false)
 await rejectsAMismatch()
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} worker check(s) failed`)
-  process.exit(1)
-}
-console.log('\nall worker checks passed')
+finish('worker')

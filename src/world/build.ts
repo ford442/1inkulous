@@ -15,7 +15,6 @@ import {
   SPELL_KEYS,
   type HutSpec,
   type Scenario,
-  type SpellKey,
   type TerrainSpec,
   type TreeSpec,
   type TribeSpec,
@@ -109,14 +108,6 @@ const HUT_RINGS = [0.22, 0.3, 0.38]
 const PAD_SCALE = 1.8
 /** Placing is never refused for wood; the tribe's real stock is set after. */
 const BUILDING_WOOD = 1_000_000
-
-const SPELL_IDS: Readonly<Record<SpellKey, Spell>> = {
-  landBridge: Spell.landBridge,
-  blast: Spell.blast,
-  flatten: Spell.flatten,
-  swamp: Spell.swamp,
-  lightning: Spell.lightning,
-}
 
 // --- vectors ------------------------------------------------------------------
 
@@ -566,7 +557,7 @@ function populate(
     for (const key of SPELL_KEYS) {
       const at = unlockAt(tribe.spells?.[key] ?? scenario.rules?.spells?.[key])
       if (at !== 0) {
-        simulation.setSpellUnlock(tribe.tribe, SPELL_IDS[key], at)
+        simulation.setSpellUnlock(tribe.tribe, Spell[key], at)
       }
     }
     if (tribe.control === 'ai' || options.allAi) {

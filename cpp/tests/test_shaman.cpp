@@ -45,6 +45,27 @@ TEST_CASE("a tribe gets one shaman, flagged, and nobody else does") {
   CHECK(shamans.spawn(1.0, 0.0, 0.0, 1) >= 0);
 }
 
+TEST_CASE("every spell in the catalog is judged: none is an unknown spell, and none is free") {
+  // A row added to content/catalog.json without its `case` in Shamans::judge
+  // and Shamans::apply does not compile; this is the runtime half, over every
+  // row there is, so a row cannot be a spell that is refused as unknown or
+  // costs nothing and lands at once.
+  Shaman fixture;
+  auto& shamans = fixture.world.sim.shamans();
+  for (std::int32_t index = 0; index < inkulous::kSpellCount; ++index) {
+    const auto spell = static_cast<Spell>(index);
+    CAPTURE(index);
+    CHECK(shamans.check(spell, 0, at(kHome)) != SpellResult::kUnknownSpell);
+    const auto& rules = inkulous::spell_rules(spell);
+    CHECK(rules.cost > 0.0);
+    CHECK(rules.cast_seconds > 0.0);
+    CHECK(rules.radius > 0.0);
+    CHECK(shamans.spell_angle(spell) > 0.0);
+  }
+  CHECK(shamans.check(static_cast<Spell>(inkulous::kSpellCount), 0, at(kHome)) ==
+        SpellResult::kUnknownSpell);
+}
+
 TEST_CASE("mana fills with population, and stops at the ceiling") {
   World world;
   auto& shamans = world.sim.shamans();

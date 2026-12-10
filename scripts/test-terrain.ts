@@ -16,21 +16,11 @@ import { createTerrain } from '../src/game/terrain.ts'
 import type { InputSnapshot, PointerSnapshot } from '../src/input/input.ts'
 import { createSimulation } from '../src/sim/simulation.ts'
 import { CANVAS_ASPECT } from '../src/viewport.ts'
-
-const failures: string[] = []
-
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ''}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
+import { nth, triple } from './lib/nth.ts'
+import { check, finish } from './lib/check.ts'
 
 const normalize = (v: Vec3): Vec3 => {
-  const length = Math.hypot(v[0], v[1], v[2])
+  const length = Math.hypot(...triple(v))
   return [v[0] / length, v[1] / length, v[2] / length]
 }
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -48,7 +38,7 @@ const { mesh } = planet
 const meshMatchesCore = () => {
   const heights = simulation.navHeights()
   for (let v = 0; v < mesh.vertexCount; v += 1) {
-    if (mesh.heights[v] !== heights[mesh.weldIds[v]]) return false
+    if (nth(mesh.heights, v) !== nth(heights, nth(mesh.weldIds, v))) return false
   }
   return true
 }
@@ -56,7 +46,7 @@ const meshMatchesCore = () => {
 // --- seeded once ------------------------------------------------------------
 
 check('after load the core holds the generated field',
-  simulation.navHeights().every((h, node) => h === generated[terrain.graph.nodeVertex[node]]))
+  simulation.navHeights().every((h, node) => h === nth(generated, nth(terrain.graph.nodeVertex, node))))
 check('and the mesh is a view of it, seams and all', meshMatchesCore())
 check('with nothing dirty to copy yet', terrain.syncMesh() === 0)
 
@@ -70,8 +60,8 @@ check('planet height queries read the core',
 const followerAt = (id: number): { dir: Vec3; radius: number } => {
   const data = simulation.followerInstances()
   const base = id * simulation.followerInstanceFloats
-  const p: Vec3 = [data[base], data[base + 1], data[base + 2]]
-  return { dir: normalize(p), radius: Math.hypot(p[0], p[1], p[2]) }
+  const p: Vec3 = triple(data, base)
+  return { dir: normalize(p), radius: Math.hypot(...triple(p)) }
 }
 
 const target = followerAt(0)
@@ -147,18 +137,15 @@ for (let frame = 0; frame < 200; frame += 1) {
 terrain.syncMesh()
 const padNode = simulation.module._core_nav_nearest_walkable(...pad)
 const { neighborOffsets, neighbors } = terrain.graph
-const nodeDir = (n: number): Vec3 => [
-  terrain.graph.directions[n * 3],
-  terrain.graph.directions[n * 3 + 1],
-  terrain.graph.directions[n * 3 + 2],
-]
+const nodeDir = (n: number): Vec3 => triple(terrain.graph.directions, n * 3)
 // The pad node and its neighbours that sit well inside the brush; cells here
 // are about as wide as the brush, so some neighbours fall outside it.
 const padRing = [padNode]
-for (let link = neighborOffsets[padNode]; link < neighborOffsets[padNode + 1]; link += 1) {
-  if (angle(nodeDir(neighbors[link]), pad) < sculptor.brushRadius * 0.8) padRing.push(neighbors[link])
+for (let link = nth(neighborOffsets, padNode); link < nth(neighborOffsets, padNode + 1); link += 1) {
+  const neighbor = nth(neighbors, link)
+  if (angle(nodeDir(neighbor), pad) < sculptor.brushRadius * 0.8) padRing.push(neighbor)
 }
-const level = simulation.navHeights()[padNode]
+const level = nth(simulation.navHeights(), padNode)
 check('C with Shift flattens a level pad', sculptor.mode === 'flatten' && padNode >= 0 &&
   padRing.length > 3 && padRing.every((n) => simulation.navHeights()[n] === level),
   `${padRing.length} nodes at ${level.toFixed(5)}`)
@@ -175,10 +162,10 @@ let goalNode = -1
 for (let n = 0; n < terrain.graph.nodeCount && goalNode < 0; n += 1) {
   const d = nodeDir(n)
   const away = angle(d, lifted.dir)
-  if (away < 0.25 || away > 0.4 || heights[n] <= 0) continue
+  if (away < 0.25 || away > 0.4 || nth(heights, n) <= 0) continue
   let open = true
-  for (let link = neighborOffsets[n]; link < neighborOffsets[n + 1]; link += 1) {
-    if (heights[neighbors[link]] <= 0) open = false
+  for (let link = nth(neighborOffsets, n); link < nth(neighborOffsets, n + 1); link += 1) {
+    if (nth(heights, nth(neighbors, link)) <= 0) open = false
   }
   if (open && simulation.module._core_nav_route(...followerAt(1).dir, ...d, 0) > 0) goalNode = n
 }
@@ -203,8 +190,4 @@ check('and stands at the height the click read',
   Math.abs(arrived.radius - (planet.radius + planet.heightAt(arrived.dir))) < 1e-5,
   `${(arrived.radius - planet.radius).toFixed(5)} vs ${planet.heightAt(arrived.dir).toFixed(5)}`)
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} terrain check(s) failed`)
-  process.exit(1)
-}
-console.log('\nall terrain checks passed')
+finish('terrain')

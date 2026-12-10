@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "1inkulous/catalog.gen.hpp"
 #include "1inkulous/events.hpp"
 #include "1inkulous/nav.hpp"
 #include "1inkulous/state_hash.hpp"
@@ -61,44 +62,8 @@ constexpr std::int32_t kRoleMask = 0x7 << kRoleShift;
 // by the fight for a preacher; above the role bits so roles keep their room.
 constexpr std::int32_t kFlagCasting = 1 << 6;
 
-// What a follower is for. Everyone is born a brave; a training hut, a temple
-// or a fire hut turns a brave into one of the others. The shaman is not a
-// role but a flag on a brave. Values cross the ABI as ints.
-enum class Role : std::int32_t {
-  // Gathers, builds a village's population, goes into huts. Does not fight.
-  kBrave = 0,
-  // Fights hand to hand. Does not chop or go into huts but a guard tower.
-  kWarrior = 1,
-  // Talks enemy braves and warriors round to its own tribe. Does not strike.
-  kPreacher = 2,
-  // Fights from a distance: a bolt, then a rest. Can man a guard tower.
-  kFirewarrior = 3,
-};
-constexpr std::int32_t kRoleCount = 4;
-static_assert(kRoleCount <= 8, "roles ride in three bits of the instance flags");
-
-// What a role changes, and nothing else: how fast it walks, how it fights and
-// how far it looks for someone to fight.
-struct RoleStats {
-  // Multiplies the set's walking speed.
-  double speed;
-  // Health taken per second from one enemy in reach, hand to hand. Zero: does
-  // not strike.
-  double damage_per_second;
-  // Centre to centre, in world units along the ground: how close it must be
-  // to strike, to shoot or to preach.
-  double reach;
-  // How far an idle one looks for an enemy to take on, and chases it.
-  // Zero: never seeks anyone out (a brave, the shaman).
-  double aggro;
-  // A shot: health one bolt takes, and the seconds before the next. Zero
-  // damage: no ranged attack.
-  double shot_damage;
-  double shot_seconds;
-  // Seconds of uninterrupted preaching that turn someone. Zero: does not
-  // preach.
-  double convert_seconds;
-};
+// Role, RoleStats and kRoleStats — what a follower is for and what that
+// changes — are rows of content/catalog.json, generated into catalog.gen.hpp.
 
 // Health everyone starts with, whatever the role.
 constexpr double kFollowerHealth = 100.0;
@@ -111,21 +76,6 @@ struct Damage {
   std::int32_t source_id = -1;
   DamageKind kind = DamageKind::kMelee;
   double amount = 0.0;
-};
-
-constexpr RoleStats kRoleStats[kRoleCount] = {
-    // Brave.
-    {1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
-    // Warrior: a shade quicker, five seconds to cut down a brave alone, a
-    // reach that covers anyone standing a spacing or so off, and an eye for
-    // anyone within a few strides.
-    {1.25, 20.0, 0.04, 0.14, 0.0, 0.0, 0.0},
-    // Preacher: slow, harmless, and six quiet seconds from turning a brave
-    // or a warrior who stays in earshot.
-    {0.9, 0.0, 0.07, 0.12, 0.0, 0.0, 6.0},
-    // Firewarrior: a bolt of 25 every two seconds from nearly three times a
-    // warrior's reach — less than a warrior's blows hand to hand, but first.
-    {1.1, 0.0, 0.11, 0.16, 25.0, 2.0, 0.0},
 };
 
 // The furthest any role looks or reaches: the cell size of the index the

@@ -22,18 +22,8 @@ import { hutLine } from '../src/ui/hud.ts'
 import type { InputSnapshot, PointerClick, PointerSnapshot } from '../src/input/input.ts'
 import { createSimulation, type HutSiteReport, type Simulation } from '../src/sim/simulation.ts'
 import { CANVAS_ASPECT } from '../src/viewport.ts'
-
-const failures: string[] = []
-
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ""}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
+import { nth, triple } from './lib/nth.ts'
+import { check, finish } from './lib/check.ts'
 
 // --- picking ---------------------------------------------------------------
 
@@ -204,11 +194,12 @@ site = HutSite.ok
 const build = click('left')
 const built = frame({ clicks: [build] })
 check('a click on a good site builds there, for the player, and leaves build mode',
-  placed.length === 1 && placed[0].direction === SNAPPED && placed[0].tribe === 0 &&
+  placed.length === 1 && nth(placed, 0).direction === SNAPPED && nth(placed, 0).tribe === 0 &&
   built.consumed.has(build) && !huts.building && !built.building)
-check('with a door along the ground', Math.abs(Math.hypot(...placed[0].heading) - 1) < 1e-9 &&
-  Math.abs(placed[0].heading[0] * placed[0].direction[0] + placed[0].heading[1] * placed[0].direction[1] +
-    placed[0].heading[2] * placed[0].direction[2]) < 1e-9)
+const hut = nth(placed, 0)
+check('with a door along the ground', Math.abs(Math.hypot(...hut.heading) - 1) < 1e-9 &&
+  Math.abs(hut.heading[0] * hut.direction[0] + hut.heading[1] * hut.direction[1] +
+    hut.heading[2] * hut.direction[2]) < 1e-9)
 
 frame({ pressed: new Set(['KeyB']) })
 const sculptClick = click('left', { x: 0, y: 0 }, false, ['KeyC'])
@@ -244,7 +235,7 @@ check('B from there switches to a hut', huts.buildKind === HutKind.dwelling)
 frame({ pressed: new Set(['KeyT']) })
 frame({ clicks: [click('left', { x: 0.1, y: 0 })] })
 check('a click places a training hut, for the player', placed.length === 3 &&
-  placed[2].kind === HutKind.training && placed[2].tribe === 0 && !huts.building)
+  nth(placed, 2).kind === HutKind.training && nth(placed, 2).tribe === 0 && !huts.building)
 frame({ pressed: new Set(['KeyT']) })
 frame({ pressed: new Set(['KeyT']) })
 check('T again leaves build mode', !huts.building)
@@ -281,7 +272,7 @@ await realCore()
 
 async function realCore(): Promise<void> {
   const normalize = (v: Vec3): Vec3 => {
-    const length = Math.hypot(v[0], v[1], v[2])
+    const length = Math.hypot(...triple(v))
     return [v[0] / length, v[1] / length, v[2] / length]
   }
   const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -304,7 +295,7 @@ async function realCore(): Promise<void> {
   const people = createFollowers(ground, real, { spawnCount: 4, tribe: 0, shamanTribe: 0 })
   const { graph } = ground
   const nodeDirection = (node: number): Vec3 =>
-    [graph.directions[node * 3], graph.directions[node * 3 + 1], graph.directions[node * 3 + 2]]
+    triple(graph.directions, node * 3)
 
   // A wide level pad round the village, then nobody standing on it but the
   // people this section puts there.
@@ -355,7 +346,7 @@ async function realCore(): Promise<void> {
   const hutRadius = real.hutRadius / world.radius
   check('the hut stands where the ghost was drawn', (() => {
     const data = real.hutInstances()
-    return angle([data[0], data[1], data[2]], centre) < 1e-5
+    return angle(triple(data), centre) < 1e-5
   })())
   check('the pad is no longer ground to stand on',
     real.hutSite(centre).site === HutSite.occupied &&
@@ -369,7 +360,7 @@ async function realCore(): Promise<void> {
     const start = m._core_route_points() >> 2
     const points: Vec3[] = []
     for (let i = 0; i < count; i += 1) {
-      points.push([m.HEAPF32[start + i * 3], m.HEAPF32[start + i * 3 + 1], m.HEAPF32[start + i * 3 + 2]])
+      points.push(triple(m.HEAPF32, start + i * 3))
     }
     return points
   }
@@ -430,11 +421,11 @@ async function realCore(): Promise<void> {
       real.tick(50)
       const data = real.followerInstances()
       const base = walker * real.followerInstanceFloats
-      nearest = Math.min(nearest, angle([data[base], data[base + 1], data[base + 2]], centre))
+      nearest = Math.min(nearest, angle(triple(data, base), centre))
     }
     const data = real.followerInstances()
     const base = walker * real.followerInstanceFloats
-    const end: Vec3 = [data[base], data[base + 1], data[base + 2]]
+    const end: Vec3 = triple(data, base)
     check('and walks round the hut to get there', nearest > hutRadius && nearest > extent * 0.6 && angle(end, to) < 0.05,
       `closest ${nearest.toFixed(4)}, finished ${angle(end, to).toFixed(4)} from the goal`)
     m._core_followers_clear()
@@ -452,7 +443,7 @@ async function realCore(): Promise<void> {
     real.setWood(0, real.hutCost(HutKind.dwelling, 0))
     const second = real.placeHut(site, north, 0)
     const data = real.followerInstances()
-    const at: Vec3 = [data[0], data[1], data[2]]
+    const at: Vec3 = triple(data)
     check('the hut goes up and the follower is moved off the pad',
       second === 1 && real.followerCount === 1 && angle(at, report.centre!) > report.footprint * 1.01,
       `${angle(at, report.centre!).toFixed(4)} from the centre, footprint ${report.footprint.toFixed(4)}`)
@@ -474,8 +465,8 @@ async function realCore(): Promise<void> {
   check('a full hut breeds one every ten seconds', real.followerCount === 1, `${real.followerCount} born`)
   {
     const data = real.followerInstances()
-    const born: Vec3 = [data[0], data[1], data[2]]
-    const heading: Vec3 = [real.hutInstances()[3], real.hutInstances()[4], real.hutInstances()[5]]
+    const born: Vec3 = triple(data)
+    const heading: Vec3 = triple(real.hutInstances(), 3)
     const door = along(centre, heading, extent)
     const back = along(centre, [-heading[0], -heading[1], -heading[2]], extent)
     check('out of the door, clear of the pad',
@@ -487,18 +478,14 @@ async function realCore(): Promise<void> {
   // --- sculpting under it ----------------------------------------------------
 
   {
-    const before = Math.hypot(real.hutInstances()[0], real.hutInstances()[1], real.hutInstances()[2])
+    const before = Math.hypot(...triple(real.hutInstances()))
     ground.sculpt(centre, extent * 2, world.maxHeight * 0.05)
     real.tick(50)
-    const after = Math.hypot(real.hutInstances()[0], real.hutInstances()[1], real.hutInstances()[2])
+    const after = Math.hypot(...triple(real.hutInstances()))
     check('a sculpt stroke under a standing hut lifts it with the ground', after > before + 1e-4,
       `${before.toFixed(5)} -> ${after.toFixed(5)}`)
     check('and the pad stays blocked', real.hutSite(centre).site !== HutSite.ok)
   }
 }
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} hut check(s) failed`)
-  process.exit(1)
-}
-console.log('\nall hut checks passed')
+finish('hut')

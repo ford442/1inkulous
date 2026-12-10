@@ -42,18 +42,7 @@ import {
 import { HutKind } from '../src/sim/hutSite.ts'
 import { Spell, SpellResult } from '../src/sim/spell.ts'
 import { audioLabel } from '../src/ui/hud.ts'
-
-const failures: string[] = []
-
-function check(name: string, condition: boolean, detail = ''): void {
-  if (condition) {
-    console.log(`ok  ${name}${detail ? `  — ${detail}` : ''}`)
-    return
-  }
-  const message = detail ? `${name} — ${detail}` : name
-  failures.push(message)
-  console.error(`FAIL ${message}`)
-}
+import { check, finish } from './lib/check.ts'
 
 const near = (a: number, b: number, tolerance = 1e-6) => Math.abs(a - b) <= tolerance
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -396,7 +385,7 @@ for (const id of SOUND_IDS) {
 
 {
   const h = harness()
-  const noise = createNoise(h.ctx ?? (new FakeContext() as unknown as BaseAudioContext), () => 0.75)
+  const noise = createNoise((h.ctx ?? new FakeContext()) as unknown as AudioContext, () => 0.75)
   check('the shared noise is a second of samples in range', noise.length === 8000 && noise.getChannelData(0)[0] === 0.5)
 }
 
@@ -709,8 +698,4 @@ const ofType = (events: GameEvent[], type: GameEvent['type']) => events.filter((
     /takeEvents\(\)/.test(game) && /takeSpellLandings\(\)/.test(game))
 }
 
-if (failures.length > 0) {
-  console.error(`\n${failures.length} audio check(s) failed`)
-  process.exit(1)
-}
-console.log('\nall audio checks passed')
+finish('audio')

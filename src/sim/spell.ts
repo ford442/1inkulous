@@ -1,20 +1,21 @@
 /**
- * The shaman's spells and why one will or will not go ahead. Mirrors
- * inkulous::Spell and inkulous::SpellResult in cpp/include/1inkulous/shaman.hpp.
- * Kept apart from the bridge so game code and tests can name them without
- * loading the WebAssembly module.
+ * The shaman's spells and why one will or will not go ahead. The spells are
+ * rows of content/catalog.json (generated into ./catalog.gen); SpellResult
+ * mirrors inkulous::SpellResult in cpp/include/1inkulous/shaman.hpp. Kept apart
+ * from the bridge so game code and tests can name them without loading the
+ * WebAssembly module.
  */
-export const Spell = {
-  landBridge: 0,
-  blast: 1,
-  flatten: 2,
-  swamp: 3,
-  lightning: 4,
-} as const
-export type Spell = (typeof Spell)[keyof typeof Spell]
-
-/** Every spell, in id order. */
-export const SPELLS: readonly Spell[] = [Spell.landBridge, Spell.blast, Spell.flatten, Spell.swamp, Spell.lightning]
+export {
+  SPELL_COUNT,
+  SPELL_HOTKEYS,
+  SPELL_IDS,
+  SPELL_NAMES,
+  SPELL_ROWS,
+  SPELLS,
+  Spell,
+  type SpellId,
+  type SpellRow,
+} from './catalog.gen'
 
 export const SpellResult = {
   ok: 0,

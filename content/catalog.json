@@ -1,0 +1,177 @@
+{
+  "$comment": "The single source of truth for the numbers and names that C++ and TypeScript both need. Build-time only: `npm run gen:catalog` turns it into cpp/include/1inkulous/catalog.gen.hpp and src/sim/catalog.gen.ts. Row order is the enum value, so only append: a reorder changes the ABI and the replay hash. Behaviour stays code: a spell's effect is a `case` in Shamans::apply.",
+  "spells": [
+    {
+      "id": "landBridge",
+      "name": "Land Bridge",
+      "hotkey": "KeyL",
+      "cost": 200,
+      "range": 0.3,
+      "radius": 0.09,
+      "castSeconds": 1,
+      "cooldownSeconds": 3,
+      "note": "Range: a strait, not an ocean. The strip comes out about three grid cells wide, room for followers to pass two abreast."
+    },
+    {
+      "id": "blast",
+      "name": "Blast",
+      "hotkey": "KeyX",
+      "cost": 200,
+      "range": 0.3,
+      "radius": 0.1,
+      "castSeconds": 1,
+      "cooldownSeconds": 4,
+      "note": "A hill about a cell and a half across."
+    },
+    {
+      "id": "flatten",
+      "name": "Flatten",
+      "hotkey": "KeyV",
+      "cost": 150,
+      "range": 0.3,
+      "radius": 0.16,
+      "castSeconds": 1,
+      "cooldownSeconds": 3,
+      "note": "Wide enough that the hut footprint round whichever node a click snaps to lands inside the part of the disc pulled fully level."
+    },
+    {
+      "id": "swamp",
+      "name": "Swamp",
+      "hotkey": "KeyM",
+      "cost": 250,
+      "range": 0.3,
+      "radius": 0.12,
+      "castSeconds": 1.5,
+      "cooldownSeconds": 5,
+      "note": "A bog a few cells across, wide enough that a route has to go round rather than cut across a corner of it."
+    },
+    {
+      "id": "lightning",
+      "name": "Lightning",
+      "hotkey": "KeyG",
+      "cost": 200,
+      "range": 0.3,
+      "radius": 0.04,
+      "castSeconds": 1,
+      "cooldownSeconds": 4,
+      "note": "A small target area and one warrior-strength strike."
+    }
+  ],
+  "roles": [
+    {
+      "id": "brave",
+      "name": "brave",
+      "plural": "braves",
+      "speed": 1,
+      "damagePerSecond": 0,
+      "reach": 0,
+      "aggro": 0,
+      "shotDamage": 0,
+      "shotSeconds": 0,
+      "convertSeconds": 0,
+      "note": "Gathers, builds a village's population, goes into huts. Does not fight."
+    },
+    {
+      "id": "warrior",
+      "name": "warrior",
+      "plural": "warriors",
+      "speed": 1.25,
+      "damagePerSecond": 20,
+      "reach": 0.04,
+      "aggro": 0.14,
+      "shotDamage": 0,
+      "shotSeconds": 0,
+      "convertSeconds": 0,
+      "note": "Fights hand to hand. A shade quicker, five seconds to cut down a brave alone, a reach that covers anyone standing a spacing or so off, and an eye for anyone within a few strides. Does not chop or go into huts but a guard tower."
+    },
+    {
+      "id": "preacher",
+      "name": "preacher",
+      "plural": "preachers",
+      "speed": 0.9,
+      "damagePerSecond": 0,
+      "reach": 0.07,
+      "aggro": 0.12,
+      "shotDamage": 0,
+      "shotSeconds": 0,
+      "convertSeconds": 6,
+      "note": "Talks enemy braves and warriors round to its own tribe. Slow, harmless, and six quiet seconds from turning a brave or a warrior who stays in earshot."
+    },
+    {
+      "id": "firewarrior",
+      "name": "firewarrior",
+      "plural": "firewarriors",
+      "speed": 1.1,
+      "damagePerSecond": 0,
+      "reach": 0.11,
+      "aggro": 0.16,
+      "shotDamage": 25,
+      "shotSeconds": 2,
+      "convertSeconds": 0,
+      "note": "Fights from a distance: a bolt, then a rest. A bolt of 25 every two seconds from nearly three times a warrior's reach, less than a warrior's blows hand to hand, but first. Can man a guard tower."
+    }
+  ],
+  "hutKinds": [
+    {
+      "id": "dwelling",
+      "text": "hut",
+      "capacity": 3,
+      "wood": 10,
+      "trains": "brave",
+      "traineeWood": 0,
+      "trainSeconds": 0,
+      "garrison": false,
+      "footprint": 0.05,
+      "note": "Houses up to three and breeds."
+    },
+    {
+      "id": "training",
+      "text": "training hut",
+      "capacity": 1,
+      "wood": 15,
+      "trains": "warrior",
+      "traineeWood": 5,
+      "trainSeconds": 8,
+      "garrison": false,
+      "footprint": 0.05,
+      "note": "Turns one brave and some wood into a warrior."
+    },
+    {
+      "id": "temple",
+      "text": "temple",
+      "capacity": 1,
+      "wood": 20,
+      "trains": "preacher",
+      "traineeWood": 8,
+      "trainSeconds": 10,
+      "garrison": false,
+      "footprint": 0.05,
+      "note": "Dearer, and slower to make a preacher."
+    },
+    {
+      "id": "fireHut",
+      "text": "fire hut",
+      "capacity": 1,
+      "wood": 20,
+      "trains": "firewarrior",
+      "traineeWood": 10,
+      "trainSeconds": 10,
+      "garrison": false,
+      "footprint": 0.05,
+      "note": "Turns one brave and some wood into a firewarrior."
+    },
+    {
+      "id": "tower",
+      "text": "guard tower",
+      "capacity": 1,
+      "wood": 15,
+      "trains": "brave",
+      "traineeWood": 0,
+      "trainSeconds": 0,
+      "garrison": true,
+      "footprint": 0.05,
+      "note": "Holds one warrior or firewarrior, who shoots from it."
+    }
+  ],
+  "personalities": ["steady", "gentle", "builder", "raider", "warlord"]
+}

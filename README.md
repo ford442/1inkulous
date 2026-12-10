@@ -74,6 +74,7 @@ CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
 | `npm test` | Every `test:*` script below, one after another, with a summary. This is what CI runs |
 | `npm run test:lint` | ESLint (typescript-eslint, flat config) over `src/` and `scripts/` |
 | `npm run gen:abi` | Regenerates `src/wasm/core-abi.d.ts` from `core_abi.h` |
+| `npm run gen:catalog` | Regenerates `cpp/include/1inkulous/catalog.gen.hpp` and `src/sim/catalog.gen.ts` from `content/catalog.json` |
 | `npm run test:types` | `tsc` over `src/` and every `scripts/**/*.ts` with the project's strict options (`tsconfig.scripts.json`): a test script that reads `array[i]` unchecked, or drifts from a type it uses, is a compile error. Tests read indexed data through `nth`/`triple` in `scripts/lib/nth.ts`, which throw instead of yielding `undefined`; they share `check`/`finish` from `scripts/lib/check.ts` |
 | `npm run test:abi` | `core-abi.d.ts` is what `core_abi.h` produces now, and `core_abi.cpp` exports exactly what the header declares; needs no build |
 | `npm run test:core` | Headless checks of the core in Node (no browser needed) |
@@ -115,6 +116,30 @@ schema size their buffers from the headers. Edit the header, run `gen:abi`,
 commit both: `npm run test:abi` fails when either generated file is stale, when
 a declaration `core_abi.cpp` does not export (or an export it does not declare),
 and when one of those ceilings is copied by hand again.
+
+### The catalog: spells, roles and hut kinds
+
+The rows that both the core and the TypeScript need live once, in
+`content/catalog.json`: each spell (id, hotkey, display name, cost, range,
+radius, cast and cooldown seconds), each role (speed, damage, reach, aggro,
+shot, conversion) and each hut kind (capacity, wood, what it trains, train
+seconds, garrison, footprint), plus the AI personality names the scenario schema
+accepts. `npm run gen:catalog` turns it into `cpp/include/1inkulous/catalog.gen.hpp`
+(the `enum class` values, counts and `constexpr` tables) and
+`src/sim/catalog.gen.ts` (the const objects and types, counts, names and hotkeys,
+which `spell.ts`, `role.ts`, `hutSite.ts`, the HUD's spell slots and the scenario
+schema read). `npm run test:abi` fails when either is stale or when anything
+declares the enums or tables again. Row order is the enum value, which crosses
+the ABI and enters the state hash: only append.
+
+Behaviour stays code. A spell's effect is a `case` in `Shamans::judge` and
+`Shamans::apply`; both switch over an `enum class` with no `default:`, and the
+core builds with `-Wall -Werror`, so a catalog row with no `case` does not
+compile. `burstsForLanding` (`src/engine/particles.ts`) has the same guard
+against the generated TypeScript. A new spell is therefore the catalog row, its
+`case`s, its look and its test; the HUD slot, hotkey, scenario key and the ABI's
+count follow. It also moves the replay, since a spell adds cooldown and unlock
+state to the hash: re-record `scripts/replays/opening.replay.json.gz` for it.
 
 The Emscripten glue targets `web,worker,node` — the Node environment is what lets
 `npm run test:core` run in CI. That is why a production build prints one

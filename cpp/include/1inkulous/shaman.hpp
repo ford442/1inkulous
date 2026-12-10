@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "1inkulous/catalog.gen.hpp"
 #include "1inkulous/followers.hpp"
 #include "1inkulous/huts.hpp"
 #include "1inkulous/nav.hpp"
@@ -52,49 +53,13 @@ constexpr double kManaPerPersonSecond = 1.0;
 // Mana stops piling up here.
 constexpr double kMaxMana = 1000.0;
 
-// Values cross the ABI as ints.
-enum class Spell : std::int32_t {
-  kLandBridge = 0,
-  kBlast = 1,
-  kFlatten = 2,
-  kSwamp = 3,
-  kLightning = 4,
-};
-constexpr std::int32_t kSpellCount = 5;
+// Spell, SpellRules and kSpellRules — which spells there are, the values they
+// cross the ABI as, and their numbers — are rows of content/catalog.json,
+// generated into catalog.gen.hpp. What each one does is a `case` in
+// Shamans::apply and Shamans::judge: both switch on the enum with no
+// `default:`, so a catalog row without its cases does not compile.
 
 inline bool valid_spell(std::int32_t spell) { return spell >= 0 && spell < kSpellCount; }
-
-// What every spell has, whatever it does. Lengths are world units along the
-// surface.
-struct SpellRules {
-  // Mana, spent when the cast completes.
-  double cost;
-  // Furthest the target may be from the shaman — for a bridge, both ends —
-  // when the cast starts and for as long as it lasts.
-  double range;
-  // Radius of the disc it writes; for a bridge, of each stamp along it.
-  double radius;
-  // How long she stands casting before it lands.
-  double cast_seconds;
-  // How long after it lands before the tribe may cast it again.
-  double cooldown_seconds;
-};
-
-constexpr SpellRules kSpellRules[kSpellCount] = {
-    // Land Bridge. Range: a strait, not an ocean. The strip comes out about
-    // three grid cells wide, room for followers to pass two abreast.
-    {200.0, 0.3, 0.09, 1.0, 3.0},
-    // Blast: a hill about a cell and a half across.
-    {200.0, 0.3, 0.1, 1.0, 4.0},
-    // Flatten: wide enough that the hut footprint round whichever node a
-    // click snaps to lands inside the part of the disc pulled fully level.
-    {150.0, 0.3, 0.16, 1.0, 3.0},
-    // Swamp: a bog a few cells across, wide enough that a route has to go
-    // round rather than cut across a corner of it.
-    {250.0, 0.3, 0.12, 1.5, 5.0},
-    // Lightning: a small target area and one warrior-strength strike.
-    {200.0, 0.3, 0.04, 1.0, 4.0},
-};
 
 inline const SpellRules& spell_rules(Spell spell) {
   const auto index = static_cast<std::int32_t>(spell);

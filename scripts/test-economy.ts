@@ -21,8 +21,8 @@ import { createShaman } from '../src/game/shaman.ts'
 import { createTerrain, MAX_WALKABLE_SLOPE } from '../src/game/terrain.ts'
 import { createTrees, treeIdUnderRay } from '../src/game/trees.ts'
 import type { InputSnapshot, PointerClick, PointerSnapshot } from '../src/input/input.ts'
-import { HutKind, HutSite } from '../src/sim/hutSite.ts'
-import { Role, roleOfFlags } from '../src/sim/role.ts'
+import { HUT_KIND_COUNT, HUT_KIND_ROWS, HUT_KINDS, HutKind, HutSite } from '../src/sim/hutSite.ts'
+import { Role, ROLE_COUNT, ROLE_ROWS, ROLES, roleOfFlags } from '../src/sim/role.ts'
 import { createSimulation, type Simulation } from '../src/sim/simulation.ts'
 import { followerLine, hutLine, shamanLine, treeLine } from '../src/ui/hud.ts'
 import { CANVAS_ASPECT } from '../src/viewport.ts'
@@ -123,6 +123,21 @@ const tickSeconds = (sim: Simulation, seconds: number) => {
   const { east, north } = frameAt(home)
   const west: Vec3 = [-east[0], -east[1], -east[2]]
   const south: Vec3 = [-north[0], -north[1], -north[2]]
+
+  // --- the catalog -----------------------------------------------------------
+
+  // The core's tables and the generated TypeScript both come from
+  // content/catalog.json; these say the running build used the same file.
+  check('core: its hut kinds are the catalog rows', HUT_KINDS.length === HUT_KIND_COUNT && HUT_KINDS.every((kind) => {
+    const row = HUT_KIND_ROWS[kind]
+    return nth(core.hutCapacities, kind) === row.capacity && nth(core.traineeCosts, kind) === row.traineeWood &&
+      core.module._core_hut_kind_capacity(kind) === row.capacity &&
+      core.module._core_hut_train_seconds(kind) === (row.trains === 'brave' ? 0 : row.trainSeconds)
+  }), HUT_KINDS.map((kind) => HUT_KIND_ROWS[kind].id).join(', '))
+  check('core: its roles are the catalog rows', ROLES.length === ROLE_COUNT && ROLES.every((role) => {
+    const row = ROLE_ROWS[role]
+    return core.module._core_role_reach(role) === row.reach && core.module._core_role_aggro(role) === row.aggro
+  }), ROLES.map((role) => ROLE_ROWS[role].id).join(', '))
 
   // --- trees -----------------------------------------------------------------
 

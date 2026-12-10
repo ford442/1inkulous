@@ -1,7 +1,7 @@
 import type { Vec3 } from '../engine/math'
 import { screenRay, type RayCamera } from '../engine/picking'
 import type { DragRect, InputSnapshot, PointerClick } from '../input/input'
-import { Spell, SPELLS, SpellResult } from '../sim/spell'
+import { Spell, SPELL_HOTKEYS, SPELL_NAMES, SPELLS, SpellResult } from '../sim/spell'
 import { settle, type SimulationClient, type SpellCast } from '../sim/simulation'
 import type { Planet } from './planet'
 import { isSculptModifierHeld, isSculptModifierIn } from './sculpt'
@@ -28,26 +28,9 @@ export const PLAYER_TRIBE = 0
 const NOTICE_MS = 2500
 
 const FIND_KEYS = ['KeyF']
-/**
- * One key per spell. Clear of the brush (C), huts (B, T), the shaman (F), the
- * camera (WASD, arrows, Q, E, digits, Home) and the brush's [ and ].
- */
-export const SPELL_KEYS: Readonly<Record<Spell, string>> = {
-  [Spell.landBridge]: 'KeyL',
-  [Spell.blast]: 'KeyX',
-  [Spell.flatten]: 'KeyV',
-  [Spell.swamp]: 'KeyM',
-  [Spell.lightning]: 'KeyG',
-}
+/** One key per spell: a column of content/catalog.json, so a new row gets its key there. */
+export { SPELL_HOTKEYS as SPELL_KEYS, SPELL_NAMES }
 const CANCEL_KEYS = ['Escape', 'KeyB', 'KeyT']
-
-export const SPELL_NAMES: Readonly<Record<Spell, string>> = {
-  [Spell.landBridge]: 'Land Bridge',
-  [Spell.blast]: 'Blast',
-  [Spell.flatten]: 'Flatten',
-  [Spell.swamp]: 'Swamp',
-  [Spell.lightning]: 'Lightning',
-}
 
 /** The key's letter, for the HUD: 'KeyX' -> 'X'. */
 export const keyLabel = (code: string) => code.replace(/^Key/, '')
@@ -185,7 +168,7 @@ export function createShaman(planet: Planet, simulation: SimulationClient): Sham
     }) ?? true
   const spells: SpellSlot[] = SPELLS.map((spell) => ({
     spell,
-    key: keyLabel(SPELL_KEYS[spell]),
+    key: keyLabel(SPELL_HOTKEYS[spell]),
     name: SPELL_NAMES[spell],
     cost: simulation.spellRules[spell]!.cost,
     get cooldown() {
@@ -273,7 +256,7 @@ export function createShaman(planet: Planet, simulation: SimulationClient): Sham
       // A spell's key aims it; again puts it away; another spell's key
       // switches to that one.
       for (const spell of SPELLS) {
-        if (!input.pressed.has(SPELL_KEYS[spell])) {
+        if (!input.pressed.has(SPELL_HOTKEYS[spell])) {
           continue
         }
         if (simulation.shamanId(tribe) < 0) {

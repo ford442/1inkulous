@@ -405,11 +405,83 @@ bool NavGrid::passable_run(std::int32_t from, std::int32_t to, double run) const
   return run <= 0.0 ? true : climb <= max_slope_ * run;
 }
 
-std::int32_t NavGrid::nearest_linear(double nx, double ny, double nz, bool walkable_only) const {
+bool NavGrid::open_water(std::int32_t node) const {
+  if (dry(node)) {
+    return false;
+  }
+  for (std::int32_t link = neighbor_offsets_[idx(node)]; link < neighbor_offsets_[idx(node + 1)];
+       ++link) {
+    if (dry(neighbors_[idx(link)])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool NavGrid::sailable(std::int32_t node) const {
+  if (dry(node)) {
+    return false;
+  }
+  if (open_water(node)) {
+    return true;
+  }
+  // The shallow margin: one link off open water, so a boat can come alongside.
+  for (std::int32_t link = neighbor_offsets_[idx(node)]; link < neighbor_offsets_[idx(node + 1)];
+       ++link) {
+    if (open_water(neighbors_[idx(link)])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool NavGrid::dockside(std::int32_t node) const {
+  if (!walkable(node)) {
+    return false;
+  }
+  for (std::int32_t link = neighbor_offsets_[idx(node)]; link < neighbor_offsets_[idx(node + 1)];
+       ++link) {
+    if (sailable(neighbors_[idx(link)])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool NavGrid::sea_steppable(std::int32_t from, std::int32_t link) const {
+  const std::int32_t to = neighbors_[idx(link)];
+  if (!sailable(from) || !sailable(to)) {
+    return false;
+  }
+  const std::int32_t c = link_corners_[static_cast<std::size_t>(link) * 2];
+  if (c < 0) {
+    return true;
+  }
+  // A diagonal passes as close to the quad's other corners as to its own
+  // ends: a boat taking it must not scrape a headland on either.
+  const std::int32_t d = link_corners_[static_cast<std::size_t>(link) * 2 + 1];
+  return wet(c) && wet(d);
+}
+
+bool NavGrid::accepts(std::int32_t node, NodeFilter filter) const {
+  switch (filter) {
+    case NodeFilter::kAny:
+      return true;
+    case NodeFilter::kWalkable:
+      return walkable(node);
+    case NodeFilter::kSailable:
+      return sailable(node);
+    case NodeFilter::kDockside:
+      return dockside(node);
+  }
+  return false;
+}
+
+std::int32_t NavGrid::nearest_linear(double nx, double ny, double nz, NodeFilter filter) const {
   std::int32_t best = -1;
   double best_dot = -2.0;
   for (std::int32_t node = 0; node < node_count_; ++node) {
-    if (walkable_only && !walkable(node)) {
+    if (filter != NodeFilter::kAny && !accepts(node, filter)) {
       continue;
     }
     const float* d = direction(node);
@@ -424,7 +496,7 @@ std::int32_t NavGrid::nearest_linear(double nx, double ny, double nz, bool walka
   return best;
 }
 
-std::int32_t NavGrid::nearest_impl(double x, double y, double z, bool walkable_only) const {
+std::int32_t NavGrid::nearest_impl(double x, double y, double z, NodeFilter filter) const {
   const double length = std::sqrt(x * x + y * y + z * z);
   if (node_count_ == 0 || !(length > 0.0)) {
     return -1;
@@ -434,7 +506,7 @@ std::int32_t NavGrid::nearest_impl(double x, double y, double z, bool walkable_o
   const double ny = y / length;
   const double nz = z / length;
   if (!spatial_ready_) {
-    return nearest_linear(nx, ny, nz, walkable_only);
+    return nearest_linear(nx, ny, nz, filter);
   }
   const int qx = quantize_axis(nx);
   const int qy = quantize_axis(ny);
@@ -443,7 +515,7 @@ std::int32_t NavGrid::nearest_impl(double x, double y, double z, bool walkable_o
   std::int32_t best = -1;
   double best_dot = -2.0;
   const auto consider = [&](std::int32_t node) {
-    if (walkable_only && !walkable(node)) {
+    if (filter != NodeFilter::kAny && !accepts(node, filter)) {
       return;
     }
     const float* d = direction(node);
@@ -494,15 +566,23 @@ std::int32_t NavGrid::nearest_impl(double x, double y, double z, bool walkable_o
     }
   }
 
-  return nearest_linear(nx, ny, nz, walkable_only);
+  return nearest_linear(nx, ny, nz, filter);
 }
 
 std::int32_t NavGrid::nearest_node(double x, double y, double z) const {
-  return nearest_impl(x, y, z, false);
+  return nearest_impl(x, y, z, NodeFilter::kAny);
 }
 
 std::int32_t NavGrid::nearest_walkable_node(double x, double y, double z) const {
-  return nearest_impl(x, y, z, true);
+  return nearest_impl(x, y, z, NodeFilter::kWalkable);
+}
+
+std::int32_t NavGrid::nearest_sailable_node(double x, double y, double z) const {
+  return nearest_impl(x, y, z, NodeFilter::kSailable);
+}
+
+std::int32_t NavGrid::nearest_dockside_node(double x, double y, double z) const {
+  return nearest_impl(x, y, z, NodeFilter::kDockside);
 }
 
 std::int32_t NavGrid::locate(const double dir[3], std::int32_t hint) const {
@@ -721,6 +801,99 @@ bool NavGrid::footing_sampled(const double dir[3], double support, SurfacePoint&
     }
   }
   return false;
+}
+
+bool NavGrid::afloat_sampled(const SurfacePoint& point, double support) const {
+  if (!point.on_mesh) {
+    return false;
+  }
+  bool any_sailable = false;
+  for (int i = 0; i < 3; ++i) {
+    if (point.nodes[i] < 0 || !(point.weights[i] > support)) {
+      continue;
+    }
+    if (dry(point.nodes[i])) {
+      return false;
+    }
+    any_sailable = any_sailable || sailable(point.nodes[i]);
+  }
+  return any_sailable;
+}
+
+bool NavGrid::afloat(const double dir[3],
+                     std::int32_t node,
+                     double support,
+                     SurfacePoint& out) const {
+  sample(dir, node, out);
+  if (afloat_sampled(out, support)) {
+    return true;
+  }
+  // Either split of the quad, as footing() reads it.
+  SurfacePoint other;
+  for (int corner = 1; corner < 3; ++corner) {
+    const std::int32_t neighbor = out.nodes[corner];
+    if (neighbor < 0) {
+      continue;
+    }
+    sample(dir, neighbor, other);
+    if (afloat_sampled(other, support)) {
+      out = other;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool NavGrid::clear_line(const double from[3],
+                         std::int32_t from_node,
+                         const double to[3],
+                         NavLayer layer) const {
+  if (layer == NavLayer::kLand) {
+    return clear_line(from, from_node, to);
+  }
+  if (!committed_) {
+    return false;
+  }
+  double a[3];
+  double b[3];
+  if (!normalized(from, a) || !normalized(to, b)) {
+    return false;
+  }
+  const double angle = unit_angle(a, b);
+  if (angle > 3.0) {
+    return false;
+  }
+  const double along = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  double tangent[3] = {b[0] - a[0] * along, b[1] - a[1] * along, b[2] - a[2] * along};
+  if (!normalized(tangent, tangent)) {
+    tangent[0] = 0.0;
+    tangent[1] = 0.0;
+    tangent[2] = 0.0;
+  }
+  const int steps = std::max(1, static_cast<int>(std::ceil(angle / line_step_)));
+  const double turn_cos = std::cos(angle / steps);
+  const double turn_sin = std::sin(angle / steps);
+  double p[3] = {a[0], a[1], a[2]};
+  std::int32_t node = from_node;
+  SurfacePoint point;
+  for (int i = 1; i <= steps; ++i) {
+    if (i == steps) {
+      p[0] = b[0];
+      p[1] = b[1];
+      p[2] = b[2];
+    } else {
+      for (int axis = 0; axis < 3; ++axis) {
+        const double point_axis = p[axis];
+        p[axis] = point_axis * turn_cos + tangent[axis] * turn_sin;
+        tangent[axis] = tangent[axis] * turn_cos - point_axis * turn_sin;
+      }
+    }
+    node = locate(p, node);
+    if (node < 0 || !afloat(p, node, kRouteSupport, point)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 bool NavGrid::clear_line(const double from[3], std::int32_t from_node, const double to[3]) const {

@@ -35,6 +35,7 @@ add_executable(core_tests
   test_followers.cpp
   test_huts.cpp
   test_nav.cpp
+  test_sea.cpp
   test_shaman.cpp
   test_terrain.cpp
   test_worlds.cpp

@@ -17,9 +17,9 @@ namespace {
 #define INKULOUS_STRINGIFY_(x) #x
 #define INKULOUS_STRINGIFY(x) INKULOUS_STRINGIFY_(x)
 constexpr const char* kVersionText =
-    INKULOUS_STRINGIFY(0) "." INKULOUS_STRINGIFY(13) "." INKULOUS_STRINGIFY(0);
+    INKULOUS_STRINGIFY(0) "." INKULOUS_STRINGIFY(14) "." INKULOUS_STRINGIFY(0);
 
-static_assert(kVersionMajor == 0 && kVersionMinor == 13 && kVersionPatch == 0,
+static_assert(kVersionMajor == 0 && kVersionMinor == 14 && kVersionPatch == 0,
               "kVersionText must be kept in step with the version constants");
 
 }  // namespace
@@ -33,9 +33,13 @@ Simulation::Simulation(double step_ms) : step_ms_(step_ms > 0.0 ? step_ms : kDef
   followers_.set_grid(&nav_);
   followers_.set_events(&events_);
   huts_.attach(&nav_, &followers_, &stores_);
+  huts_.set_boats(&boats_);
+  boats_.attach(&nav_, &followers_);
   trees_.attach(&nav_, &followers_, &stores_);
   shamans_.attach(&nav_, &terrain_, &followers_, &huts_);
+  shamans_.set_boats(&boats_);
   ai_.attach(&nav_, &followers_, &huts_, &trees_, &shamans_, &stores_);
+  ai_.set_boats(&boats_);
   checkpoints_.reserve(static_cast<std::size_t>(kMaxCheckpoints));
 }
 
@@ -67,6 +71,7 @@ std::int32_t Simulation::advance(double delta_ms) {
   if (steps > 0) {
     followers_.refresh_instances();
     huts_.refresh_instances();
+    boats_.refresh_instances();
     trees_.refresh_instances();
   }
 
@@ -81,6 +86,7 @@ std::int32_t Simulation::run_steps(std::int32_t count) {
   if (steps > 0) {
     followers_.refresh_instances();
     huts_.refresh_instances();
+    boats_.refresh_instances();
     trees_.refresh_instances();
   }
   return steps;
@@ -93,10 +99,14 @@ void Simulation::step_once() {
   // Before anyone moves: the pose each follower is drawn from towards the one
   // this step leaves.
   followers_.mark_step();
+  boats_.mark_step();
   followers_.step(dt_seconds);
   // After the followers have moved, so someone who reached a door this step
   // goes in on it.
   huts_.step(dt_seconds);
+  // After huts, so a boat a yard has just launched is in the water this step;
+  // and after the followers, so someone who reached a boat boards on it.
+  boats_.step(dt_seconds);
   // After huts, so a tree a hut has just been raised over is cleared before
   // anyone chops at it.
   trees_.step(dt_seconds);
@@ -117,6 +127,7 @@ void Simulation::clear_world() {
   events_.clear();
   // Huts first: they give their footprints back to the grid.
   huts_.clear();
+  boats_.clear();
   trees_.clear();
   followers_.clear();
   shamans_.clear();

@@ -29,6 +29,7 @@
     "test:shaders": "node scripts/check-webgpu.mjs --shaders-only",
     "test:select": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-rubber-band.ts",
     "test:huts": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-huts.ts",
+    "test:boats": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-boats.ts",
     "test:shaman": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-shaman.ts",
     "test:terrain": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-terrain.ts",
     "test:economy": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-economy.ts",

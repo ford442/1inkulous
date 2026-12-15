@@ -15,6 +15,9 @@ export const AiAction = {
   garrison: 9,
   defend: 10,
   preach: 11,
+  launch: 12,
+  board: 13,
+  sail: 14,
 } as const
 export type AiAction = (typeof AiAction)[keyof typeof AiAction]
 
@@ -32,6 +35,9 @@ export const AI_ACTION_TEXT: Readonly<Record<AiAction, string>> = {
   [AiAction.garrison]: 'manning a tower',
   [AiAction.defend]: 'defending the village',
   [AiAction.preach]: 'sending preachers',
+  [AiAction.launch]: 'building a boat',
+  [AiAction.board]: 'boarding a boat',
+  [AiAction.sail]: 'sailing',
 }
 
 /**
@@ -62,6 +68,8 @@ export type AiWeights = {
   readonly escort: number
   /** Whether the idle fighters at home go after enemies in the village. */
   readonly defend: boolean
+  /** Whether it builds a boat yard and ferries a party across a sea no bridge spans. */
+  readonly ferry: boolean
 }
 
 /** The core's own defaults. */
@@ -79,4 +87,5 @@ export const DEFAULT_AI_WEIGHTS: AiWeights = {
   towers: 0,
   escort: 2,
   defend: false,
+  ferry: true,
 }

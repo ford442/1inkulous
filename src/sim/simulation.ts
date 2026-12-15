@@ -4,6 +4,7 @@ import { HUT_KINDS, HutKind, type HutSite } from './hutSite'
 import type { Spell, SpellResult } from './spell'
 import type { Role } from './role'
 import type { AiAction, AiWeights } from './ai'
+import type { BoatState, Passage } from './boat'
 import { decodeStepEvents, EVENT_FLOATS } from './protocol'
 
 /**
@@ -38,6 +39,7 @@ export { HUT_KIND_TEXT, HUT_KINDS, HutKind, HutSite } from './hutSite'
 export { Spell, SpellResult, SPELLS, SPELL_NEVER } from './spell'
 export { Role } from './role'
 export { AiAction } from './ai'
+export { BoatState, Passage } from './boat'
 
 /**
  * What the core's world generator takes (inkulous::WorldGenParams in
@@ -140,6 +142,10 @@ export type SimEventType =
   | 'warriorTrained'
   | 'converted'
   | 'bolt'
+  | 'boatLaunched'
+  | 'boatSailed'
+  | 'boatLanded'
+  | 'boatSunk'
 
 /** An event in the latest completed simulation step. Direction is a unit vector. */
 export type SimEvent = {
@@ -386,6 +392,46 @@ export type Simulation = {
   readonly woodPerTree: number
   readonly chopSeconds: number
 
+  /**
+   * Puts a boat of `tribe` on the sailable water nearest a direction. Its id,
+   * or -1. For tests, scenarios and the editor; a boat yard is the way in play.
+   */
+  spawnBoat: (direction: Vec3, tribe: number) => number
+  readonly boatCount: number
+  /**
+   * Live view of the boat instance buffer, `boatInstanceFloats` per boat (see
+   * BOAT_INSTANCE in ./boat), drawn between two poses like followers.
+   */
+  boatInstances: () => Float32Array
+  readonly boatInstanceFloats: number
+  /** -1 for a bad id. */
+  boatTribe: (id: number) => number
+  boatState: (id: number) => BoatState | -1
+  boatPassengers: (id: number) => number
+  /** The dock node a boat lies alongside, or -1 when nobody can board it. */
+  boatDock: (id: number) => number
+  boatHealth: (id: number) => number
+  /** For tests and scenarios; a boat set to 0 sinks with all hands next step. */
+  setBoatHealth: (id: number, health: number) => void
+  /** Sends the selected followers of a boat's tribe aboard it, as many as fit. Returns how many went. */
+  orderBoardBoat: (id: number) => number
+  /**
+   * Sends a boat across the sea to a point, or, when the point is on land, to
+   * the coast nearest it to put its passengers ashore. False if it cannot go.
+   */
+  orderSailBoat: (id: number, target: Vec3) => boolean
+  /** The boat a follower is boarding or has just left, or -1; and which. */
+  followerBoat: (id: number) => number
+  followerPassage: (id: number) => Passage | -1
+  /** People a boat carries, its health new, a yard's wood and seconds for one, its speed. */
+  readonly boatCapacity: number
+  readonly boatMaxHealth: number
+  readonly boatCost: number
+  readonly boatBuildSeconds: number
+  readonly boatSpeed: number
+  /** How close a dock must lie for boarding and landing, in world units. */
+  readonly dockReach: number
+
   /** Spawns a tribe's shaman. Returns her follower id, or -1 if refused. */
   spawnShaman: (direction: Vec3, tribe: number) => number
   /** A tribe's shaman's follower id, or -1. Ids shift; look it up each time. */
@@ -495,6 +541,9 @@ type DeferredOp =
   | 'spawnTrees'
   | 'orderChop'
   | 'plantTree'
+  | 'spawnBoat'
+  | 'orderBoardBoat'
+  | 'orderSailBoat'
   | 'spawnShaman'
   | 'setReincarnationSteps'
   | 'castSpell'
@@ -557,6 +606,7 @@ export async function createSimulation(
   const instanceFloats = module._core_follower_instance_floats()
   const hutInstanceFloats = module._core_hut_instance_floats()
   const treeInstanceFloats = module._core_tree_instance_floats()
+  const boatInstanceFloats = module._core_boat_instance_floats()
   // Sizes the heights view; the pointer itself is re-read per call.
   let navNodeCount = 0
 
@@ -788,6 +838,72 @@ export async function createSimulation(
     },
 
     followerMaxHealth: module._core_follower_max_health(),
+
+    followerBoat(id: number) {
+      return module._core_follower_boat(id)
+    },
+
+    followerPassage(id: number) {
+      return module._core_follower_passage(id) as Passage | -1
+    },
+
+    spawnBoat(direction: Vec3, tribe: number) {
+      return module._core_boat_spawn(direction[0], direction[1], direction[2], tribe)
+    },
+
+    get boatCount() {
+      return module._core_boat_count()
+    },
+
+    boatInstances() {
+      const count = module._core_boat_count()
+      if (count === 0) {
+        return new Float32Array(0)
+      }
+      const start = module._core_boat_instances() >> 2
+      return module.HEAPF32.subarray(start, start + count * boatInstanceFloats)
+    },
+
+    boatInstanceFloats,
+
+    boatTribe(id: number) {
+      return module._core_boat_tribe(id)
+    },
+
+    boatState(id: number) {
+      return module._core_boat_state(id) as BoatState | -1
+    },
+
+    boatPassengers(id: number) {
+      return module._core_boat_passengers(id)
+    },
+
+    boatDock(id: number) {
+      return module._core_boat_dock(id)
+    },
+
+    boatHealth(id: number) {
+      return module._core_boat_health(id)
+    },
+
+    setBoatHealth(id: number, health: number) {
+      module._core_boat_set_health(id, health)
+    },
+
+    orderBoardBoat(id: number) {
+      return module._core_boat_order_board(id)
+    },
+
+    orderSailBoat(id: number, target: Vec3) {
+      return module._core_boat_order_sail(id, target[0], target[1], target[2]) === 1
+    },
+
+    boatCapacity: module._core_boat_capacity(),
+    boatMaxHealth: module._core_boat_max_health(),
+    boatCost: module._core_boat_cost(),
+    boatBuildSeconds: module._core_boat_build_seconds(),
+    boatSpeed: module._core_boat_speed(),
+    dockReach: module._core_boat_dock_reach(),
 
     followerTree(id: number) {
       return module._core_follower_tree(id)
@@ -1108,6 +1224,7 @@ export async function createSimulation(
           weights.towers,
           weights.escort,
           weights.defend ? 1 : 0,
+          weights.ferry ? 1 : 0,
         ) === 1
       )
     },
@@ -1128,6 +1245,7 @@ export async function createSimulation(
         towers: field(10),
         escort: field(11),
         defend: field(12) !== 0,
+        ferry: field(13) !== 0,
       }
     },
   }

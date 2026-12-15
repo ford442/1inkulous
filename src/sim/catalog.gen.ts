@@ -2,7 +2,7 @@
 // change the catalog and run `npm run gen:catalog`. `npm run test:abi` fails when
 // this file is not what the catalog produces.
 //
-// The ids, counts, display names and hotkeys of the spells, roles and hut kinds,
+// The ids, counts, display names and hotkeys of the spells, roles, hut kinds and vehicles,
 // and the numbers the core was built with (the core reports the same ones through
 // the ABI; the tests compare them). src/sim/spell.ts, role.ts and hutSite.ts
 // re-export from here and add what is not data.
@@ -117,14 +117,15 @@ export const HutKind = {
   temple: 2,
   fireHut: 3,
   tower: 4,
+  boatYard: 5,
 } as const
 export type HutKind = (typeof HutKind)[keyof typeof HutKind]
 /** The catalog's name for each one, in id order: the keys of `HutKind`. */
-export const HUT_KIND_IDS = ['dwelling', 'training', 'temple', 'fireHut', 'tower'] as const
+export const HUT_KIND_IDS = ['dwelling', 'training', 'temple', 'fireHut', 'tower', 'boatYard'] as const
 export type HutKindId = (typeof HUT_KIND_IDS)[number]
 /** Every one, in id order. */
-export const HUT_KINDS: readonly HutKind[] = [HutKind.dwelling, HutKind.training, HutKind.temple, HutKind.fireHut, HutKind.tower]
-export const HUT_KIND_COUNT = 5
+export const HUT_KINDS: readonly HutKind[] = [HutKind.dwelling, HutKind.training, HutKind.temple, HutKind.fireHut, HutKind.tower, HutKind.boatYard]
+export const HUT_KIND_COUNT = 6
 
 /** What the HUD calls each kind. */
 export const HUT_KIND_TEXT: Readonly<Record<HutKind, string>> = {
@@ -133,6 +134,7 @@ export const HUT_KIND_TEXT: Readonly<Record<HutKind, string>> = {
   [HutKind.temple]: 'temple',
   [HutKind.fireHut]: 'fire hut',
   [HutKind.tower]: 'guard tower',
+  [HutKind.boatYard]: 'boat yard',
 }
 
 export type HutKindRow = {
@@ -144,15 +146,44 @@ export type HutKindRow = {
   readonly traineeWood: number
   readonly trainSeconds: number
   readonly garrison: boolean
+  readonly launches: boolean
   readonly footprint: number
 }
 /** Every hut kind's row in the catalog. */
 export const HUT_KIND_ROWS: Readonly<Record<HutKind, HutKindRow>> = {
-  [HutKind.dwelling]: { id: 'dwelling', text: 'hut', capacity: 3, wood: 10, trains: 'brave', traineeWood: 0, trainSeconds: 0, garrison: false, footprint: 0.05 },
-  [HutKind.training]: { id: 'training', text: 'training hut', capacity: 1, wood: 15, trains: 'warrior', traineeWood: 5, trainSeconds: 8, garrison: false, footprint: 0.05 },
-  [HutKind.temple]: { id: 'temple', text: 'temple', capacity: 1, wood: 20, trains: 'preacher', traineeWood: 8, trainSeconds: 10, garrison: false, footprint: 0.05 },
-  [HutKind.fireHut]: { id: 'fireHut', text: 'fire hut', capacity: 1, wood: 20, trains: 'firewarrior', traineeWood: 10, trainSeconds: 10, garrison: false, footprint: 0.05 },
-  [HutKind.tower]: { id: 'tower', text: 'guard tower', capacity: 1, wood: 15, trains: 'brave', traineeWood: 0, trainSeconds: 0, garrison: true, footprint: 0.05 },
+  [HutKind.dwelling]: { id: 'dwelling', text: 'hut', capacity: 3, wood: 10, trains: 'brave', traineeWood: 0, trainSeconds: 0, garrison: false, launches: false, footprint: 0.05 },
+  [HutKind.training]: { id: 'training', text: 'training hut', capacity: 1, wood: 15, trains: 'warrior', traineeWood: 5, trainSeconds: 8, garrison: false, launches: false, footprint: 0.05 },
+  [HutKind.temple]: { id: 'temple', text: 'temple', capacity: 1, wood: 20, trains: 'preacher', traineeWood: 8, trainSeconds: 10, garrison: false, launches: false, footprint: 0.05 },
+  [HutKind.fireHut]: { id: 'fireHut', text: 'fire hut', capacity: 1, wood: 20, trains: 'firewarrior', traineeWood: 10, trainSeconds: 10, garrison: false, launches: false, footprint: 0.05 },
+  [HutKind.tower]: { id: 'tower', text: 'guard tower', capacity: 1, wood: 15, trains: 'brave', traineeWood: 0, trainSeconds: 0, garrison: true, launches: false, footprint: 0.05 },
+  [HutKind.boatYard]: { id: 'boatYard', text: 'boat yard', capacity: 1, wood: 15, trains: 'brave', traineeWood: 0, trainSeconds: 0, garrison: false, launches: true, footprint: 0.05 },
+}
+
+/** What carries followers where they cannot walk. Mirrors inkulous::Vehicle. */
+export const Vehicle = {
+  boat: 0,
+} as const
+export type Vehicle = (typeof Vehicle)[keyof typeof Vehicle]
+/** The catalog's name for each one, in id order: the keys of `Vehicle`. */
+export const VEHICLE_IDS = ['boat'] as const
+export type VehicleId = (typeof VEHICLE_IDS)[number]
+/** Every one, in id order. */
+export const VEHICLES: readonly Vehicle[] = [Vehicle.boat]
+export const VEHICLE_COUNT = 1
+
+export type VehicleRow = {
+  readonly id: VehicleId
+  readonly name: string
+  readonly plural: string
+  readonly capacity: number
+  readonly speed: number
+  readonly health: number
+  readonly wood: number
+  readonly buildSeconds: number
+}
+/** Every vehicle's row in the catalog. */
+export const VEHICLE_ROWS: Readonly<Record<Vehicle, VehicleRow>> = {
+  [Vehicle.boat]: { id: 'boat', name: 'boat', plural: 'boats', capacity: 6, speed: 1.5, health: 40, wood: 12, buildSeconds: 10 },
 }
 
 /**
@@ -160,5 +191,5 @@ export const HUT_KIND_ROWS: Readonly<Record<HutKind, HutKindRow>> = {
  * weights, not names. The weights of each are in src/world/personalities.ts,
  * which has to name every one of these.
  */
-export const PERSONALITY_NAMES = ['steady', 'gentle', 'builder', 'raider', 'warlord'] as const
+export const PERSONALITY_NAMES = ['steady', 'gentle', 'builder', 'raider', 'warlord', 'admiral'] as const
 export type PersonalityName = (typeof PERSONALITY_NAMES)[number]

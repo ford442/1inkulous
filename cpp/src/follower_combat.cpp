@@ -155,6 +155,8 @@ void FollowerSet::fight(double dt_seconds) {
         follower.selected = false;
         follower.hut = -1;
         follower.tree = -1;
+        follower.boat = -1;
+        follower.passage = Passage::kNone;
         disengage(follower);
         stop(follower);
       }

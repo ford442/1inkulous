@@ -80,12 +80,13 @@ CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
 | `npm run test:core` | Headless checks of the core in Node (no browser needed) |
 | `npm run test:select` | Rubber-band selection and the pointer gestures behind it |
 | `npm run test:huts` | Hut picking and build mode against a fake core; then placing, entering, breeding and routing round a hut on the real core and planet |
+| `npm run test:boats` | Boat picking, the HUD line, the boat yard's site message, the splash and horn, and the boat mesh (faces outward, a sail); then the clicks on the real core: board, select the boat, sail to a coast, the party ashore, and the selection let go when the boat is gone |
 | `npm run test:shaman` | Shaman, mana and the four spells — cast, cancelled, short of mana, cooling down, and one enemy shaman — first on the core alone (no planet module), then aimed and cast through the game module |
 | `npm run test:terrain` | The core owns the ground: the brush moves core, graph, feet and mesh together, and a pick agrees with a path |
 | `npm run test:economy` | Chopping, what huts cost, eject, training a warrior and a kill: on the core alone, then through the game modules |
-| `npm run test:ai` | The enemy tribe grows, chops, builds, trains and attacks; bridges when it can pay; swamps a crowd; and stops taking orders while its shaman is down. Scenario outcomes and the opening game are checked too, and a full match of two warlords on Temple Reach that trains every role, mans and fires a tower, converts and shoots |
+| `npm run test:ai` | The enemy tribe grows, chops, builds, trains and attacks; bridges when it can pay; swamps a crowd; and stops taking orders while its shaman is down. Scenario outcomes and the opening game are checked too, and a full match of two warlords on Temple Reach that trains every role, mans and fires a tower, converts and shoots; on The Wide Water, an ocean wider than any bridge, a tribe that ferries beats one that does not (either side), two that ferry find a winner, and two that do not find none |
 | `npm run test:memory` | The core's heap holds the opening world and a full tribe without growing, and the module declares a ceiling |
-| `npm run test:worker` | The core moved to a worker over a MessageChannel, both transports: the log replays to the same world and state hash, commands and queries answer, and the host's replay plays back to the same hash; Temple Reach on the AI in lockstep with an in-process core, every step's events (conversions and bolts included) and every tower's garrison the same |
+| `npm run test:worker` | The core moved to a worker over a MessageChannel, both transports: the log replays to the same world and state hash, commands and queries answer, and the host's replay plays back to the same hash; Temple Reach on the AI in lockstep with an in-process core, every step's events (conversions and bolts included) and every tower's garrison the same; and The Wide Water the same way until a boat lands, its tribe, state, passengers and health in the snapshot every step |
 | `npm run test:scenarios` | Worlds as data: every shipped world and the catalogue parse; a broken world is refused saying where (a typo, two shamans, a height field the wrong length, …); canonical text reads back as itself; a seed and parameters generate the same ground to the bit, with the land asked for; every shipped world builds as its file says, and its baked copy is the same world to the state hash; the editor's edits survive export → import → export byte for byte and build the world it showed; every shipped world, all tribes on the AI, finishes; the campaign remembers wins, whatever storage does |
 | `npm run test:replay` | Determinism: the opening world, both tribes on the AI, 10,000 steps on ragged frame times, replayed twice to the same state hash and every checkpoint; another seed, a nudged order and a late one are each caught; the checked-in recording still plays to its hash; no `Math.random` in `src/sim` or `src/game`. `-- file.replay.json` plays a saved replay instead; `-- --record` re-records the checked-in one |
 | `npm run test:interpolation` | Followers drawn between steps: at 144 Hz on a 30 Hz core a walker moves the same distance every frame (and would stutter without it), the previous pose is the one the step began from, someone set down is not slid, and the shader and renderer source say the same |
@@ -111,7 +112,7 @@ declared once, in `cpp/include/1inkulous/core_abi.h`; the `_core_*` typings
 `npm run gen:abi` and checked in, and `core.d.ts` adds only the Emscripten
 runtime half (`HEAPF32` and friends). The same command emits `core-limits.ts`
 from the constexpr ceilings (`kMaxFollowers`, `kMaxHuts`, `kMaxTrees`,
-`kMaxTribes`, `kMaxStepEvents`) and the step event's width (`kStepEventFloats`) so the snapshot, the renderer and the scenario
+`kMaxTribes`, `kMaxStepEvents`, `kMaxBoats`) and the step event's width (`kStepEventFloats`) so the snapshot, the renderer and the scenario
 schema size their buffers from the headers. Edit the header, run `gen:abi`,
 commit both: `npm run test:abi` fails when either generated file is stale, when
 a declaration `core_abi.cpp` does not export (or an export it does not declare),
@@ -154,7 +155,7 @@ sized rather than left to grow: 32 MB to start, 128 MB at most. The build prints
 what the binary declares, read back out of the `.wasm`:
 
 ```
-wasm core (Release) written to src/wasm/  (180K core.wasm, memory 32MB initial, 128MB maximum)
+wasm core (Release) written to src/wasm/  (206K core.wasm, memory 32MB initial, 128MB maximum)
 ```
 
 A full tribe (`kMaxFollowers`) all sent across the default planet, huts and all,
@@ -523,8 +524,12 @@ request that needs it — worlds as data (the scenario schema and its validator,
 the builder, the campaign and menu) raised `entry`, the world generator
 `wasm`, and the editor `lazy`; engaging, conversion, firewarriors, the three
 new buildings and the AI that uses them raised `wasm` again (70 000 to
-74 000 bytes; the core grew 4.6 kB gzipped).
-At the time of writing: entry 76.8 kB, worker 9.3 kB, wasm 69.0 kB, lazy
+74 000 bytes; the core grew 4.6 kB gzipped); boats — the sea layer, the
+boat yard and the AI that ferries — raised `wasm` to 84 000 (the core grew
+9.4 kB gzipped, 69.0 to 78.4 kB), `entry` to 86 000 (76.8 to 81.0 kB: the
+boat mesh, picking, HUD line and sounds) and `worker` to 10 500 (9.3 to
+9.9 kB: the snapshot's boat region).
+At the time of writing: entry 81.0 kB, worker 9.9 kB, wasm 78.4 kB, lazy
 10.9 kB, all gzipped.
 
 ### Licences
@@ -684,10 +689,14 @@ host until the clock reaches it), and a peer to compare checkpoints with.
 | `B` | Build mode: place a hut (`B`, `Esc` or right-click cancels) |
 | `T` | Build mode: place a training hut (`T`, `Esc` or right-click cancels; `B` switches) |
 | `Y` / `U` / `I` | Build mode: a temple / a fire hut / a guard tower (the same rules as `T`) |
+| `O` | Build mode: a boat yard, on the shore by open water (the same rules as `T`) |
 | Click, in build mode | Build there, if the site is good and the tribe has the wood (Shift keeps placing) |
 | Right-click a hut | Send the selected braves inside (a guard tower: a warrior or firewarrior) |
 | Right-click your hut, nothing selected | Send everyone inside back out |
 | Right-click a tree | Send up to three of the selected braves to chop it |
+| Click your boat | Select it (the followers' selection is let go) |
+| Right-click a boat, followers selected | Send them aboard, as many as it has room for (not the shaman) |
+| Right-click, a boat selected | Sail there: on the sea, to that point; on land, to the coast nearest it, and the party aboard goes ashore and walks up to it |
 | Hold `C` + wheel, `[` `]` | Brush size, brush strength |
 | `F` | Select the shaman and centre the view on her |
 | `L` | Aim a Land Bridge (`L`, `Esc`, `B` or right-click puts it away) |
@@ -858,7 +867,8 @@ stands on. It lives in the C++ core next to the followers
 and draws them (`src/game/huts.ts`). There are two kinds, on the same site
 and footprint rules: the dwelling described here (B); the training hut (T),
 temple (Y) and fire hut (U) in [Wood, trees and warriors](#wood-trees-and-warriors);
-and the guard tower (I) in [Fighting](#fighting).
+the guard tower (I) in [Fighting](#fighting); and the boat yard (O) in
+[Boats](#boats).
 
 **A hut stands on a nav node, and its footprint is that node and its
 neighbours.** Placing snaps to the node nearest the click. Every footprint
@@ -882,8 +892,8 @@ faces the camera. Placing never sculpts.
 
 **Huts cost wood.** A tribe's first dwelling is free, so the opening village
 can build before anyone has felled a tree; every one after costs 10 wood,
-a training hut 15, a temple or fire hut 20 and a guard tower 15
-(`kHutRules` in `huts.hpp`). The core judges the price with the site: a site the
+a training hut 15, a temple or fire hut 20, a guard tower 15 and a boat
+yard 15 (`kHutRules` in `huts.hpp`). The core judges the price with the site: a site the
 ground would take but the stockpile cannot pay for is refused, nothing is
 spent, and the ghost shows red with the price on the HUD. A hut placed
 unclaimed through the core (no tribe) is free. `core_huts_clear` gives the
@@ -930,7 +940,8 @@ there. Every kind is the same mesh drawn to its own width and height, in its
 own walls and roof (`kindLook` in `hut.wgsl`): a training hut taller and
 narrower in dark timber under slate; a temple broad and pale under gold, its
 door burning white; a fire hut charred under an ember roof, its door red; a
-guard tower a thin stone spire twice a dwelling's height. The ghost is one more instance on the end of that
+guard tower a thin stone spire twice a dwelling's height; a boat yard low
+and wide in brown timber. The ghost is one more instance on the end of that
 buffer, drawn blended, with the kind being placed.
 
 ### Not done yet
@@ -1187,6 +1198,80 @@ the HUD row, a cancel, and the mesh matching the core after each cast.
   blocked on ground that is now water.
 - No line-of-sight rule.
 
+## Boats
+
+Land Bridge joins two coasts a strait apart; a boat crosses what no bridge
+spans. The core owns them (`BoatSet`, `cpp/src/boats.cpp`), beside the
+followers and huts; TypeScript picks, orders and draws them
+(`src/game/boats.ts`).
+
+**The sea is a second layer of the same graph.** `NavGrid` has one A* and
+one string-puller, and both take a `NavLayer`: `kLand` accepts what a
+follower walks (dry, unbuilt, a step's slope), `kSea` what a boat floats on.
+A node is *open water* when it and every neighbour are wet — the sea is flat
+at sea level, so that is what depth is — and *sailable* when it is open water
+or one link off it, the shallow margin that lets a boat lie alongside a beach.
+A Swamp's puddle or a two-cell creek has no open water in it and is not sea. A
+diagonal step at sea needs the quad's other two corners wet, so a route never
+cuts the tip of a headland. *Dockside* land is walkable ground with sailable
+water next door: where people board and land. The land layer reads exactly
+what it read before, so every land route is the route it was.
+
+**A boat yard** (`O`, 15 wood) stands on the hut rules plus one: sailable
+water within a Flatten's radius of the pad's edge (`kNoShore`, "a boat yard
+stands on the shore, by open water"). Send a brave in and, after 10 seconds
+and 12 wood, it launches a boat (`kVehicleRules` in the catalog: six aboard,
+40 health, half as fast again as a brave walks) onto the water beside it, and the brave
+walks back out. With no room on the water the boat waits, built.
+
+**Boarding** is going into a hut by another door. Right-click a boat with
+followers selected and the nearest of them (never the shaman) walk to the
+dockside node nearest it, marked `Passage::kEmbarking`; within reach of the
+boat while it is moored alongside, each leaves the follower set and becomes a
+passenger, carried as what it was — role and health. **Sailing**: select the
+boat (click it) and right-click. On the sea it sails there; on land it sails
+to the water off the coast nearest the click and, on arriving, its passengers
+step ashore as ordinary followers marked `Passage::kDisembarking` and walk up
+the beach to where it was sent. Passengers count in their tribe's population.
+
+**The ground can move under a boat.** A Blast, a Land Bridge or the brush
+that lifts its water beaches it: it stops, its passengers step off onto the
+nearest walkable ground (usually the very land that beached it, so no one is
+left on water), and it floats again when water comes back. A landed party is
+ordinary followers, so a Swamp or a sculpt under them does what it does to
+anyone. Lightning strikes a boat as it strikes a follower; at no health it
+sinks with everyone aboard.
+
+**The AI ferries** (personality `ferry`, on by default; `gentle` never). When
+no strait within Land Bridge's range of its land reaches the enemy (or it does
+not bridge) and the sea joins the two coasts, it builds a yard on its own
+coast, sends a brave in to launch a boat, puts a muster of idle fighters
+aboard, sails them to the coast nearest the enemy shaman, lands them, and
+brings the empty boat home. On a world a bridge can span it plays as it did.
+
+**Everything decides the next step, so everything is hashed**: each boat's
+pose, route, state, health and passengers, a follower's boat and passage, a
+yard's shore reach and the `ferry` weight. Boats reach TypeScript the way
+followers do — one packed instance buffer (16 floats: pose, heading, tribe,
+state, the pose the step began from, passengers, health), at most `kMaxBoats`
+(32) — and through the worker's snapshot in a region of their own.
+
+**Drawing** is a third instanced mesh: a procedural hull with a mast, a sail
+in the tribe's colour and the selection ring (`boatMesh.ts`, `boat.wgsl`),
+drawn between the step's two poses by `step_alpha` like a follower
+(`lib/pose.wgsl` is shared), at the water's radius, bobbing and rolling.
+A boat under way leaves a wake on the GPU particles; a launch, landing or
+sinking splashes; setting sail sounds a horn.
+
+### Not done yet
+
+- Balloons. Deferred: boats make every shipped world crossable, and a
+  balloon is the same vehicle on a third layer (every node) once wanted.
+- Boats do not fight each other or ram; only Lightning hurts one.
+- A tower or firewarrior does not shoot at a boat.
+- The AI ferries fighters only, one boatload at a time; it does not settle
+  across the sea or send its shaman.
+
 ## The match
 
 A world is played as a match: one tribe is the player's (tribe 0, blue), the
@@ -1235,7 +1320,12 @@ it does at most one thing, the first of:
    nearest one.
 8. If preachers are idle, attack-move them at the nearest enemy brave or
    warrior, with up to `escort` idle fighters from home walking with them.
-9. If warriors or firewarriors are idle, attack-move them at the nearest
+9. If the enemy is across water no bridge spans and the personality
+   `ferry`s, cross by boat: build a boat yard on the coast, send a brave in
+   to launch a boat, put a muster of idle fighters aboard, sail them to the
+   coast nearest the enemy shaman and land them, and bring the empty boat
+   home (see [Boats](#boats)).
+10. If warriors or firewarriors are idle, attack-move them at the nearest
    enemy shaman: those already out in the field at once, those at home once
    there are `muster` of them. Every think resends the idle ones to where she
    is now; on the way they take on whoever they meet (see
@@ -1243,7 +1333,8 @@ it does at most one thing, the first of:
 
 Every one of these is the call the player's input reaches: `Shamans::cast`,
 `HutSet::place`, `HutSet::order_enter`, `TreeSet::order_chop`,
-`FollowerSet::order_move` and `FollowerSet::order_attack`.
+`FollowerSet::order_move`, `FollowerSet::order_attack`,
+`BoatSet::order_board` and `BoatSet::order_sail`.
 
 The new knobs default to off (`preachers`, `firewarriors` and `towers` 0,
 `defend` false), so a default personality builds and trains what it always
@@ -1271,8 +1362,7 @@ The return timer and its configuration are included in the state hash.
 
 ### Not done yet
 
-- Boats and balloons. Land Bridge is the only crossing, so a village across
-  an ocean too wide to bridge never reaches the player.
+- Balloons (see [Boats](#boats)).
 - A dwelling is only filled by a personality that `settle`s; the others do
   not grow: braves become
   warriors until it runs out of braves or wood.
@@ -1371,6 +1461,7 @@ teaches:
 | Ember Shoal | Wood, huts and warriors. Blast unlocks at 22 people; win by conquest or by holding out ten minutes | the Reedfolk (gentle) |
 | Temple Reach | Conversion: you start with a temple and two preachers, and win by growing to thirty, by birth or by persuasion. The rival preaches too, and keeps a guard tower | the Stonewatch (gentle) |
 | The Narrows | Land Bridge: two continents across a strait, each village on its own | the Cinder Clan (steady) |
+| The Wide Water | Boats: two continents across a sea no bridge spans; build a yard and ferry warriors over | the Tidewardens (admiral) |
 | Saltmarsh | Spells that unlock as you grow: Swamp and Lightning at 24 people, for both sides; or win by growing to 50 | the Mirewalkers (raider) |
 | Three Fires | Three tribes and every spell | the Stonebinders (builder) and the Ashen Host (warlord) |
 
@@ -1384,20 +1475,21 @@ Every shipped world is played to the end with the core on every side by
 
 ### AI personalities
 
-A personality is the thirteen weights of `inkulous::AiPersonality`, handed in by
+A personality is the fourteen weights of `inkulous::AiPersonality`, handed in by
 `core_ai_configure` (`src/world/personalities.ts`); the core decides nothing
 by name, and an unconfigured tribe plays as the AI always did.
 
-| Personality | Thinks every | Huts | Casts at | Musters | Breeds | Bridges | Preachers | Firewarriors | Towers | Escort | Defends |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `gentle` | 4 s | 5 | never | 4 | 1 | no | 2 | 0 | 1 | 1 | yes |
-| `steady` | 2 s | 4 | 3 | 1 | 0 | yes | 0 | 0 | 0 | 2 | no |
-| `builder` | 2 s | 6 | 4 | 5 | 3 | yes | 0 | 0 | 0 | 2 | no |
-| `raider` | 1.5 s | 4 | 2 | 2 | 2 | yes | 0 | 3 | 0 | 2 | no |
-| `warlord` | 1 s | 6 | 2 | 4 | 3 | yes | 2 | 3 | 2 | 3 | yes |
+| Personality | Thinks every | Huts | Casts at | Musters | Breeds | Bridges | Preachers | Firewarriors | Towers | Escort | Defends | Ferries |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `gentle` | 4 s | 5 | never | 4 | 1 | no | 2 | 0 | 1 | 1 | yes | no |
+| `steady` | 2 s | 4 | 3 | 1 | 0 | yes | 0 | 0 | 0 | 2 | no | yes |
+| `builder` | 2 s | 6 | 4 | 5 | 3 | yes | 0 | 0 | 0 | 2 | no | yes |
+| `raider` | 1.5 s | 4 | 2 | 2 | 2 | yes | 0 | 3 | 0 | 2 | no | yes |
+| `warlord` | 1 s | 6 | 2 | 4 | 3 | yes | 2 | 3 | 2 | 3 | yes | yes |
+| `admiral` | 1.5 s | 5 | 3 | 6 | 2 | no | 0 | 0 | 0 | 2 | no | yes |
 
 So the gentle talks rather than fights, the raider shoots first, and the
-warlord fields everything. `steady` and `builder` keep the defaults, under
+warlord fields everything; the admiral never bridges, and takes six to sea. `steady` and `builder` keep the defaults, under
 which the AI builds and trains what it did before. The gentle's and raider's
 hut caps went up by the buildings they now want, since the cap counts every
 kind.

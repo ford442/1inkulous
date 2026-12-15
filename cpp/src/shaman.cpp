@@ -235,7 +235,8 @@ bool Shamans::anyone_within(const double centre[3], double angle) const {
   return false;
 }
 
-std::int32_t Shamans::lightning_target(const double centre[3], const double* shaman_at,
+std::int32_t Shamans::lightning_target(const double centre[3],
+                                       const double* shaman_at,
                                        double angle) const {
   std::int32_t target = -1;
   double nearest = angle;
@@ -252,6 +253,22 @@ std::int32_t Shamans::lightning_target(const double centre[3], const double* sha
     }
   }
   return target;
+}
+
+std::int32_t Shamans::lightning_boat(const double centre[3],
+                                     const double* shaman_at,
+                                     double angle,
+                                     double& out_angle) const {
+  out_angle = 0.0;
+  if (boats_ == nullptr) {
+    return -1;
+  }
+  const double reach = spell_rules(Spell::kLightning).range / grid_->planet_radius();
+  const std::int32_t boat = boats_->nearest(centre, angle, out_angle);
+  if (boat < 0 || angle_between(shaman_at, boats_->direction(boat)) > reach) {
+    return -1;
+  }
+  return boat;
 }
 
 SpellResult Shamans::judge(Spell spell, const double* shaman_at, const SpellTarget& target) const {
@@ -291,9 +308,13 @@ SpellResult Shamans::judge(Spell spell, const double* shaman_at, const SpellTarg
       return terrain_->would_flatten(target.at, angle, 0.0, kSpellFlattenRate)
                  ? SpellResult::kOk
                  : SpellResult::kNothing;
-    case Spell::kLightning:
-      return lightning_target(target.at, shaman_at, angle) >= 0 ? SpellResult::kOk
-                                                               : SpellResult::kNothing;
+    case Spell::kLightning: {
+      double boat_angle = 0.0;
+      return lightning_target(target.at, shaman_at, angle) >= 0 ||
+                     lightning_boat(target.at, shaman_at, angle, boat_angle) >= 0
+                 ? SpellResult::kOk
+                 : SpellResult::kNothing;
+    }
   }
   // Only a value that is not a Spell at all.
   return SpellResult::kUnknownSpell;
@@ -414,8 +435,11 @@ CastEnd Shamans::last_end(std::int32_t tribe) const {
   return valid_tribe(tribe) ? ends_[static_cast<std::size_t>(tribe)] : CastEnd{};
 }
 
-void Shamans::apply(Spell spell, std::int32_t tribe, std::int32_t shaman,
-                    const double* shaman_at, const SpellTarget& target) {
+void Shamans::apply(Spell spell,
+                    std::int32_t tribe,
+                    std::int32_t shaman,
+                    const double* shaman_at,
+                    const SpellTarget& target) {
   const double angle = spell_angle(spell);
   switch (spell) {
     case Spell::kLandBridge: {
@@ -442,7 +466,16 @@ void Shamans::apply(Spell spell, std::int32_t tribe, std::int32_t shaman,
       followers_->reroute_across(target.at, angle);
       break;
     case Spell::kLightning: {
-      const std::int32_t victim = lightning_target(target.at, shaman_at, angle);
+      std::int32_t victim = lightning_target(target.at, shaman_at, angle);
+      // A boat nearer the aim than anyone ashore takes the strike instead,
+      // and those aboard go down with it if it sinks.
+      double boat_angle = 0.0;
+      const std::int32_t boat = lightning_boat(target.at, shaman_at, angle, boat_angle);
+      if (boat >= 0 &&
+          (victim < 0 || boat_angle < angle_between(target.at, followers_->direction(victim)))) {
+        boats_->strike(boat, kBoatStrikeDamage, tribe);
+        victim = -1;
+      }
       if (victim >= 0) {
         followers_->apply_damage({{victim, tribe, shaman, DamageKind::kSpell,
                                    std::min(followers_->health(victim), kLightningDamage)}});
@@ -498,6 +531,12 @@ void Shamans::count_population() {
       if (valid_tribe(tribe)) {
         population_[static_cast<std::size_t>(tribe)] += huts_->occupants(h);
       }
+    }
+  }
+  // Aboard a boat is still the tribe: it prays at sea as it does at home.
+  if (boats_ != nullptr) {
+    for (std::int32_t tribe = 0; tribe < kMaxTribes; ++tribe) {
+      population_[static_cast<std::size_t>(tribe)] += boats_->aboard(tribe);
     }
   }
 }

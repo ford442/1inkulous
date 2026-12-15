@@ -43,6 +43,7 @@ set(CORE_SOURCES
   src/follower_jobs.cpp
   src/follower_orders.cpp
   src/follower_steering.cpp
+  src/boats.cpp
   src/huts.cpp
   src/nav.cpp
   src/nav_search.cpp

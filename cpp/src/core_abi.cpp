@@ -337,6 +337,12 @@ INKULOUS_EXPORT int core_follower_hut(int id) { return simulation().followers().
 
 INKULOUS_EXPORT int core_follower_tree(int id) { return simulation().followers().tree(id); }
 
+INKULOUS_EXPORT int core_follower_boat(int id) { return simulation().followers().boat(id); }
+
+INKULOUS_EXPORT int core_follower_passage(int id) {
+  return static_cast<int>(simulation().followers().passage(id));
+}
+
 INKULOUS_EXPORT int core_follower_role(int id) {
   inkulous::FollowerSet& followers = simulation().followers();
   if (id < 0 || id >= followers.count()) {
@@ -480,6 +486,68 @@ INKULOUS_EXPORT double core_tower_reach(void) { return inkulous::kTowerReach; }
 INKULOUS_EXPORT int core_hut_garrison(int id) { return simulation().huts().garrison(id); }
 
 // --- wood and trees -------------------------------------------------------
+
+INKULOUS_EXPORT int core_boat_spawn(double x, double y, double z, int tribe) {
+  return simulation().boats().spawn(x, y, z, tribe);
+}
+
+INKULOUS_EXPORT int core_boat_count(void) { return simulation().boats().count(); }
+
+INKULOUS_EXPORT void core_boats_clear(void) { simulation().boats().clear(); }
+
+INKULOUS_EXPORT float* core_boat_instances(void) {
+  return const_cast<float*>(simulation().boats().instances());
+}
+
+INKULOUS_EXPORT int core_boat_instance_floats(void) { return inkulous::kBoatInstanceFloats; }
+
+INKULOUS_EXPORT int core_boat_tribe(int id) { return simulation().boats().tribe(id); }
+
+INKULOUS_EXPORT int core_boat_state(int id) { return simulation().boats().state(id); }
+
+INKULOUS_EXPORT int core_boat_passengers(int id) { return simulation().boats().passengers(id); }
+
+INKULOUS_EXPORT int core_boat_incoming(int id) {
+  return id >= 0 && id < simulation().boats().count() ? simulation().boats().incoming(id) : -1;
+}
+
+INKULOUS_EXPORT int core_boat_dock(int id) { return simulation().boats().dock(id); }
+
+INKULOUS_EXPORT double core_boat_health(int id) { return simulation().boats().health(id); }
+
+INKULOUS_EXPORT void core_boat_set_health(int id, double health) {
+  simulation().boats().set_health(id, health);
+}
+
+INKULOUS_EXPORT int core_boat_order_board(int id) {
+  return simulation().boats().order_board_selected(id);
+}
+
+INKULOUS_EXPORT int core_boat_order_sail(int id, double x, double y, double z) {
+  return simulation().boats().order_sail(id, x, y, z) ? 1 : 0;
+}
+
+INKULOUS_EXPORT int core_boat_route(int id) {
+  std::vector<inkulous::NavPoint> route;
+  if (!simulation().boats().route(id, route)) {
+    return -1;
+  }
+  return write_route(route);
+}
+
+INKULOUS_EXPORT int core_boat_capacity(void) { return inkulous::kBoatCapacity; }
+
+INKULOUS_EXPORT double core_boat_max_health(void) { return inkulous::kBoatHealth; }
+
+INKULOUS_EXPORT int core_boat_cost(void) { return inkulous::kBoatWoodCost; }
+
+INKULOUS_EXPORT double core_boat_build_seconds(void) { return inkulous::kBoatBuildSeconds; }
+
+INKULOUS_EXPORT double core_boat_speed(void) {
+  return inkulous::kVehicleRules[inkulous::kBoatRow].speed;
+}
+
+INKULOUS_EXPORT double core_boat_dock_reach(void) { return inkulous::kDockReach; }
 
 INKULOUS_EXPORT int core_wood(int tribe) { return simulation().stores().wood(tribe); }
 
@@ -688,7 +756,8 @@ INKULOUS_EXPORT int core_ai_configure(int tribe,
                                       int firewarriors,
                                       int towers,
                                       int escort,
-                                      int defend) {
+                                      int defend,
+                                      int ferry) {
   inkulous::AiPersonality personality;
   personality.think_seconds = think_seconds;
   personality.hut_cap = hut_cap;
@@ -703,6 +772,7 @@ INKULOUS_EXPORT int core_ai_configure(int tribe,
   personality.towers = towers;
   personality.escort = escort;
   personality.defend = defend != 0;
+  personality.ferry = ferry != 0;
   return simulation().ai().configure(tribe, personality) ? 1 : 0;
 }
 
@@ -738,6 +808,8 @@ INKULOUS_EXPORT double core_ai_personality(int tribe, int field) {
       return p.escort;
     case 12:
       return p.defend ? 1.0 : 0.0;
+    case 13:
+      return p.ferry ? 1.0 : 0.0;
     default:
       return 0.0;
   }

@@ -1,5 +1,6 @@
 import type { Vec3 } from '../engine/math'
 import type { AiAction } from './ai'
+import { BOAT_INSTANCE, type BoatState, type Passage } from './boat'
 import { HutKind, HutSite } from './hutSite'
 import {
   H,
@@ -462,6 +463,29 @@ export function connectWorkerSimulation(
       woodPerTree: shadow.woodPerTree,
       chopSeconds: shadow.chopSeconds,
 
+      spawnBoat: (...args) => command('spawnBoat', args, true) as Promise<number>,
+      get boatCount() {
+        return header(H.boatCount)
+      },
+      boatInstances: () => floatsAt(shape.boats, header(H.boatCount) * shape.boatFloats),
+      boatInstanceFloats: shape.boatFloats,
+      boatTribe: (id: number) => boatField(id, BOAT_INSTANCE.tribe),
+      boatState: (id: number) => boatField(id, BOAT_INSTANCE.state) as BoatState | -1,
+      boatPassengers: (id: number) => boatField(id, BOAT_INSTANCE.passengers),
+      boatDock: offThread('boatDock') as (id: number) => number,
+      boatHealth: (id: number) => Math.max(0, boatField(id, BOAT_INSTANCE.health)) * shadow.boatMaxHealth,
+      setBoatHealth: (...args) => command('setBoatHealth', args, false),
+      orderBoardBoat: (...args) => command('orderBoardBoat', args, true) as Promise<number>,
+      orderSailBoat: (...args) => command('orderSailBoat', args, true) as Promise<boolean>,
+      followerBoat: offThread('followerBoat') as (id: number) => number,
+      followerPassage: offThread('followerPassage') as (id: number) => Passage | -1,
+      boatCapacity: shadow.boatCapacity,
+      boatMaxHealth: shadow.boatMaxHealth,
+      boatCost: shadow.boatCost,
+      boatBuildSeconds: shadow.boatBuildSeconds,
+      boatSpeed: shadow.boatSpeed,
+      dockReach: shadow.dockReach,
+
       spawnShaman: (...args) => command('spawnShaman', args, true) as Promise<number>,
       shamanId: (tribe: number) => (tribe >= 0 && tribe < MAX_TRIBES ? tribeField(tribe, T.shamanId) : -1),
       mana: (tribe: number) => tribeField(tribe, T.mana),
@@ -521,6 +545,14 @@ export function connectWorkerSimulation(
       get module(): never {
         throw new Error('The core module lives on the worker; there is no main-thread module to reach.')
       },
+    }
+
+    /** One float of boat `id`'s render instance; -1 for a bad id. */
+    function boatField(id: number, field: number): number {
+      if (!(id >= 0 && id < header(H.boatCount))) {
+        return -1
+      }
+      return read(view!.floats, shape.boats + id * shape.boatFloats + field)
     }
 
     function hutMeta(id: number, field: number): number {

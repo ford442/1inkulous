@@ -114,8 +114,8 @@ void FollowerSet::engage(double dt_seconds) {
       }
       self.returning = false;
     }
-    // Bound for a hut (a guard tower): that is its own order.
-    if (self.hut >= 0 || self.tree >= 0) {
+    // Bound for a hut (a guard tower) or a boat: that is its own order.
+    if (self.hut >= 0 || self.tree >= 0 || self.passage == Passage::kEmbarking) {
       continue;
     }
     if (self.target >= 0 && !enemy_of(self, self.target)) {
@@ -262,6 +262,8 @@ bool FollowerSet::convert(std::int32_t id, std::int32_t tribe) {
   follower.selected = false;
   follower.hut = -1;
   follower.tree = -1;
+  follower.boat = -1;
+  follower.passage = Passage::kNone;
   follower.attacker = -1;
   disengage(follower);
   stop(follower);

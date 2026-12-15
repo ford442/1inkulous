@@ -192,7 +192,9 @@ check('drawn where the step left it, it would stutter: still most frames, then a
     prevOffset === FOLLOWER_PREVIOUS_OFFSET && floats === core.followerInstanceFloats &&
     floats >= FOLLOWER_PREVIOUS_OFFSET + 6, `${FOLLOWER_PREVIOUS_OFFSET} vs ${prevOffset}, ${floats} floats`)
 
-  const shader = read('src/engine/shaders/follower.wgsl')
+  const pose = read('src/engine/shaders/lib/pose.wgsl')
+  const shader = read('src/engine/shaders/follower.wgsl') + pose
+  check('follower.wgsl draws with the shared pose blend', /#include "lib\/pose\.wgsl"/.test(shader))
   check('follower.wgsl takes both poses as instance attributes',
     /@location\(7\)\s+previousPosition:\s*vec3f/.test(shader) && /@location\(8\)\s+previousHeading:\s*vec3f/.test(shader))
   check('and draws between them by cameraPos.w',
@@ -202,6 +204,21 @@ check('drawn where the step left it, it would stutter: still most frames, then a
   check('with the blend interpolatePose mirrors: unit directions renormalised, radius on its own',
     /mix\(previous \/ fromRadius, current \/ toRadius, alpha\)/.test(shader) &&
     /mix\(fromRadius, toRadius, alpha\)/.test(shader))
+
+  // Boats ride the same two poses at the same offset, through the same blend.
+  const boatHeader = read('cpp/include/1inkulous/boats.hpp')
+  check('a boat instance keeps its previous pose at the follower\'s offset',
+    /static_assert\(kInstancePrevOffset == 8/.test(boatHeader) &&
+    Number(/kBoatInstanceFloats\s*=\s*(\d+)/.exec(boatHeader)?.[1]) === core.boatInstanceFloats &&
+    core.boatInstanceFloats >= FOLLOWER_PREVIOUS_OFFSET + 6)
+  const boatShader = read('src/engine/shaders/boat.wgsl')
+  check('boat.wgsl draws between them by cameraPos.w, with the same blend',
+    /#include "lib\/pose\.wgsl"/.test(boatShader) &&
+    /@location\(7\)\s+previousPosition:\s*vec3f/.test(boatShader) &&
+    /@location\(8\)\s+previousHeading:\s*vec3f/.test(boatShader) &&
+    /let alpha = clamp\(frame\.cameraPos\.w, 0\.0, 1\.0\)/.test(boatShader) &&
+    /interpolatePosition\(previousPosition, currentPosition, alpha\)/.test(boatShader) &&
+    /interpolateHeading\(previousHeading, currentHeading, alpha\)/.test(boatShader))
 
   const renderer = read('src/engine/renderer.ts')
   check('the renderer hands the shader the alpha every frame',

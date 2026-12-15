@@ -3,7 +3,8 @@
  * it replaces every typed-array view over the heap (the instance buffers the
  * renderer reads each frame) and can stall a frame while the browser copies.
  * So the opening village, and the worst a match can ask of the planet — a full
- * tribe and as many huts as will stand, all of them sent across the world —
+ * tribe, as many huts as will stand and a full fleet, all of them sent across
+ * the world —
  * must fit in the heap the module starts with.
  *
  * It also reports how much heap that actually took, which is the number
@@ -21,7 +22,7 @@ import { openingWorld } from './worlds.ts'
 import { createPlanet } from '../src/game/planet.ts'
 import { createTerrain } from '../src/game/terrain.ts'
 import { createSimulation, type Simulation } from '../src/sim/simulation.ts'
-import { MAX_FOLLOWERS, MAX_HUTS } from '../src/wasm/core-limits.ts'
+import { MAX_BOATS, MAX_FOLLOWERS, MAX_HUTS } from '../src/wasm/core-limits.ts'
 import { coreDir } from './core-dir.mjs'
 import { readMemoryLimitsFile } from './wasm-memory.mjs'
 import { nth, triple } from './lib/nth.ts'
@@ -111,12 +112,16 @@ async function fillToTheCaps(resolution: number, label: string, wantAllHuts: boo
   const terrain = createTerrain(planet, simulation)
   const { graph } = terrain
 
-  // Land nodes, spread out: where followers stand and huts could go.
+  // Land nodes, spread out: where followers stand and huts could go. And the
+  // sea, where the fleet goes.
   const land: Vec3[] = []
+  const sea: Vec3[] = []
   const heights = simulation.navHeights()
   for (let node = 0; node < graph.nodeCount; node += 1) {
     if (nth(heights, node) > 0) {
       land.push(triple(graph.directions, node * 3))
+    } else {
+      sea.push(triple(graph.directions, node * 3))
     }
   }
   check(`${label}: there is land to fill`, land.length > MAX_HUTS, `${land.length} land nodes`)
@@ -143,11 +148,34 @@ async function fillToTheCaps(resolution: number, label: string, wantAllHuts: boo
   check(`${label}: the tribe fills to the ceiling`, simulation.followerCount === MAX_FOLLOWERS,
     `${simulation.followerCount} followers`)
 
+  // kMaxBoats, every one sent to the far side of the sea from where it lies.
+  for (let i = 0; i < sea.length && simulation.boatCount < MAX_BOATS; i += 1) {
+    simulation.spawnBoat(nth(sea, (i * 37) % sea.length), i % 4)
+  }
+  check(`${label}: the fleet fills to the ceiling`, simulation.boatCount === MAX_BOATS,
+    `${simulation.boatCount} of ${MAX_BOATS} boats`)
+  let sailing = 0
+  for (let id = 0; id < simulation.boatCount; id += 1) {
+    const at = simulation.boatInstances().subarray(id * simulation.boatInstanceFloats, id * simulation.boatInstanceFloats + 3)
+    // The furthest water it can reach: a sea may be cut off from the rest.
+    const away = sea
+      .map((point) => ({ point, near: point[0] * at[0]! + point[1] * at[1]! + point[2] * at[2]! }))
+      .sort((p, q) => p.near - q.near)
+    for (let k = 0; k < away.length; k += Math.max(1, Math.floor(away.length / 64))) {
+      if (simulation.orderSailBoat(id, away[k]!.point)) {
+        sailing += 1
+        break
+      }
+    }
+  }
+
   // One search each for the whole tribe, then the long steady state.
   selectAll(simulation)
   const [farX, farY, farZ] = nth(land, Math.floor(land.length / 2))
   const routed = simulation.orderFollowerMove(normalize([-farX, -farY, -farZ]))
   runSeconds(simulation, 20)
+
+  check(`${label}: the fleet sails`, sailing > simulation.boatCount / 2, `${sailing} of ${simulation.boatCount} under way`)
 
   check(`${label}: a full tribe routes`, routed > 0, `${routed} of ${simulation.followerCount}`)
   check(`${label}: never grows the heap`, !heap.grew(),

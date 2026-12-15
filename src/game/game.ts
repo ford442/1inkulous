@@ -1,5 +1,6 @@
 import type { InputSnapshot, PointerClick } from '../input/input'
 import type { SimEvent, Simulation } from '../sim/simulation'
+import { createBoats, type Boats } from './boats'
 import { createCamera, type Camera } from './camera'
 import { createFollowers, type Followers } from './followers'
 import { createGameEvents, type GameEvent } from './gameEvents'
@@ -26,6 +27,7 @@ export type Game = {
   huts: Huts
   shaman: Shaman
   trees: Trees
+  boats: Boats
   /** Who is playing whom, and how it is going. */
   readonly match: Match
   /** The world as built: its scenario, every tribe's home, and the explicit copy the editor works on. */
@@ -53,8 +55,9 @@ export type Game = {
    */
   takeEvents: () => GameEvent[]
   /**
-   * Bolts fired and followers converted since the last call, for the renderer
-   * to draw on the particle system. A drain of its own, as above.
+   * Bolts fired, followers converted and boats launched, landing or sinking
+   * since the last call, for the renderer to draw on the particle system. A
+   * drain of its own, as above.
    */
   takeEffects: () => GameEvent[]
   /**
@@ -111,6 +114,7 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
     selectTribe: match.playerTribe,
   })
   const huts = createHuts(planet, simulation)
+  const boats = createBoats(planet, simulation, { playerTribe: () => match.playerTribe })
   const shaman = createShaman(planet, simulation)
 
   const sun = createSun()
@@ -145,6 +149,7 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
     huts,
     shaman,
     trees,
+    boats,
     get match() {
       return match
     },
@@ -202,8 +207,9 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
       // A spell being aimed sees the clicks first: a cast is not
       // also a hut, a selection or a move order. Then huts, which own the left
       // button in build mode so no selection box starts while placing, and a
-      // right-click on a hut as an enter or eject order. Then trees, which
-      // take a right-click on one as a chop order.
+      // right-click on a hut as an enter or eject order. Then boats: a pick,
+      // a boarding, or a sailing order. Then trees, which take a right-click
+      // on one as a chop order.
       const pointer = input.pointer
       const without = (taken: ReadonlySet<PointerClick>): InputSnapshot =>
         taken.size === 0
@@ -217,17 +223,21 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
             }
       const aimed = shaman.update(deltaMs, input, { camera, aspect })
       const housed = huts.update(deltaMs, without(aimed.consumed), { camera, aspect })
+      const placing = aimed.targeting || housed.building
+      const sailed = placing
+        ? { consumed: new Set<PointerClick>() }
+        : boats.update(deltaMs, without(new Set([...aimed.consumed, ...housed.consumed])), { camera, aspect })
       const chopped = trees.update(
         deltaMs,
-        without(new Set([...aimed.consumed, ...housed.consumed])),
+        without(new Set([...aimed.consumed, ...housed.consumed, ...sailed.consumed])),
         { camera, aspect },
       )
       const claimed = new Set<PointerClick>([
         ...aimed.consumed,
         ...housed.consumed,
+        ...sailed.consumed,
         ...chopped.consumed,
       ])
-      const placing = aimed.targeting || housed.building
       const forFollowers: InputSnapshot =
         claimed.size === 0 && !placing
           ? input
@@ -255,7 +265,10 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
       const happened = gameEvents.poll()
       events = [...events, ...happened].slice(-64)
       // Capped the same way: a burst per bolt is cheap, a backlog is not.
-      effects = [...effects, ...happened.filter((event) => event.type === 'bolt' || event.type === 'converted')].slice(-48)
+      effects = [
+        ...effects,
+        ...happened.filter((event) => event.type === 'bolt' || event.type === 'converted' || event.type === 'boat'),
+      ].slice(-48)
 
       if (!decided && match.outcome !== 'playing') {
         decided = true

@@ -62,6 +62,18 @@ constexpr std::int32_t kRoleMask = 0x7 << kRoleShift;
 // by the fight for a preacher; above the role bits so roles keep their room.
 constexpr std::int32_t kFlagCasting = 1 << 6;
 
+// Where a follower stands with a boat (boats.hpp). Saved and hashed with the
+// follower; values cross the ABI as ints.
+enum class Passage : std::int32_t {
+  kNone = 0,
+  // Walking to a boat's dockside to board it. Boards on arrival if the boat
+  // is still alongside and has room; anything else ends it.
+  kEmbarking = 1,
+  // Just stepped ashore from a boat and walking up the beach. Ends when the
+  // walk does, or with any other order.
+  kDisembarking = 2,
+};
+
 // Role, RoleStats and kRoleStats — what a follower is for and what that
 // changes — are rows of content/catalog.json, generated into catalog.gen.hpp.
 
@@ -278,6 +290,15 @@ class FollowerSet {
   void tree_removed(std::int32_t tree);
   void clear_trees();
 
+  // The boat a follower is boarding or has just left, or -1, and which of
+  // the two. Boats own the meaning, as huts do; any other order drops it.
+  std::int32_t boat(std::int32_t id) const;
+  Passage passage(std::int32_t id) const;
+  void set_passage(std::int32_t id, std::int32_t boat, Passage passage);
+  // Boat `boat` has gone (sunk) and the ids above it have shifted down.
+  void boat_removed(std::int32_t boat);
+  void clear_boats();
+
   // Advances every follower by one fixed step.
   void step(double dt_seconds);
   // Notes everyone's pose as a step begins, for the previous pose in the
@@ -357,6 +378,10 @@ class FollowerSet {
     std::int32_t hut = -1;
     // Tree this follower was sent to chop, or -1. See TreeSet.
     std::int32_t tree = -1;
+    // Boat this follower is boarding or has just stepped off, or -1, and
+    // which. See BoatSet.
+    std::int32_t boat = -1;
+    Passage passage = Passage::kNone;
 
     // The fight (follower_engage.cpp). The enemy it has taken on, or -1.
     std::int32_t target = -1;

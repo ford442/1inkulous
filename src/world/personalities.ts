@@ -4,7 +4,7 @@ import type { AiSpec, PersonalityName } from './schema'
 /**
  * How the core's AI can play a tribe, as data.
  *
- * Each personality is the thirteen weights of inkulous::AiPersonality. The core
+ * Each personality is the fourteen weights of inkulous::AiPersonality. The core
  * decides nothing by name: a scenario names a personality (or one with a few
  * weights changed), `aiWeights` resolves it to numbers here, and the builder
  * hands those to `configureAi`. Tuning the opposition is editing this table or
@@ -12,8 +12,8 @@ import type { AiSpec, PersonalityName } from './schema'
  *
  * Roughly easiest to hardest:
  *
- *   gentle   slow to think, never casts at a crowd, never bridges, marches
- *            only once it has four warriors; would rather talk than fight —
+ *   gentle   slow to think, never casts at a crowd, never bridges or
+ *            ferries, marches only once it has four warriors; would rather talk than fight —
  *            two preachers out with an escort, a tower at home, and it
  *            turns out for anyone in the village: a first opponent
  *   steady   breeds at home and is quick to send each warrior
@@ -24,6 +24,12 @@ import type { AiSpec, PersonalityName } from './schema'
  *   warlord  thinks fastest, breeds and builds big, casts at any two and
  *            marches in fours: every role — firewarriors, preachers with a
  *            three-strong escort — and two towers, and it defends
+ *   admiral  would rather sail than bridge: never raises a Land Bridge, and
+ *            across any sea builds a boat yard and lands full boatloads of
+ *            six warriors by the enemy shaman
+ *
+ * Every personality but gentle ferries a party by boat when no strait a
+ * bridge spans leads to the enemy; admiral does it even where one would.
  */
 export const PERSONALITIES: Readonly<Record<PersonalityName, AiWeights>> = {
   gentle: {
@@ -38,6 +44,7 @@ export const PERSONALITIES: Readonly<Record<PersonalityName, AiWeights>> = {
     towers: 1,
     escort: 1,
     defend: true,
+    ferry: false,
   },
   steady: DEFAULT_AI_WEIGHTS,
   builder: { ...DEFAULT_AI_WEIGHTS, thinkSeconds: 2, hutCap: 6, patch: 4, muster: 5, settle: 3 },
@@ -66,6 +73,16 @@ export const PERSONALITIES: Readonly<Record<PersonalityName, AiWeights>> = {
     escort: 3,
     defend: true,
   },
+  admiral: {
+    ...DEFAULT_AI_WEIGHTS,
+    thinkSeconds: 1.5,
+    hutCap: 5,
+    patch: 3,
+    muster: 6,
+    settle: 2,
+    bridges: false,
+    ferry: true,
+  },
 }
 
 /** What a tribe's `ai` field comes to. Absent is `steady`. */
@@ -92,6 +109,7 @@ export function aiWeights(spec: AiSpec | undefined): AiWeights {
     towers: weights.towers ?? base.towers,
     escort: weights.escort ?? base.escort,
     defend: weights.defend ?? base.defend,
+    ferry: weights.ferry ?? base.ferry,
   }
 }
 

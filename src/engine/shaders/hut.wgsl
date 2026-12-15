@@ -12,6 +12,7 @@ const KIND_TRAINING: u32 = 1u;
 const KIND_TEMPLE: u32 = 2u;
 const KIND_FIRE_HUT: u32 = 3u;
 const KIND_TOWER: u32 = 4u;
+const KIND_BOAT_YARD: u32 = 5u;
 
 // What each kind looks like, so they read apart from orbit with one mesh:
 // how wide and how tall the mesh is drawn, the walls, the bare roof, and how
@@ -41,6 +42,10 @@ fn kindLook(kind: u32) -> KindLook {
     // A guard tower: a thin stone spire, the tallest thing in a village.
     case KIND_TOWER: {
       return KindLook(0.6, 2.1, vec3f(0.50, 0.49, 0.47), vec3f(0.26, 0.27, 0.30), 0.75);
+    }
+    // A boat yard: a long low shed of weathered planks under a tarred roof.
+    case KIND_BOAT_YARD: {
+      return KindLook(1.3, 0.8, vec3f(0.46, 0.33, 0.20), vec3f(0.16, 0.14, 0.13), 0.6);
     }
     // A dwelling: mud walls and straw thatch.
     default: {

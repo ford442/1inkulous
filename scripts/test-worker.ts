@@ -303,6 +303,88 @@ async function templeReach(shared: boolean) {
   channel.port2.close()
 }
 
+// The Wide Water behind the worker: both tribes ferry, so boats are launched,
+// sail and land on the worker exactly as on the in-process core, and the
+// snapshot carries them.
+async function wideWater(shared: boolean) {
+  const label = `wide-water ${shared ? 'shared' : 'transfer'}`
+  console.log(`\n--- ${label}`)
+  const core = await createSimulation()
+  const handle = createSimulationHandle(core)
+  const game = createGame(handle.simulation, { scenario: shippedWorld('wide-water'), allAi: true })
+  const reference = await createSimulation()
+  playCommands(reference, handle.log)
+  const channel = new MessageChannel()
+  serveCore(channel.port2 as unknown as HostPort)
+  const worker: WorkerSimulation = await handle.moveToWorker(channel.port1 as unknown as ClientPort, {
+    clock: 'manual',
+    shared,
+  })
+  for (const sim of [worker, reference] as const) {
+    for (const tribe of game.world.tribes) {
+      sim.enableAi(tribe.tribe)
+      sim.configureAi(tribe.tribe, PERSONALITIES.steady)
+    }
+  }
+  await worker.flush()
+
+  const seen = new Set<string>()
+  let agreed = true
+  let firstDisagreement = ''
+  const boats = (sim: Simulation | WorkerSimulation) =>
+    Array.from({ length: sim.boatCount }, (_, id) =>
+      `${sim.boatTribe(id)}:${sim.boatState(id)}:${sim.boatPassengers(id)}:${sim.boatHealth(id).toFixed(3)}`).join(' ')
+  let boatsAgreed = true
+  for (let t = 0; t < 400_000 && !seen.has('boatLanded'); t += STEP) {
+    worker.advance(STEP)
+    reference.tick(STEP)
+    await worker.flush()
+    worker.tick(STEP)
+    const mine = JSON.stringify(worker.stepEvents)
+    const theirs = JSON.stringify(reference.stepEvents)
+    if (agreed && mine !== theirs) {
+      agreed = false
+      firstDisagreement = `step ${reference.stepCount}: ${mine.slice(0, 120)} vs ${theirs.slice(0, 120)}`
+    }
+    boatsAgreed &&= boats(worker) === boats(reference)
+    for (const event of worker.stepEvents) seen.add(event.type)
+  }
+  check(`${label}: the worker reports boats launched, sailing and landing`,
+    seen.has('boatLaunched') && seen.has('boatSailed') && seen.has('boatLanded'),
+    `${[...seen].filter((type) => type.startsWith('boat')).join(', ')} by step ${worker.stepCount}`)
+  check(`${label}: every step's events match the in-process core's`, agreed, firstDisagreement)
+  check(`${label}: each boat's tribe, state, passengers and health come with the snapshot, every step`,
+    boatsAgreed && worker.boatCount > 0, boats(worker))
+  check(`${label}: and the boat buffer is the core's`, worker.boatInstanceFloats === reference.boatInstanceFloats &&
+    worker.boatInstances().every((value, i) => Object.is(value, reference.boatInstances()[i])))
+
+  // A boat command is a command on the worker, answered as in-process.
+  const sea: Vec3 = [0, 0, 0]
+  for (let id = 0; id < reference.boatCount && sea[0] === 0 && sea[1] === 0; id += 1) {
+    const base = id * reference.boatInstanceFloats
+    sea[0] = reference.boatInstances()[base]!
+    sea[1] = reference.boatInstances()[base + 1]!
+    sea[2] = reference.boatInstances()[base + 2]!
+  }
+  const spawned = worker.spawnBoat(sea, 3)
+  check(`${label}: spawning a boat is a command, answered as in-process`,
+    spawned instanceof Promise && (await spawned) === reference.spawnBoat(sea, 3), `${await spawned}`)
+  await step2(worker, reference)
+  check(`${label}: and the worlds are the same`, stateDigest(worker) === stateDigest(reference) &&
+    worker.stepCount === reference.stepCount && boats(worker) === boats(reference), `step ${worker.stepCount}`)
+  worker.dispose()
+  channel.port1.close()
+  channel.port2.close()
+}
+
+/** One more step on both, the worker's published. */
+async function step2(worker: WorkerSimulation, reference: Simulation) {
+  worker.advance(STEP)
+  reference.tick(STEP)
+  await worker.flush()
+  worker.tick(STEP)
+}
+
 // Without a reply the client must not hang, nor take a wrong world.
 async function rejectsAMismatch() {
   console.log('\n--- a replay that does not match')
@@ -331,6 +413,8 @@ await run(true)
 await run(false)
 await templeReach(true)
 await templeReach(false)
+await wideWater(true)
+await wideWater(false)
 await rejectsAMismatch()
 
 finish('worker')

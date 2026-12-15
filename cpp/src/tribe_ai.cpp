@@ -157,6 +157,10 @@ void TribeAi::step(double dt_seconds) {
 }
 
 AiAction TribeAi::think(std::int32_t tribe, Mind& mind) {
+  crossing_ = Crossing{};
+  if (personality(tribe).ferry && boats_ != nullptr) {
+    plan_crossing(tribe, mind);
+  }
   if (stop_breeding(tribe, mind)) {
     return AiAction::kSettle;
   }
@@ -179,6 +183,9 @@ AiAction TribeAi::think(std::int32_t tribe, Mind& mind) {
   if (try_chop(tribe, mind)) {
     return AiAction::kChop;
   }
+  if (try_launch(tribe)) {
+    return AiAction::kLaunch;
+  }
   if (try_train(tribe)) {
     return AiAction::kTrain;
   }
@@ -190,6 +197,10 @@ AiAction TribeAi::think(std::int32_t tribe, Mind& mind) {
   }
   if (try_preach(tribe, mind)) {
     return AiAction::kPreach;
+  }
+  const AiAction ferried = try_ferry(tribe, mind);
+  if (ferried != AiAction::kWait) {
+    return ferried;
   }
   if (try_attack(tribe, mind)) {
     return AiAction::kAttack;
@@ -449,6 +460,10 @@ AiAction TribeAi::try_build(std::int32_t tribe, Mind& mind) {
   if (huts_->cost(HutKind::kDwelling, tribe) > 0) {
     if (huts_of(tribe, HutKind::kTraining) == 0) {
       kind = HutKind::kTraining;
+    } else if (crossing_.wanted && huts_of(tribe, HutKind::kBoatYard) == 0) {
+      // Warriors first, then the yard to carry them: there is no other way
+      // to the enemy.
+      kind = HutKind::kBoatYard;
     } else if (wants.preachers > 0 && huts_of(tribe, HutKind::kTemple) == 0) {
       kind = HutKind::kTemple;
     } else if (wants.firewarriors > 0 && huts_of(tribe, HutKind::kFireHut) == 0) {
@@ -491,21 +506,26 @@ AiAction TribeAi::try_build(std::int32_t tribe, Mind& mind) {
     mind.spoiled.push_back(pad);
   }
 
-  // Nodes near home, nearest first.
+  // Nodes near home, nearest first. A yard goes on the coast, wherever on
+  // the tribe's own land that is.
+  const bool yard = launches(kind);
   const double reach = personality(tribe).build_reach / radius;
   ranked_.clear();
   for (std::int32_t node = 0; node < grid_->node_count(); ++node) {
-    if (!grid_->walkable(node)) {
+    if (!grid_->walkable(node) || (yard && !at_home(node))) {
       continue;
     }
     double at[3];
     node_dir(*grid_, node, at);
     const double angle = angle_between(at, mind.home);
-    if (angle <= reach) {
+    if (yard || angle <= reach) {
       ranked_.emplace_back(angle, node);
     }
   }
   std::sort(ranked_.begin(), ranked_.end());
+  // A yard's coast may be out of her range from home: the nearest pad she
+  // could level, if she walked to it.
+  std::int32_t walk_to = -1;
 
   // A Flatten writes a disc: keep it off every hut standing, so it never
   // drags a pad already built on.
@@ -540,9 +560,20 @@ AiAction TribeAi::try_build(std::int32_t tribe, Mind& mind) {
     const SpellResult can = shamans_->check(Spell::kFlatten, tribe, target);
     if (can == SpellResult::kOk || can == SpellResult::kNoMana || can == SpellResult::kCooling) {
       to_flatten = node;
+    } else if (yard && can == SpellResult::kOutOfRange && walk_to < 0) {
+      walk_to = node;
     }
   }
 
+  if (to_flatten < 0 && walk_to >= 0 && shaman_idle(tribe)) {
+    // She walks down to the coast, and levels the pad from there on a later
+    // think.
+    double at[3];
+    node_dir(*grid_, walk_to, at);
+    ids_.assign(1, followers_->shaman(tribe));
+    return followers_->order_move(ids_, at[0], at[1], at[2]) > 0 ? AiAction::kToShore
+                                                                 : AiAction::kWait;
+  }
   if (to_flatten < 0 || !shaman_idle(tribe)) {
     return AiAction::kWait;
   }
@@ -640,9 +671,10 @@ void TribeAi::idle_fighters(std::int32_t tribe,
 
 bool TribeAi::try_chop(std::int32_t tribe, const Mind& mind) {
   idle_braves(tribe, ids_);
-  // One brave stays back for a training hut that could take him now, or
-  // chopping would keep every hand busy and nobody would ever train.
-  if (!ids_.empty() && trainer(tribe) >= 0) {
+  // One brave stays back for a training hut that could take him now, or a
+  // yard that could build a boat, or chopping would keep every hand busy and
+  // nobody would ever train.
+  if (!ids_.empty() && (trainer(tribe) >= 0 || boatwright(tribe) >= 0)) {
     ids_.pop_back();
   }
   if (ids_.empty()) {
@@ -881,6 +913,228 @@ bool TribeAi::try_attack(std::int32_t tribe, const Mind& mind) {
   }
   const double* e = followers_->direction(enemy);
   return followers_->order_attack(ids_, e[0], e[1], e[2]) > 0;
+}
+
+std::int32_t TribeAi::fleet(std::int32_t tribe) const {
+  std::int32_t total = 0;
+  for (std::int32_t b = 0; b < boats_->count(); ++b) {
+    if (boats_->tribe(b) == tribe &&
+        boats_->state(b) != static_cast<std::int32_t>(BoatState::kBeached)) {
+      ++total;
+    }
+  }
+  return total;
+}
+
+void TribeAi::plan_crossing(std::int32_t tribe, const Mind& mind) {
+  const std::int32_t enemy = enemy_shaman(tribe, mind.home);
+  if (enemy < 0) {
+    return;
+  }
+  const double* e = followers_->direction(enemy);
+  const std::int32_t enemy_node = grid_->nearest_walkable_node(e[0], e[1], e[2]);
+  const std::int32_t home_node =
+      grid_->nearest_walkable_node(mind.home[0], mind.home[1], mind.home[2]);
+  if (enemy_node < 0 || home_node < 0) {
+    return;
+  }
+  flood(home_node);
+  if (reached(enemy_node)) {
+    return;  // A way on foot: nothing to cross.
+  }
+
+  // The tribe's own land, kept while the enemy's is flooded.
+  const auto nodes = static_cast<std::size_t>(grid_->node_count());
+  if (home_stamp_.size() != nodes) {
+    home_stamp_.assign(nodes, 0);
+    home_generation_ = 0;
+  }
+  if (++home_generation_ == 0) {
+    std::fill(home_stamp_.begin(), home_stamp_.end(), 0);
+    home_generation_ = 1;
+  }
+  const std::int32_t* offsets = grid_->neighbor_offsets();
+  const std::int32_t* neighbors = grid_->neighbors();
+  std::vector<std::int32_t>& coast = more_;
+  coast.clear();
+  for (const std::int32_t node : queue_) {
+    home_stamp_[static_cast<std::size_t>(node)] = home_generation_;
+    for (std::int32_t link = offsets[node]; link < offsets[node + 1]; ++link) {
+      if (grid_->wet(neighbors[link])) {
+        coast.push_back(node);
+        break;
+      }
+    }
+  }
+
+  // A strait a bridge spans is the bridge's to cross, for a tribe that
+  // bridges at all.
+  flood(enemy_node);
+  if (personality(tribe).bridges && shamans_->unlock_at(tribe, Spell::kLandBridge) != kSpellNever) {
+    const double cos_reach =
+        std::cos(spell_rules(Spell::kLandBridge).range / grid_->planet_radius());
+    for (const std::int32_t from : coast) {
+      const float* a = grid_->direction(from);
+      for (const std::int32_t to : queue_) {
+        const float* b = grid_->direction(to);
+        const double cosine = static_cast<double>(a[0]) * b[0] + static_cast<double>(a[1]) * b[1] +
+                              static_cast<double>(a[2]) * b[2];
+        if (cosine >= cos_reach) {
+          return;
+        }
+      }
+    }
+  }
+
+  // The sea that washes the tribe's coast, flooded out along the sea layer.
+  if (sea_stamp_.size() != nodes) {
+    sea_stamp_.assign(nodes, 0);
+    sea_generation_ = 0;
+  }
+  if (++sea_generation_ == 0) {
+    std::fill(sea_stamp_.begin(), sea_stamp_.end(), 0);
+    sea_generation_ = 1;
+  }
+  const auto afloat = [&](std::int32_t node) {
+    return sea_stamp_[static_cast<std::size_t>(node)] == sea_generation_;
+  };
+  std::vector<std::int32_t>& sea = ids_;
+  sea.clear();
+  for (const std::int32_t node : coast) {
+    for (std::int32_t link = offsets[node]; link < offsets[node + 1]; ++link) {
+      const std::int32_t next = neighbors[link];
+      if (!afloat(next) && grid_->sailable(next)) {
+        sea_stamp_[static_cast<std::size_t>(next)] = sea_generation_;
+        sea.push_back(next);
+      }
+    }
+  }
+  for (std::size_t head = 0; head < sea.size(); ++head) {
+    const std::int32_t node = sea[head];
+    for (std::int32_t link = offsets[node]; link < offsets[node + 1]; ++link) {
+      const std::int32_t next = neighbors[link];
+      if (!afloat(next) && grid_->sea_steppable(node, link)) {
+        sea_stamp_[static_cast<std::size_t>(next)] = sea_generation_;
+        sea.push_back(next);
+      }
+    }
+  }
+  const auto on_sea = [&](std::int32_t node) {
+    for (std::int32_t link = offsets[node]; link < offsets[node + 1]; ++link) {
+      if (afloat(neighbors[link])) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Land as near the enemy shaman as the sea reaches; and the tribe's own
+  // dock nearest home, for the empty boat to come back to.
+  Crossing plan;
+  double best = 0.0;
+  for (const std::int32_t node : queue_) {
+    if (!grid_->dockside(node) || !on_sea(node)) {
+      continue;
+    }
+    double at[3];
+    node_dir(*grid_, node, at);
+    const double angle = angle_between(at, e);
+    if (plan.landing < 0 || angle < best) {
+      plan.landing = node;
+      best = angle;
+    }
+  }
+  double nearest_home = 0.0;
+  for (const std::int32_t node : coast) {
+    if (!grid_->dockside(node) || !on_sea(node)) {
+      continue;
+    }
+    double at[3];
+    node_dir(*grid_, node, at);
+    const double angle = angle_between(at, mind.home);
+    if (plan.home_dock < 0 || angle < nearest_home) {
+      plan.home_dock = node;
+      nearest_home = angle;
+    }
+  }
+  plan.wanted = plan.landing >= 0 && plan.home_dock >= 0;
+  crossing_ = plan;
+}
+
+std::int32_t TribeAi::boatwright(std::int32_t tribe) const {
+  if (!crossing_.wanted || fleet(tribe) > 0 || stores_->wood(tribe) < kBoatWoodCost) {
+    return -1;
+  }
+  return open_hut(tribe, HutKind::kBoatYard);
+}
+
+bool TribeAi::try_launch(std::int32_t tribe) {
+  const std::int32_t yard = boatwright(tribe);
+  if (yard < 0) {
+    return false;
+  }
+  idle_braves(tribe, ids_);
+  return !ids_.empty() && huts_->order_enter(ids_, yard) > 0;
+}
+
+AiAction TribeAi::try_ferry(std::int32_t tribe, const Mind& mind) {
+  if (!crossing_.wanted) {
+    return AiAction::kWait;
+  }
+  // A muster at a time, as far as a boat holds.
+  const std::int32_t party = std::min(personality(tribe).muster, kBoatCapacity);
+  double landing[3];
+  node_dir(*grid_, crossing_.landing, landing);
+  double home_dock[3];
+  node_dir(*grid_, crossing_.home_dock, home_dock);
+
+  for (std::int32_t b = 0; b < boats_->count(); ++b) {
+    const auto state = static_cast<BoatState>(boats_->state(b));
+    if (boats_->tribe(b) != tribe || state != BoatState::kMoored) {
+      continue;
+    }
+    const std::int32_t aboard = boats_->passengers(b);
+    const std::int32_t dock = boats_->dock(b);
+    const bool home_side = dock >= 0 && at_home(dock);
+
+    // Loaded: across, to land them by the enemy shaman.
+    if (aboard >= party || (aboard > 0 && !home_side)) {
+      if (boats_->order_sail(b, landing[0], landing[1], landing[2])) {
+        return AiAction::kSail;
+      }
+      continue;
+    }
+    // Empty and away: home for the next party.
+    if (!home_side) {
+      if (aboard == 0 && boats_->incoming(b) == 0 &&
+          boats_->order_sail(b, home_dock[0], home_dock[1], home_dock[2])) {
+        return AiAction::kSail;
+      }
+      continue;
+    }
+    // At home with room: the idle fighters on home ground go aboard.
+    const std::int32_t room = party - aboard - boats_->incoming(b);
+    if (room <= 0) {
+      continue;
+    }
+    idle_fighters(tribe, mind.home, ids_, queue_);
+    ids_.insert(ids_.end(), queue_.begin(), queue_.end());
+    std::vector<std::int32_t>& boarders = queue_;
+    boarders.clear();
+    for (const std::int32_t f : ids_) {
+      const double* at = followers_->direction(f);
+      if (at_home(grid_->nearest_walkable_node(at[0], at[1], at[2]))) {
+        boarders.push_back(f);
+      }
+    }
+    if (!boarders.empty()) {
+      const std::vector<std::int32_t> sent = boarders;
+      if (boats_->order_board(sent, b) > 0) {
+        return AiAction::kBoard;
+      }
+    }
+  }
+  return AiAction::kWait;
 }
 
 }  // namespace inkulous

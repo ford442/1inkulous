@@ -28,6 +28,18 @@ enum class EventType : std::int32_t {
   // is the shooter, the direction the one hit. Drawn as a bolt, simulated as
   // a hit there and then.
   kBolt = 8,
+  // A boat yard launched a boat: `tribe` its owner, `kind` the Vehicle, the
+  // direction the boat and the origin the yard.
+  kBoatLaunched = 9,
+  // A boat cast off from its mooring: `value` is how many are aboard.
+  kBoatSailed = 10,
+  // A boat put its passengers ashore, at its landing or where it was
+  // beached: the direction is where they stepped off, the origin the boat,
+  // `value` how many.
+  kBoatLanded = 11,
+  // A boat sank with `value` aboard, each also reported as a death;
+  // `source_tribe` is whoever struck it last.
+  kBoatSunk = 12,
 };
 
 // Packed floats for the snapshot ABI. Directions are unit vectors; amount is

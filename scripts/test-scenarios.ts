@@ -248,7 +248,7 @@ for (const id of ids) {
     return [data[b]!, data[b + 1]!, data[b + 2]!]
   }
   const routes = world.tribes.slice(1).map((t) => sim.module._core_nav_route(...at(0), ...at(t.tribe), 0) >= 0)
-  check(`${id}: ${separate ? 'every village on its own landmass, so only a bridge joins them' : 'every village can be walked to'}`,
+  check(`${id}: ${separate ? 'every village on its own landmass, so only a bridge or a boat joins them' : 'every village can be walked to'}`,
     separate ? routes.every((r) => !r) : routes.every(Boolean), routes.join(','))
 }
 
@@ -287,7 +287,7 @@ for (const id of ids) {
     sim.population(player) === before + 1, `${before} -> ${sim.population(player)}`)
 }
 
-check('every personality is the thirteen weights the core takes', Object.values(PERSONALITIES).every((w) => Object.keys(w).length === 13))
+check('every personality is the fourteen weights the core takes', Object.values(PERSONALITIES).every((w) => Object.keys(w).length === 14))
 
 // --- baked is the same world ----------------------------------------------------------
 

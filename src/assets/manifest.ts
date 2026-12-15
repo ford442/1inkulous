@@ -67,6 +67,8 @@ export const MANIFEST = {
   'audio.convert': { kind: 'audio', url: 'audio/convert.ogg', optional: true, group: 'deferred' },
   'audio.bolt': { kind: 'audio', url: 'audio/bolt.ogg', optional: true, group: 'deferred' },
   'audio.click': { kind: 'audio', url: 'audio/click.ogg', optional: true, group: 'deferred' },
+  'audio.splash': { kind: 'audio', url: 'audio/splash.ogg', optional: true, group: 'deferred' },
+  'audio.horn': { kind: 'audio', url: 'audio/horn.ogg', optional: true, group: 'deferred' },
 
   // A looping bed on the music bus. There is no synthesised stand-in: without
   // the file the music bus is simply quiet.

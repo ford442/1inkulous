@@ -4,9 +4,16 @@ import {
   FOLLOWER_PREVIOUS_OFFSET,
   FOLLOWER_RADIUS_FRACTION,
 } from '../game/followers'
+import { BOAT_SELECTED } from '../game/boats'
 import { HUT_HEIGHT_RATIO } from '../game/huts'
+import { BOAT_INSTANCE, BoatState } from '../sim/boat'
 import { HutSite } from '../sim/hutSite'
-import { MAX_FOLLOWER_INSTANCES, MAX_HUT_INSTANCES, MAX_TREE_INSTANCES } from '../wasm/core-limits'
+import {
+  MAX_BOAT_INSTANCES,
+  MAX_FOLLOWER_INSTANCES,
+  MAX_HUT_INSTANCES,
+  MAX_TREE_INSTANCES,
+} from '../wasm/core-limits'
 import { SpellResult } from '../sim/spell'
 import { CANVAS_ASPECT, drawingBufferSize, effectivePixelRatio } from '../viewport'
 import { createGpuTimer, type GpuTimings } from './gpuTimer'
@@ -32,11 +39,21 @@ import {
   type Vec3,
 } from './math'
 import { consumeDirtyRange, VERTEX_BYTES, VERTEX_FLOATS } from './mesh/cubeSphere'
+import { BOAT_VERTEX_BYTES, createBoatMesh } from './mesh/boatMesh'
 import { createFollowerMesh, FOLLOWER_VERTEX_BYTES, type FollowerMesh } from './mesh/followerMesh'
 import { createHutMesh, HUT_VERTEX_BYTES } from './mesh/hutMesh'
 import { createTreeMesh, TREE_VERTEX_BYTES } from './mesh/treeMesh'
-import { burstsForBolt, burstsForConversion, burstsForLanding, createParticles, STEP_FLOATS } from './particles'
+import {
+  burstsForBolt,
+  burstsForConversion,
+  burstsForLanding,
+  burstsForSplash,
+  burstsForWake,
+  createParticles,
+  STEP_FLOATS,
+} from './particles'
 import atmosphereShader from './shaders/atmosphere.wgsl'
+import boatShader from './shaders/boat.wgsl'
 import compositeShader from './shaders/composite.wgsl'
 import followerShader from './shaders/follower.wgsl'
 import hutShader from './shaders/hut.wgsl'
@@ -69,6 +86,8 @@ const AIR_RADIUS = 1.12
  * drawn under water.
  */
 const WATER_LIFT = 0.04
+/** Seconds between wake puffs off a boat under way. */
+const WAKE_SECONDS = 0.12
 /** Noon sunlight. The same warm white the shaders used before the sun moved. */
 const SUN_COLOR: Vec3 = [1.0, 0.97, 0.9]
 
@@ -154,6 +173,7 @@ export async function createRenderer(
   const hutInstanceStride = game.huts.instanceFloats * 4
   const treeInstanceStride = game.trees.instanceFloats * 4
   const followerInstanceStride = game.followers.instanceFloats * 4
+  const boatInstanceStride = game.boats.instanceFloats * 4
   const { device, context, format, features, lost } = await initWebGpu(
     canvas,
     {
@@ -163,6 +183,7 @@ export async function createRenderer(
         MAX_FOLLOWER_INSTANCES * followerInstanceStride,
         HUT_INSTANCE_SLOTS * hutInstanceStride,
         MAX_TREE_INSTANCES * treeInstanceStride,
+        MAX_BOAT_INSTANCES * boatInstanceStride,
       ),
       maxUniformBufferBindingSize: Math.max(FRAME_BYTES, STEP_FLOATS * 4),
     },
@@ -331,6 +352,31 @@ export async function createRenderer(
     maxInstances: MAX_TREE_INSTANCES,
   })
 
+  const boatMesh = createBoatMesh({ length: game.boats.length, beam: game.boats.beam })
+  const boats = createInstancedMesh(factory, {
+    label: 'boats',
+    code: boatShader,
+    mesh: boatMesh,
+    vertexStride: BOAT_VERTEX_BYTES,
+    vertexAttributes: meshAttributes,
+    // Straight from the core's boat buffer, laid out like a follower's:
+    // position(3), heading(3), tribe, state, the position(3) and heading(3)
+    // the last step began from, passengers, health.
+    instanceStride: boatInstanceStride,
+    instanceAttributes: [
+      { shaderLocation: 3, offset: 0, format: 'float32x3' },
+      { shaderLocation: 4, offset: 12, format: 'float32x3' },
+      { shaderLocation: 5, offset: 24, format: 'float32' },
+      { shaderLocation: 6, offset: 28, format: 'float32' },
+      { shaderLocation: 7, offset: FOLLOWER_PREVIOUS_OFFSET * 4, format: 'float32x3' },
+      { shaderLocation: 8, offset: FOLLOWER_PREVIOUS_OFFSET * 4 + 12, format: 'float32x3' },
+      { shaderLocation: 9, offset: BOAT_INSTANCE.health * 4, format: 'float32' },
+    ],
+    maxInstances: MAX_BOAT_INSTANCES,
+  })
+  // A wake puff behind each boat under way, this often.
+  let wakeSeconds = 0
+
   const particles = createParticles(factory, { f16: features.shaderF16, planetRadius: planet.radius })
 
   // --- the frame's bind groups -------------------------------------------------
@@ -486,7 +532,8 @@ export async function createRenderer(
       `WebGPU ready — cube-sphere planet (${mesh.triangleCount} triangles) with sea, air and ` +
       `${SHADOW_SIZE}² sun shadows, followers instanced (${followerMesh.triangleCount} triangles each), ` +
       `huts instanced (${hutMesh.triangleCount} each), ` +
-      `trees instanced (${treeMesh.triangleCount} each) — ` +
+      `trees instanced (${treeMesh.triangleCount} each), ` +
+      `boats instanced (${boatMesh.triangleCount} each) — ` +
       `${canvas.width}×${canvas.height} at ${effectivePixelRatio(window.devicePixelRatio)}×, ` +
       `${SAMPLE_COUNT}× MSAA, reversed-Z ${DEPTH_FORMAT}` +
       (featureList.length > 0 ? `, ${featureList.join(', ')}` : ', no optional features'),
@@ -611,6 +658,32 @@ export async function createRenderer(
       const treeData = currentGame.trees.instances()
       const treeCount = Math.min(treeData.length / currentGame.trees.instanceFloats, MAX_TREE_INSTANCES)
       trees.write(treeData, treeCount)
+      const boatData = currentGame.boats.instances()
+      const boatCount = Math.min(boatData.length / currentGame.boats.instanceFloats, MAX_BOAT_INSTANCES)
+      boats.write(boatData, boatCount)
+
+      // A wake off the stern of every boat under way, on the water's surface.
+      wakeSeconds += dt
+      if (wakeSeconds >= WAKE_SECONDS) {
+        wakeSeconds = 0
+        const stride = currentGame.boats.instanceFloats
+        const water = planet.radius + planet.maxHeight * WATER_LIFT
+        for (let id = 0; id < boatCount; id += 1) {
+          const at = id * stride
+          const state = boatData[at + BOAT_INSTANCE.state]! % BOAT_SELECTED
+          if (state !== BoatState.sailing && state !== BoatState.landing) {
+            continue
+          }
+          const p = boatData.subarray(at, at + 3)
+          const h = boatData.subarray(at + BOAT_INSTANCE.heading, at + BOAT_INSTANCE.heading + 3)
+          const back = currentGame.boats.length * 0.55
+          const sx = p[0]! - h[0]! * back
+          const sy = p[1]! - h[1]! * back
+          const sz = p[2]! - h[2]! * back
+          const scale = water / (Math.hypot(sx, sy, sz) || 1)
+          particles.emit(burstsForWake([sx * scale, sy * scale, sz * scale], planet.radius))
+        }
+      }
 
       for (const landing of currentGame.takeSpellLandings()) {
         particles.emit(burstsForLanding(landing, planet.surfacePointAt(landing.target), planet.radius))
@@ -623,6 +696,8 @@ export async function createRenderer(
           particles.emit(burstsForBolt(effect, from, to, planet.radius))
         } else if (effect.type === 'converted') {
           particles.emit(burstsForConversion(planet.surfacePointAt(effect.position), planet.radius))
+        } else if (effect.type === 'boat' && effect.what !== 'sailed') {
+          particles.emit(burstsForSplash(planet.surfacePointAt(effect.position), planet.radius, effect.what === 'sunk'))
         }
       }
 
@@ -659,6 +734,7 @@ export async function createRenderer(
       followers.draw(shadowPass, followerCount, { shadow: true })
       trees.draw(shadowPass, treeCount, { shadow: true })
       huts.draw(shadowPass, hutCount, { shadow: true })
+      boats.draw(shadowPass, boatCount, { shadow: true })
       shadowPass.end()
 
       const frameTargets = ensureTargets()
@@ -688,6 +764,7 @@ export async function createRenderer(
       followers.draw(scene, followerCount)
       trees.draw(scene, treeCount)
       huts.draw(scene, hutCount)
+      boats.draw(scene, boatCount)
       drawPlanetMesh(scene, waterMaterial.pipeline)
       drawPlanetMesh(scene, airMaterial.pipeline)
       if (ghostInstance) {

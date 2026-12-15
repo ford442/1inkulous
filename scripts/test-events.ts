@@ -412,7 +412,7 @@ async function compareSnapshots(shared: boolean) {
     role: 1, shaman: i === 0, dir: [0, 0, 1], amount: 0.25, value: 9,
     origin: type === 'bolt' || type === 'converted' ? [0.5, -0.75, 0.25] : [0, 0, 0],
   }))
-  const layout = snapshotLayout(1, 8, 9, 8)
+  const layout = snapshotLayout(1, 8, 9, 8, 16)
   const checkSlot = (buffer: ArrayBufferLike, name: string) => {
     const { header, floats } = viewSnapshot(buffer, layout)
     header[H.stepCount] = 42

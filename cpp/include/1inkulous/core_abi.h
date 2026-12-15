@@ -248,6 +248,11 @@ void core_follower_set_speed(double speed);
 int core_follower_hut(int id);
 // The tree a follower has been sent to chop, or -1 (also for a bad id).
 int core_follower_tree(int id);
+// The boat a follower is walking to board or has just stepped off, or -1
+// (also for a bad id); and which: 0 neither, 1 embarking, 2 disembarking.
+// Mirrors inkulous::Passage.
+int core_follower_boat(int id);
+int core_follower_passage(int id);
 
 // A follower's role: 0 brave, 1 warrior, 2 preacher, 3 firewarrior; -1 for a
 // bad id. Mirrors inkulous::Role, and rides in the instance flags from bit 3
@@ -289,7 +294,8 @@ double core_convert_seconds(void);
 // The buildings: kind 0 a dwelling, which houses and breeds; kind 1 a
 // training hut, 2 a temple and 3 a fire hut, which turn a brave and some
 // wood into a warrior, a preacher and a firewarrior; kind 4 a guard tower,
-// which a warrior or firewarrior mans and shoots from. Mirrors
+// which a warrior or firewarrior mans and shoots from; kind 5 a boat yard,
+// which a brave works in to launch a boat into the water beside it. Mirrors
 // inkulous::HutKind. Either stands on the nav node nearest the point it is
 // placed at, and that node with its neighbours is its footprint: dry, level,
 // and from then on blocked to every route and step, like water.
@@ -300,7 +306,8 @@ double core_convert_seconds(void);
 // Whether `tribe` could build a hut of `kind` on the node nearest the
 // direction: 0 yes, otherwise the reason — 1 no grid (or an unknown kind),
 // 2 water, 3 uneven, 4 the footprint overlaps or touches another hut's, 5
-// the hut ceiling is reached, 6 the tribe is short of the wood. A negative
+// the hut ceiling is reached, 6 the tribe is short of the wood, 7 a boat
+// yard with no sailable water within reach of its pad. A negative
 // tribe asks about the ground alone. Mirrors inkulous::HutSite.
 int core_hut_site(double x, double y, double z, int kind, int tribe);
 
@@ -367,6 +374,67 @@ int core_hut_kind_capacity(int kind);
 int core_hut_trainee_cost(int kind);
 double core_hut_train_seconds(int kind);
 double core_tower_reach(void);
+
+// --- boats ---------------------------------------------------------------
+//
+// Boats sail the nav graph's sea layer: water at least a cell from the shore,
+// and the margin beside it a boat comes alongside in. A boat yard launches
+// one; followers board one lying alongside a dock and are carried as
+// passengers, out of the follower set and still their tribe's; sent at a
+// coast it lands them as ordinary followers. Ids are dense indices into the
+// boat instance buffer and shift down when a boat sinks, like followers'.
+
+// Puts a boat of `tribe` on the sailable node nearest the direction. Returns
+// its id, or -1 with no grid, no sea nearby, a bad tribe or no room. For
+// tests, scenarios and the editor; a boat yard is the way in play.
+int core_boat_spawn(double x, double y, double z, int tribe);
+int core_boat_count(void);
+void core_boats_clear(void);
+
+// Packed render instances: core_boat_instance_floats() floats each, in id
+// order — position(3) at sea level, heading(3), tribe, state, then the
+// position(3) and heading(3) it had as the last step began, passengers
+// aboard and health as 0..1 of a new boat's. Draw it between the two poses by
+// core_step_alpha(), as followers. Re-read the pointer per frame.
+float* core_boat_instances(void);
+int core_boat_instance_floats(void);
+
+// -1 for a bad id. State: 0 moored, 1 sailing, 2 sailing to land a party, 3
+// beached (mirrors inkulous::BoatState).
+int core_boat_tribe(int id);
+int core_boat_state(int id);
+int core_boat_passengers(int id);
+// Followers walking to board boat `id`.
+int core_boat_incoming(int id);
+// The dockside nav node boat `id` lies alongside, or -1 when it lies out at
+// sea, is under way or beached: only then can anyone board.
+int core_boat_dock(int id);
+// Health left, 0 for a bad id; and a setter for tests, clamped. At 0 it
+// sinks on the next step with everyone aboard.
+double core_boat_health(int id);
+void core_boat_set_health(int id, double health);
+
+// Sends the selected followers of boat `id`'s tribe, the shaman aside, to
+// board it, as many as it has room for. Returns how many went.
+int core_boat_order_board(int id);
+// Sends boat `id` to the point under the direction: across the sea, or, when
+// the point is on land, to the water off the coast nearest it, to put its
+// passengers ashore there and walk them on to the point. Returns 1, or 0
+// when there is no way by sea or the boat cannot go.
+int core_boat_order_sail(int id, double x, double y, double z);
+// Copies the waypoints boat `id` has still to reach into the route buffer
+// (see core_route_points) and returns how many; -1 for a bad id.
+int core_boat_route(int id);
+
+// Fixed rules: people a boat carries, its health new, the wood and seconds
+// one takes a yard, its speed in world units per second, and how close a
+// dock must lie for boarding and landing, in world units.
+int core_boat_capacity(void);
+double core_boat_max_health(void);
+int core_boat_cost(void);
+double core_boat_build_seconds(void);
+double core_boat_speed(void);
+double core_boat_dock_reach(void);
 
 // --- wood and trees -------------------------------------------------------
 //
@@ -536,8 +604,9 @@ int core_ai_enabled(int tribe);
 // shaman to the shore to bridge from, 3 built a hut, 4 flattened a pad, 5
 // sent braves to chop, 6 sent a brave to train, 7 sent warriors to attack, 8
 // sent braves home to breed, 9 manned a guard tower, 10 turned out to
-// defend the village, 11 sent preachers to convert (mirrors
-// inkulous::AiAction) — how many thinks did something, and how many there
+// defend the village, 11 sent preachers to convert, 12 sent a brave into a
+// boat yard to launch a boat, 13 sent fighters aboard a boat, 14 set a boat
+// sailing (mirrors inkulous::AiAction) — how many thinks did something, and how many there
 // have been.
 int core_ai_last_action(int tribe);
 int core_ai_actions(int tribe);
@@ -550,8 +619,9 @@ double core_ai_think_seconds(void);
 // never), idle warriors it gathers at home before marching, braves it keeps
 // housed to breed, whether it bridges (0 or 1), the preachers and
 // firewarriors it keeps and the guard towers it builds (0 none), the escort
-// of fighters each band of preachers takes, and whether it defends the
-// village (0 or 1). Each is clamped. Kept across core_ai_enable;
+// of fighters each band of preachers takes, whether it defends the
+// village (0 or 1), and whether it ferries a party across a sea no bridge
+// spans by boat (0 or 1). Each is clamped. Kept across core_ai_enable;
 // core_world_clear puts the defaults back. Returns 1, or 0 for a bad tribe.
 int core_ai_configure(int tribe,
                       double think_seconds,
@@ -566,9 +636,10 @@ int core_ai_configure(int tribe,
                       int firewarriors,
                       int towers,
                       int escort,
-                      int defend);
+                      int defend,
+                      int ferry);
 // One weight as the AI holds it, in the order core_ai_configure takes them
-// (0 think_seconds .. 7 bridges .. 12 defend); 0 for a bad tribe or field.
+// (0 think_seconds .. 7 bridges .. 12 defend, 13 ferry); 0 for a bad tribe or field.
 double core_ai_personality(int tribe, int field);
 
 #ifdef __cplusplus

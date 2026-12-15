@@ -194,6 +194,29 @@ export function burstsForConversion(at: Vec3, planetRadius: number): ParticleBur
   ]
 }
 
+/**
+ * A boat's wake: a little foam kicked up off the water behind its stern, a
+ * burst every so often while it is under way. `stern` is a point on the
+ * water's surface.
+ */
+export function burstsForWake(stern: Vec3, planetRadius: number): ParticleBurst[] {
+  const r = planetRadius
+  return [
+    { center: stern, radius: 0.004, color: [0.92, 0.96, 1.0], size: 0.0035 * r, count: 14, speed: 0.025 * r, life: 0.9, spread: 0.9, variation: 0.15 },
+  ]
+}
+
+/**
+ * A splash: a boat launched, landing its party, or going down. `big` for a
+ * sinking, the rest are a boat's bow meeting the water.
+ */
+export function burstsForSplash(at: Vec3, planetRadius: number, big: boolean): ParticleBurst[] {
+  const r = planetRadius
+  return [
+    { center: at, radius: big ? 0.012 : 0.006, color: [0.8, 0.9, 1.0], size: 0.005 * r, count: big ? 260 : 90, speed: (big ? 0.14 : 0.08) * r, life: 1.1, spread: 0.6, variation: 0.25 },
+  ]
+}
+
 export type Particles = {
   readonly bytesPerParticle: number
   /** Queues bursts for the next step. */

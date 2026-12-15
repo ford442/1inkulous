@@ -26,6 +26,7 @@ FetchContent_MakeAvailable(doctest)
 add_executable(core_tests
   main.cpp
   test_abi.cpp
+  test_boats.cpp
   test_ai.cpp
   test_clock.cpp
   test_combat.cpp

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "1inkulous/boats.hpp"
 #include "1inkulous/catalog.gen.hpp"
 #include "1inkulous/followers.hpp"
 #include "1inkulous/huts.hpp"
@@ -79,7 +80,8 @@ constexpr double kBlastHeight = 0.02;
 // more than any height on the planet, so everything but the very rim lands
 // on the target exactly.
 constexpr double kSpellFlattenRate = 1.0;
-constexpr double kLightningDamage = kRoleStats[static_cast<std::int32_t>(Role::kWarrior)].damage_per_second;
+constexpr double kLightningDamage =
+    kRoleStats[static_cast<std::int32_t>(Role::kWarrior)].damage_per_second;
 
 // Why a spell will or will not go ahead, or how a cast ended. Values cross
 // the ABI as ints.
@@ -141,6 +143,9 @@ class Shamans {
     followers_ = followers;
     huts_ = huts;
   }
+  // Not owned. With boats, their passengers count towards a tribe's
+  // population, and Lightning can strike a boat.
+  void set_boats(BoatSet* boats) { boats_ = boats; }
 
   // Spawns `tribe`'s shaman on the walkable node nearest the direction.
   // Returns her follower id, or -1 if the tribe already has one, the tribe is
@@ -246,8 +251,11 @@ class Shamans {
   // in from `shaman_at`. False if a direction is degenerate.
   bool resolve(Spell spell, const double* shaman_at, const SpellTarget& in, SpellTarget& out) const;
   // Writes the spell. Only after judge() said kOk.
-  void apply(Spell spell, std::int32_t tribe, std::int32_t shaman,
-             const double* shaman_at, const SpellTarget& target);
+  void apply(Spell spell,
+             std::int32_t tribe,
+             std::int32_t shaman,
+             const double* shaman_at,
+             const SpellTarget& target);
   // Ends `tribe`'s cast as `result` and clears her flag.
   void end(std::int32_t tribe, SpellResult result);
 
@@ -260,7 +268,15 @@ class Shamans {
   // Whether anyone stands within `angle` of `centre`.
   bool anyone_within(const double centre[3], double angle) const;
   // Nearest living follower in the target disc, ties broken by follower id.
-  std::int32_t lightning_target(const double centre[3], const double* shaman_at, double angle) const;
+  std::int32_t lightning_target(const double centre[3],
+                                const double* shaman_at,
+                                double angle) const;
+  // Nearest boat in the target disc and in her range, or -1; `out_angle` is
+  // how far it is from the centre.
+  std::int32_t lightning_boat(const double centre[3],
+                              const double* shaman_at,
+                              double angle,
+                              double& out_angle) const;
   void count_population();
 
   // Lays a bridge's stamps on the terrain, in order, from `a` to `b`.
@@ -270,6 +286,7 @@ class Shamans {
   Terrain* terrain_ = nullptr;
   FollowerSet* followers_ = nullptr;
   HutSet* huts_ = nullptr;
+  BoatSet* boats_ = nullptr;
   std::array<double, kMaxTribes> mana_{};
   std::array<std::int32_t, kMaxTribes> population_{};
   std::array<Cast, kMaxTribes> casts_{};

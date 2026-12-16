@@ -58,17 +58,6 @@ export type StoppedActions = {
   leave: () => void
 }
 
-const hex = (value: number) => (value >>> 0).toString(16).padStart(8, '0')
-
-/** What the panel says when two pages disagree at a checkpoint. Pure. */
-export function desyncText(step: number, ours: number, theirs: number, who: string): string {
-  return (
-    `The match went out of step at the checkpoint on step ${step}: this page's world hashes to ` +
-    `${hex(ours)}, ${who}'s to ${hex(theirs)}. It has stopped there. Download your replay, and ask ` +
-    `${who} for theirs: played side by side they show where the two worlds part.`
-  )
-}
-
 /** A world's line in the menu. Pure. */
 export function standingLabel(world: MenuModel['worlds'][number]): string {
   const mark = world.won ? '✓' : world.open ? '▸' : '🔒'

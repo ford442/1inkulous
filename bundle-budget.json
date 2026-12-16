@@ -1,8 +1,8 @@
 {
   "entry": 86000,
-  "worker": 10500,
+  "worker": 16500,
   "wasm": 84000,
-  "lazy": 14000,
+  "lazy": 18000,
   "media": 2000000,
   "other": 6000,
   "total": 2300000

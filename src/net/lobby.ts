@@ -60,6 +60,8 @@ export type AgreedMatch = {
   readonly scenario: Scenario
   /** This member's peer index. */
   readonly self: number
+  /** Every peer's seat, by peer index: `HostOptions.lockstep.seats`. */
+  readonly seats: readonly Seat[]
   /** The host's `net` port: transfer it with the core's `init`. */
   readonly net: MessagePort
   readonly mesh: Mesh
@@ -280,6 +282,7 @@ export async function openLobby(options: LobbyOptions): Promise<Lobby> {
       plan,
       scenario,
       self: plan.order.indexOf(you),
+      seats: seatsOf(plan),
       net: bridge.port,
       mesh,
       leave: () => {

@@ -33,7 +33,7 @@ import {
 import { COMMAND_TABLE_ID } from '../src/sim/commands.ts'
 import { netLine } from '../src/ui/hud.ts'
 import { cleanCode, memberLabel } from '../src/ui/lobby.ts'
-import { desyncText } from '../src/ui/menu.ts'
+import { desyncText } from '../src/net/play.ts'
 import { parseScenario, type Scenario } from '../src/world/schema.ts'
 import { skirmishWorld } from '../src/world/skirmish.ts'
 import { readFileSync } from 'node:fs'

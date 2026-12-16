@@ -19,6 +19,7 @@
     "deploy": "python3 deploy.py",
     "lint": "eslint .",
     "check:webgpu": "node scripts/check-webgpu.mjs",
+    "check:engines": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/check-engines.ts",
     "report:bundle": "node scripts/bundle-size.mjs",
     "assets:follower": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/export-follower.ts",
     "assets:optimize": "node scripts/optimize-models.mjs",

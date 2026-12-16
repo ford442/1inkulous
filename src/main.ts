@@ -12,11 +12,8 @@ import { FOLLOWER_HEIGHT_FRACTION, FOLLOWER_RADIUS_FRACTION } from './game/follo
 import { createGame, type Game } from './game/game'
 import { createHud, matchBanner, showFatal, type Hud } from './ui/hud'
 import { createStartupProgress } from './ui/loading'
-import { createMenu, desyncText, type Menu } from './ui/menu'
-import { runLobbyPanel } from './ui/lobby'
-import { seatsOf, type AgreedMatch, type WorldRef } from './net/lobby'
-import { pageNetConfig } from './net/config'
-import { tribeName } from './world/build'
+import { createMenu, type Menu } from './ui/menu'
+import type { AgreedMatch, WorldRef } from './net/lobby'
 import { createInput } from './input/input'
 import { createSimulationHandle, type SimulationHandle } from './sim/handle'
 import { encodeReplay } from './sim/replay'
@@ -100,10 +97,9 @@ async function lobbyFor(
   if (!hosting && !params.has('join')) {
     return null
   }
-  const { signalUrl, iceServers } = pageNetConfig()
-  const agreed = await runLobbyPanel({
-    signalUrl,
-    iceServers,
+  // Loaded only here: single player never downloads the lobby or WebRTC.
+  const { enterLobby } = await import('./net/play')
+  const agreed = await enterLobby({
     core,
     load: loadWorld,
     offer: hosting ? await offer() : null,
@@ -211,7 +207,13 @@ async function main() {
   )
   hud.setStatus(`core ${simulation.version} · ${scenario.name} — starting renderer…`)
   // The match's own clock: who is late, who left, and whether it can go on.
-  const net = multiplayer && worker ? watchMatch(multiplayer, worker, scenario) : null
+  const net =
+    multiplayer && worker
+      ? (await import('./net/play')).watchMatch(multiplayer, worker, scenario, {
+          saveReplay: () => void saveReplay(handle),
+          leave: () => location.reload(),
+        })
+      : null
 
   startup.stage(2, 'Loading assets', assets.progress.fraction)
   const stopWatching = assets.onProgress((progress) =>
@@ -439,52 +441,6 @@ async function main() {
   frameHandle = requestAnimationFrame(frame)
 }
 
-/**
- * A lockstep match, frame by frame: the HUD's line about it, and the panel
- * when it cannot go on — two pages out of step, or this one left behind.
- */
-function watchMatch(match: AgreedMatch, worker: WorkerSimulation, scenario: Scenario) {
-  const nameOf = (peer: number) => {
-    const tribe = match.plan.tribes[peer]
-    const spec = scenario.tribes.find((candidate) => candidate.tribe === tribe)
-    return spec ? tribeName(spec) : `player ${peer + 1}`
-  }
-  let notice: string | null = null
-  let stopped = false
-  const save = () => {
-    const saving = (globalThis as { __1inkulous?: { saveReplay: () => Promise<unknown> } }).__1inkulous
-    void saving?.saveReplay()
-  }
-  const stop = (menu: Menu, title: string, text: string) => {
-    if (stopped) return
-    stopped = true
-    menu.showStopped({ title, text }, { replay: save, leave: () => location.reload() })
-  }
-  return {
-    update(menu: Menu) {
-      for (const event of worker.takeNetEvents()) {
-        if (event.kind === 'desync') {
-          console.error(`[lockstep] out of step with ${nameOf(event.peer)} at step ${event.step}`)
-          stop(menu, 'Out of step', desyncText(event.step, event.ours, event.theirs, nameOf(event.peer)))
-        } else if (event.kind === 'kicked') {
-          stop(menu, 'Left behind', 'The other players stopped hearing from this page and handed its tribe to the AI. The match goes on without it.')
-        } else if (event.kind === 'dropping') {
-          notice = `${nameOf(event.peer)} went quiet`
-        } else if (event.kind === 'dropped') {
-          notice = `${nameOf(event.peer)} left; the AI plays them from step ${event.step}`
-        }
-      }
-      const status = worker.lockstep
-      return {
-        waitingFor: status.waitingFor.map(nameOf),
-        delay: status.delay,
-        rttMs: status.rttMs,
-        notice: status.halted && !stopped ? 'stopped' : notice,
-      }
-    },
-  }
-}
-
 /** `?seed=`, overriding the world's own match seed; null when not given. */
 function matchSeedFromUrl(): number | null {
   const param = new URLSearchParams(location.search).get('seed')
@@ -590,17 +546,21 @@ function endMatch(
  * bug report attaches; `npm run test:replay -- <file>` plays one back.
  */
 function exposeReplay(handle: SimulationHandle) {
-  const saveReplay = async () => {
-    const replay = await handle.exportReplay()
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(new Blob([encodeReplay(replay)], { type: 'application/json' }))
-    link.download = `1inkulous-seed${replay.seed}-step${replay.final.step}.replay.json`
-    link.click()
-    // Not straight away: some browsers drop a download whose URL is revoked under it.
-    setTimeout(() => URL.revokeObjectURL(link.href), 10_000)
-    return { seed: replay.seed, step: replay.final.step, hash: replay.final.hash.toString(16) }
-  }
-  Object.assign(globalThis, { __1inkulous: { saveReplay, exportReplay: handle.exportReplay } })
+  Object.assign(globalThis, {
+    __1inkulous: { saveReplay: () => saveReplay(handle), exportReplay: handle.exportReplay },
+  })
+}
+
+/** Downloads the match so far as a replay file. */
+async function saveReplay(handle: SimulationHandle) {
+  const replay = await handle.exportReplay()
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([encodeReplay(replay)], { type: 'application/json' }))
+  link.download = `1inkulous-seed${replay.seed}-step${replay.final.step}.replay.json`
+  link.click()
+  // Not straight away: some browsers drop a download whose URL is revoked under it.
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000)
+  return { seed: replay.seed, step: replay.final.step, hash: replay.final.hash.toString(16) }
 }
 
 /**
@@ -622,7 +582,7 @@ async function moveCoreToWorker(
     // A match's clock is every page's: it runs on the worker, and a hidden
     // tab keeps it going rather than holding everyone up.
     const worker = match
-      ? await handle.moveToWorker(thread, { shared, lockstep: { self: match.self, seats: seatsOf(match.plan) } }, match.net)
+      ? await handle.moveToWorker(thread, { shared, lockstep: { self: match.self, seats: match.seats } }, match.net)
       : await handle.moveToWorker(thread, { shared })
     if (!match) {
       document.addEventListener('visibilitychange', () =>

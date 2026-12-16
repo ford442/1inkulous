@@ -3,7 +3,7 @@ import type { SimEvent, Simulation } from '../sim/simulation'
 import { createBoats, type Boats } from './boats'
 import { createCamera, type Camera } from './camera'
 import { createFollowers, type Followers } from './followers'
-import { createGameEvents, type GameEvent } from './gameEvents'
+import { createGameEvents, EFFECT_EVENTS, type GameEvent } from './gameEvents'
 import { createHuts, type Huts } from './huts'
 import type { Planet } from './planet'
 import { buildWorld, rebuildWorld, type BuildMode, type World } from '../world/build'
@@ -55,9 +55,10 @@ export type Game = {
    */
   takeEvents: () => GameEvent[]
   /**
-   * Bolts fired, followers converted and boats launched, landing or sinking
-   * since the last call, for the renderer to draw on the particle system. A
-   * drain of its own, as above.
+   * What the renderer draws on the particle system — bolts fired, followers
+   * converted, boats launched, landing or sinking, trees felled, huts raised,
+   * births, deaths and warriors trained (`EFFECT_EVENTS`) — since the last
+   * call. A drain of its own, as above.
    */
   takeEffects: () => GameEvent[]
   /**
@@ -280,10 +281,7 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
       const happened = gameEvents.poll()
       events = [...events, ...happened].slice(-64)
       // Capped the same way: a burst per bolt is cheap, a backlog is not.
-      effects = [
-        ...effects,
-        ...happened.filter((event) => event.type === 'bolt' || event.type === 'converted' || event.type === 'boat'),
-      ].slice(-48)
+      effects = [...effects, ...happened.filter((event) => EFFECT_EVENTS.has(event.type))].slice(-48)
 
       if (!decided && !players && match.outcome !== 'playing') {
         decided = true

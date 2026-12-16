@@ -22,6 +22,9 @@ import { createSpellEvents, type SpellEventSource, type SpellLanding } from './s
  *   `tribe` the one joined, `preacher` where the talking came from.
  * - **bolt** — a firewarrior or a manned tower shot: from `origin` to
  *   `position`, by `tribe` (`tower` when no follower fired it).
+ * - **birth** — a hut let a new follower out of its door; **warriorTrained** —
+ *   it let a trained one out, `role` being what they trained as. Neither has
+ *   a sound; the renderer draws a sparkle for each.
  *
  * Each has a world position (null for a death whose place could not be told),
  * in the same planet-centred units the instance buffers use.
@@ -50,8 +53,33 @@ export type GameEvent =
     }
   /** A boat launched from a yard, setting sail, landing a party, or going down. */
   | { readonly type: 'boat'; readonly what: BoatEvent; readonly position: Vec3; readonly tribe: number }
+  | { readonly type: 'birth'; readonly position: Vec3; readonly tribe: number }
+  | { readonly type: 'warriorTrained'; readonly position: Vec3; readonly tribe: number; readonly role: number }
 
 export type BoatEvent = 'launched' | 'sailed' | 'landed' | 'sunk'
+
+/**
+ * Which events the renderer draws on the particle system, as a record over
+ * every event type: a new `GameEvent` is a compile error here until someone
+ * says whether it has an effect (`burstsForEvent` in src/engine/particles.ts
+ * is then obliged to draw one).
+ */
+const DRAWN: Readonly<Record<GameEvent['type'], boolean>> = {
+  chop: false,
+  treeFelled: true,
+  hutBuilt: true,
+  spellCast: false,
+  spellLanded: false, // drawn from the spell channel (`takeSpellLandings`)
+  death: true,
+  converted: true,
+  bolt: true,
+  boat: true,
+  birth: true,
+  warriorTrained: true,
+}
+export const EFFECT_EVENTS: ReadonlySet<GameEvent['type']> = new Set(
+  (Object.keys(DRAWN) as GameEvent['type'][]).filter((type) => DRAWN[type]),
+)
 
 /** The core's boat step events, by what they mean here. */
 const BOAT_EVENTS: Readonly<Partial<Record<string, BoatEvent>>> = {
@@ -327,6 +355,10 @@ export function createGameEvents(
             })
           } else if (BOAT_EVENTS[event.type] !== undefined) {
             events.push({ type: 'boat', what: BOAT_EVENTS[event.type]!, position: onSphere(event.dir), tribe: event.tribe })
+          } else if (event.type === 'birth') {
+            events.push({ type: 'birth', position: onSphere(event.dir), tribe: event.tribe })
+          } else if (event.type === 'warriorTrained') {
+            events.push({ type: 'warriorTrained', position: onSphere(event.dir), tribe: event.tribe, role: event.role })
           } else if (event.type === 'treeFelled') {
             events.push({ type: 'treeFelled', position: onSphere(event.dir) })
           } else if (event.type === 'hutPlaced') {

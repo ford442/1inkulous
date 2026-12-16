@@ -1,6 +1,13 @@
 // The planet: one cube-sphere mesh, shaded by elevation. The sea is drawn over
 // it by water.wgsl and the air by atmosphere.wgsl; what is under the water
 // here is the sea bed.
+//
+// Two variants of the ground colour. Plain: the procedural bands below, which
+// need nothing. With TERRAIN_TEXTURES: four tiles — sand, grass, rock, snow,
+// KTX2 files transcoded to whatever the GPU reads (src/engine/terrainTextures.ts)
+// — blended by elevation and by slope from the normal, and projected triplanar
+// so a sphere has no seams and a cliff no stretched streaks. The renderer draws
+// with the plain variant until the textures have loaded.
 
 #include "lib/lighting.wgsl"
 
@@ -41,6 +48,87 @@ fn terrainColor(elevation: f32) -> vec3f {
   color = mix(color, snow, smoothstep(0.82, 1.0, elevation));
   return color;
 }
+
+#ifdef TERRAIN_TEXTURES
+@group(1) @binding(0) var terrainTex: texture_2d_array<f32>;
+@group(1) @binding(1) var terrainSampler: sampler;
+
+// How many times a tile repeats across one planet radius. At 10 a tile is about
+// a tenth of the radius: a follower stands on a few texels of it.
+const TILES_PER_RADIUS = 10.0;
+
+// Layer indices, in the order the files are uploaded.
+const SAND = 0;
+const GRASS = 1;
+const ROCK = 2;
+const SNOW = 3;
+
+// How much of each tile a point shows: (sand, grass, rock, snow), summing to 1.
+// `elevation` is 0 at sea level and 1 at the peaks; `slope` is 0 on level ground
+// and grows as the normal leans away from the planet's local up. The elevation
+// bands are the procedural ones; steep ground then sheds its soil and snow and
+// shows rock, as it does on a real hill.
+fn terrainWeights(elevation: f32, slope: f32) -> vec4f {
+  let soil = smoothstep(0.0, 0.14, elevation);
+  let high = smoothstep(0.45, 0.78, elevation);
+  let snowLine = smoothstep(0.82, 1.0, elevation);
+  let steep = smoothstep(0.035, 0.14, slope);
+
+  var sand = 1.0 - soil;
+  var grass = soil * (1.0 - high);
+  var rock = high * (1.0 - snowLine);
+  var snow = snowLine * (1.0 - steep * 0.85);
+
+  let shed = steep * 0.9;
+  rock += (grass + sand * 0.6) * shed + (snowLine - snow);
+  grass *= 1.0 - shed;
+  sand *= 1.0 - shed * 0.6;
+  let weights = vec4f(sand, grass, rock, snow);
+  return weights / max(weights.x + weights.y + weights.z + weights.w, 1e-4);
+}
+
+// One layer sampled from the three axis-aligned planes and blended by how much
+// the surface faces each. The gradients come in from outside, computed in
+// uniform control flow, so a layer that does not matter can be skipped.
+fn triplanar(layer: i32, p: vec3f, blend: vec3f, dx: vec3f, dy: vec3f) -> vec3f {
+  let x = textureSampleGrad(terrainTex, terrainSampler, p.zy, layer, dx.zy, dy.zy).rgb;
+  let y = textureSampleGrad(terrainTex, terrainSampler, p.xz, layer, dx.xz, dy.xz).rgb;
+  let z = textureSampleGrad(terrainTex, terrainSampler, p.xy, layer, dx.xy, dy.xy).rgb;
+  return x * blend.x + y * blend.y + z * blend.z;
+}
+
+fn texturedColor(
+  elevation: f32,
+  worldPosition: vec3f,
+  normal: vec3f,
+  dx: vec3f,
+  dy: vec3f,
+) -> vec3f {
+  let up = normalize(worldPosition);
+  let slope = 1.0 - clamp(dot(normal, up), 0.0, 1.0);
+  let weights = terrainWeights(elevation, slope);
+
+  var blend = pow(abs(normal), vec3f(4.0));
+  blend = blend / max(blend.x + blend.y + blend.z, 1e-4);
+  let p = worldPosition * (TILES_PER_RADIUS / frame.params.x);
+  let scale = TILES_PER_RADIUS / frame.params.x;
+
+  var color = vec3f(0.0);
+  if (weights.x > 0.01) {
+    color += weights.x * triplanar(SAND, p, blend, dx * scale, dy * scale);
+  }
+  if (weights.y > 0.01) {
+    color += weights.y * triplanar(GRASS, p, blend, dx * scale, dy * scale);
+  }
+  if (weights.z > 0.01) {
+    color += weights.z * triplanar(ROCK, p, blend, dx * scale, dy * scale);
+  }
+  if (weights.w > 0.01) {
+    color += weights.w * triplanar(SNOW, p, blend, dx * scale, dy * scale);
+  }
+  return color;
+}
+#endif
 
 // Brush cursor: a filled disc with a bright rim, drawn in angular distance from
 // the picked direction so it wraps over terrain instead of floating above it.
@@ -93,7 +181,16 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4f {
   // Under the water shell: a dark weedy bed, which only the shallows let
   // show. The shell itself carries the sea's colour, waves and glint.
   let isSeaBed = input.elevation <= 0.0005;
-  let albedo = select(terrainColor(input.elevation), vec3f(0.16, 0.24, 0.22), isSeaBed);
+#ifdef TERRAIN_TEXTURES
+  // Derivatives must come from uniform control flow; the layers are then
+  // sampled with them inside branches.
+  let dx = dpdx(input.worldPosition);
+  let dy = dpdy(input.worldPosition);
+  let ground = texturedColor(input.elevation, input.worldPosition, normal, dx, dy);
+#else
+  let ground = terrainColor(input.elevation);
+#endif
+  let albedo = select(ground, vec3f(0.16, 0.24, 0.22), isSeaBed);
   var color = litSurface(albedo, normal, input.worldPosition, vec2f(24.0, 0.06));
   // The cursor is light in its own right, so it reads on the night side too.
   color += cursorTint(input.worldPosition);

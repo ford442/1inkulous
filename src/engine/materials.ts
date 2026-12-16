@@ -79,6 +79,8 @@ export type MaterialOptions = {
   materialEntries?: GPUBindGroupLayoutEntry[]
   /** `@group(2)` bindings. */
   drawEntries?: GPUBindGroupLayoutEntry[]
+  /** Defines for this material's shader only, on top of the factory's. */
+  defines?: WgslDefines
 }
 
 export type Material = {
@@ -99,8 +101,8 @@ export type PipelineFactory = {
   /** `@group(0)`, for building the frame's bind groups. */
   readonly frameLayout: GPUBindGroupLayout
   readonly defines: WgslDefines
-  /** A shader module, with the factory's defines applied. */
-  module: (label: string, code: string) => GPUShaderModule
+  /** A shader module, with the factory's defines applied (and `extra`, which win). */
+  module: (label: string, code: string, extra?: WgslDefines) => GPUShaderModule
   material: (options: MaterialOptions) => Material
   /** A compute pipeline over an explicit layout, one bind group per entry list. */
   compute: (
@@ -132,18 +134,18 @@ export function createPipelineFactory(
   const emptyLayout = device.createBindGroupLayout({ label: 'empty', entries: [] })
 
   const modules = new Map<string, GPUShaderModule>()
-  const module = (label: string, code: string) => {
-    const key = `${label}\n${code}`
+  const module = (label: string, code: string, extra?: WgslDefines) => {
+    const key = `${label}\n${extra ? JSON.stringify(extra) : ''}\n${code}`
     let found = modules.get(key)
     if (!found) {
-      found = device.createShaderModule({ label, code: specializeWgsl(code, defines) })
+      found = device.createShaderModule({ label, code: specializeWgsl(code, extra ? { ...defines, ...extra } : defines) })
       modules.set(key, found)
     }
     return found
   }
 
   const material = (options: MaterialOptions): Material => {
-    const shader = module(options.label, options.code)
+    const shader = module(options.label, options.code, options.defines)
     const materialLayout = options.materialEntries
       ? device.createBindGroupLayout({ label: `${options.label}-material`, entries: options.materialEntries })
       : null

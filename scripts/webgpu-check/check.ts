@@ -27,6 +27,7 @@ import { createAudioEngine } from '../../src/audio/engine'
 import { AUDIO_SETTINGS_KEY } from '../../src/audio/settings'
 import { createNoise, SOUND_IDS, SOUNDS } from '../../src/audio/sounds'
 import type { ShaderDiagnostic } from '../../src/engine/materials'
+import { chooseFamily } from '../../src/assets/ktx2'
 import { createRenderer } from '../../src/engine/renderer'
 import { withheldFeatures } from '../../src/engine/webgpu'
 import { refreshGeometry, VERTEX_FLOATS } from '../../src/engine/mesh/cubeSphere'
@@ -292,6 +293,50 @@ async function run(): Promise<Result> {
     game.camera.reset()
     game.camera.focusOn(home, true)
     await draw(30)
+  }
+
+  // --- the terrain textures: the planet looks different with them ------------------
+  // The golden-frame test: the same view, drawn with the procedural colours and
+  // then with the four KTX2 layers transcoded to whatever this adapter reads
+  // (RGBA8 under ?features=none). The sea moves with the wall clock, so a second
+  // procedural frame is taken first, to know how much two frames of the same
+  // picture differ by themselves.
+  {
+    const first = await capture('terrain-procedural')
+    await draw(3)
+    const again = await renderer.capture()
+    const count = (a: Uint8Array, b: Uint8Array, threshold: number) => {
+      let n = 0
+      for (let i = 0; i < a.length; i += 4) {
+        if (Math.abs(a[i]! - b[i]!) + Math.abs(a[i + 1]! - b[i + 1]!) + Math.abs(a[i + 2]! - b[i + 2]!) > threshold) n += 1
+      }
+      return n
+    }
+    const baseline = count(first.pixels, again.pixels, 12)
+
+    const layers: ArrayBuffer[] = []
+    for (const name of ['sand', 'grass', 'rock', 'snow']) {
+      layers.push(await (await fetch(`/textures/${name}.ktx2`)).arrayBuffer())
+    }
+    const report = await renderer.loadTerrainTextures(layers)
+    const expected = chooseFamily(renderer.features)
+    check('the four KTX2 terrain layers transcode and upload', report !== null && report.layers === 4 && report.mipLevels === 10,
+      report ? `${report.width}x${report.height} ${report.encoding} as ${report.format}, ${(report.gpuBytes / 1024).toFixed(0)} KiB, ${report.ms.toFixed(0)} ms` : 'null')
+    check(`and they were transcoded to the family this adapter's features pick (${expected})`, report?.family === expected, report?.family)
+    await draw(3)
+    const textured = await capture('terrain-textured')
+    const changedPixels = count(first.pixels, textured.pixels, 12)
+    check('the planet with textures differs from the procedural fallback', changedPixels > 5000 && changedPixels > baseline * 20,
+      `${changedPixels} pixels differ (two procedural frames differ by ${baseline})`)
+
+    // And the fallback is intact: switching the textures off gives the procedural look back.
+    renderer.setTerrainTextures(false)
+    await draw(3)
+    const off = await renderer.capture()
+    const restored = count(first.pixels, off.pixels, 12)
+    check('switching them off brings the procedural colours back', restored < changedPixels / 10, `${restored} pixels differ from the first procedural frame`)
+    renderer.setTerrainTextures(true)
+    await draw(3)
   }
 
   // --- GPU normals match the CPU's after a sculpt -------------------------------

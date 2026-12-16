@@ -103,6 +103,7 @@ const defaultLoaders: Loaders = {
   model: (bytes) => parseGltf(bytes),
   audio: (bytes) => bytes,
   binary: (bytes) => bytes,
+  texture: (bytes) => bytes,
 }
 
 function defaultBaseUrl(): string {

@@ -97,6 +97,7 @@ CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
 | `npm run test:shaders` | Compile every composed shader in headless WebGPU, including the f16 variant when available; requires Playwright's Chromium (`npx playwright install chromium`) |
 | `npm run test:assets` | The asset path with no browser: the glTF reader on plain, quantised and meshopt-compressed files (one of them the real optimiser's output), node transforms, every refusal; a model made into a follower, and the procedural pawn written out and read back as itself; the manager's progress, caching, optional versus required, cancelling and index; the loading bar's numbers |
 | `npm run test:audio` | Sound with no speaker: settings and `localStorage` (hostile storage included), the listener's geometry, the events the world raises (chops, huts, casts, deaths) and which sound each makes, and the engine driven against a stand-in `AudioContext` that refuses what the real one refuses — mute and volume restored on load, voices capped, samples over synthesis |
+| `npm run test:textures` | The terrain textures without a GPU: the real Basis transcoder run in Node over the shipped KTX2 files for BC7, ASTC, ETC2 and RGBA8 (sizes, mips, the exact bytes the upload needs, mean colour against the generator), the format chosen for every combination of features (and `?features=none`), layer mismatches refused, the manifest, credits and asset index, the transcoder only ever imported lazily and counted as `lazy` by the bundle report, and the encoder's command line |
 | `npm run test:events` | The sound events against the real game, with the core in-process and behind a worker: a follower killed, a tree planted and chopped down (six blows, one felling), a hut raised, a Blast cast, a preacher converting an enemy brave, a firewarrior's bolt — each reported once, where it happened, and the opening seconds quiet. The worker run is what proves the events survive the snapshot proxy |
 | `npm run test:bundle` | The bundle-size report: files sorted into categories, sizes measured, budgets enforced with an exit code, and that CI runs it |
 | `npm run check:webgpu` | The real game drawn in headless Chromium on a software GPU: every shader compiles, no validation errors, GPU normals match the CPU's, particles and timings work, with and without optional features; a loaded glTF replaces the followers on screen; every synthesised sound renders offline; the audio engine, HUD and `localStorage` work in the browser's own. Needs the core built and Playwright; not part of `npm test` (see [Headless WebGPU check](#headless-webgpu-check)) |
@@ -105,6 +106,7 @@ CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
 | `npm run report:bundle` | What `dist/` weighs, by category and file, raw/gzip/brotli, against `bundle-budget.json` — after `npm run build`. CI runs it and puts the table in the job summary |
 | `npm run assets:follower` | Writes the procedural follower out as `assets/models/follower.glb`, a working example of the model conventions |
 | `npm run assets:optimize` | `assets/models/*.glb` → `public/models/`, welded, quantised and meshopt-compressed by glTF Transform |
+| `npm run assets:textures` | Draws the terrain's four tiles (`scripts/terrain-art.mjs`) and encodes them to `public/textures/*.ktx2` through glTF Transform's `etc1s` (or `-- --mode uastc`) command, which calls KTX-Software's `toktx` — a native program that must be on `PATH` (see [Textures](#textures)) |
 | `npm run clean:wasm` | Removes the CMake build directories and generated artifacts |
 
 `npm test` finds the `test:*` scripts in `package.json` itself, so a new one is
@@ -304,9 +306,23 @@ How it is put together:
     (`gpu 1.84ms (compute 0.02 · shadow 0.31 · scene 1.32 · post 0.19)`).
     Without it the line says `gpu n/a` rather than showing a CPU number.
   - `shader-f16`: particles stored at half precision, 32 bytes instead of 48.
+  - `texture-compression-bc`, `-astc`, `-etc2`: the GPU block format the
+    terrain's KTX2 textures are transcoded to (BC7, ASTC 4x4, ETC2: desktop,
+    Apple, most phones). With none of them the transcoder writes plain RGBA8,
+    four times the memory of ASTC for the same picture.
 
-  `?features=none` (or `?features=-timestamp-query,-shader-f16`) withholds
-  them, to run the paths an adapter without them takes.
+  `?features=none` (or `?features=-timestamp-query,-shader-f16`, or
+  `-texture-compression-bc` and so on) withholds them, to run the paths an
+  adapter without them takes.
+- **Terrain textures.** The planet is drawn at once in its procedural colours
+  and swaps to four tiles — sand, grass, rock, snow — when they have loaded
+  (`?terrain=procedural` keeps the colours). `planet.wgsl` blends them by
+  elevation and by slope, from the normal against the planet's local up (steep
+  ground sheds soil and snow and shows rock), and projects them *triplanar*: the
+  three axis-aligned planes weighted by `|normal|⁴`, so a sphere has no seams
+  and a cliff no stretched streaks. Layers that weigh under 1% are not sampled
+  (`textureSampleGrad`, with derivatives taken in uniform control flow). See
+  [Textures](#textures).
 - **Depth.** Reversed Z into `depth32float`: near is 1, far is 0, so the
   float's precision lands where perspective needs it and the planet's limb
   does not fight with the sea at any zoom.
@@ -451,6 +467,50 @@ fixture: `test:assets` holds every triangle of the procedural pawn to a twin in
 it, in the right part, to the precision 16-bit positions and 8-bit normals
 allow.
 
+### Textures
+
+The planet's ground is four tiles — sand, grass, rock, snow — in `public/textures/`
+as **KTX2** files holding Basis Universal data (ETC1S). They are original: drawn
+by arithmetic in `scripts/terrain-art.mjs` (tileable noise; no source images),
+in linear light so they sit where the procedural colours they replace sat.
+
+- **Runtime.** The manifest has four optional `deferred` texture slots
+  (`texture.terrain.*`, kind `texture`: the manager hands back the encoded
+  bytes, as it does for sound). When all four are in, `renderer.loadTerrainTextures`
+  loads the **Basis Universal transcoder** — `basis_transcoder.js` and `.wasm`,
+  vendored in `src/assets/basis/` with their Apache-2.0 licence — through a
+  dynamic import, so a game that never needs it never downloads it, and the
+  bundle report counts it under `lazy`, not `entry`. Each file is transcoded to
+  what the device supports, chosen from the features it was created with
+  (`src/assets/ktx2.ts`): ASTC 4x4, else BC7, else ETC2, else RGBA8. They are
+  uploaded as one `texture_2d_array` with every mip, sampled trilinear and
+  anisotropic, repeating. Any failure — a missing file, a corrupt one, layers
+  of different sizes — leaves the procedural colours and logs why.
+- **Offline.** `npm run assets:textures` draws the tiles and encodes them with
+  glTF Transform's `etc1s` command (`--mode uastc` for the other bitstream),
+  which is its `toktx()` transform: `@gltf-transform/core` puts the images in a
+  Document, the pinned CLI (the one `assets:optimize` uses) encodes, and
+  `scripts/optimize-models.mjs` reads the KTX2 images back out into
+  `public/textures/`. The encoder itself is **KTX-Software's `toktx`**, a native
+  program that must be on `PATH`: download the release named in
+  `.ktx-software-version` from its
+  [releases page](https://github.com/KhronosGroup/KTX-Software/releases)
+  (on Linux the `.deb` extracts with `dpkg-deb -x` and works from where it is).
+  CI installs and caches that release the way it caches Emscripten, then
+  encodes the tiles afresh and checks them against what is shipped.
+- **Size.** Four 512² tiles with full mip chains: **146,714 bytes** as ETC1S —
+  7% of the 2,000,000 byte `media` budget, which is unchanged. The same tiles as
+  UASTC are 1,400,064 bytes (70% of it), the reason ETC1S is the one shipped;
+  both bitstreams transcode through the same path. On the GPU they take 1.3 MiB
+  as ASTC or BC7, 0.7 MiB as ETC2, 5.3 MiB as RGBA8. The transcoder is the
+  expensive part, and it is lazy: 241.7 kB gzipped of wasm and 11.5 kB of
+  script, `lazy` budget 290,000 bytes (it was 18,000).
+- **Checks.** `test:textures` runs the real transcoder in Node over the shipped
+  files for every GPU family. `check:webgpu` draws the planet with and without
+  them on the same view through the offscreen `capture()` — about 158,000
+  pixels differ, against 6,800 between two procedural frames — in the
+  all-features run (ASTC here) and in `?features=none` (RGBA8).
+
 ### Sound
 
 `src/audio/engine.ts` is a Web Audio graph and a mixer:
@@ -517,7 +577,7 @@ per-sound cooldown and voice caps exist for.
 `npm run report:bundle` (after `npm run build`) measures every file in
 `dist/` raw, gzipped and brotlied, sorts them into what the player pays for —
 `entry` (the page, its script and style), `worker`, `wasm`, `lazy` (the meshopt
-decoder, the world editor and multiplayer), `media` (`public/models`, `public/audio` and
+decoder, the Basis texture transcoder and its wasm, the world editor and multiplayer), `media` (`public/models`, `public/audio`, `public/textures` and
 `public/worlds`), `other` — and checks
 each category's *transfer* size (gzip for what compresses, raw for models and
 audio, which are already coded) against `bundle-budget.json`. Over a budget it
@@ -538,9 +598,12 @@ to 15.5 kB: every command, single player's too, now goes through a session,
 the binary codec and the authority table on the worker) and `lazy` to 18 000
 (10.9 to 16.9 kB: the lobby, WebRTC and the relay's client, a chunk of their
 own that only `?host` and `?join` load, so `entry` stayed within its budget at
-83.0 kB).
-At the time of writing: entry 83.0 kB, worker 15.5 kB, wasm 78.4 kB, lazy
-16.9 kB, all gzipped.
+83.0 kB); terrain textures raised `entry` to 90 000 (83.0 to 85.9 kB: the
+format choice, the upload and the textured planet's pipeline) and `lazy` to
+290 000 (16.9 to 270.1 kB: the Basis transcoder's wasm, 241.7 kB gzipped, and its
+script), with the four textures, 146.7 kB, in `media`.
+At the time of writing: entry 85.9 kB, worker 15.5 kB, wasm 78.5 kB, lazy
+270.1 kB, all gzipped; media 146.9 kB.
 
 ### Licences
 
@@ -556,9 +619,9 @@ if a file in `public/models` or `public/audio` is not named there.
   is likely the better fit, and would need a clip and a time per follower in
   the core's instance buffer and a texture sampled in `follower.wgsl`. Neither
   exists; the loader reads no skins or animations.
-- **Textures.** The loader skips them, and the planet shader takes none: no
-  KTX2/Basis transcoder is shipped, and terrain splat layers by height and
-  slope are not built.
+- **Textures.** Only the terrain's four tiles are textured (see
+  [Textures](#textures)). The glTF reader still skips a model's own textures,
+  and huts, trees, boats and followers are flat-coloured.
 - **Other meshes.** Huts and trees could be swapped the way the follower is;
   only the follower is wired.
 - **Content.** No recorded sample, music or model ships; the manifest slots and

@@ -28,8 +28,10 @@ import {
   SCENE_DEPTH_CLEAR,
   SCENE_FORMAT,
   SHADOW_FORMAT,
+  type Material,
   type ShaderDiagnostic,
 } from './materials'
+import { terrainMaterialEntries, transcodeLayers, uploadTerrainTextures } from './terrainTextures'
 import {
   mat4LookAt,
   mat4Multiply,
@@ -160,6 +162,32 @@ export type Renderer = {
   capture: () => Promise<{ width: number; height: number; pixels: Uint8Array }>
   /** The planet's vertex buffer as the GPU has it, for checking GPU normals. */
   readPlanetVertices: () => Promise<Float32Array>
+  /**
+   * Gives the planet its terrain textures: four `.ktx2` files (sand, grass,
+   * rock, snow) are transcoded, by the lazily loaded Basis transcoder, to the
+   * block format this device supports, uploaded as one array and drawn from the
+   * next frame. Until then — and for good if anything fails, with a warning —
+   * the planet keeps its procedural colours. Resolves to what was made, or null.
+   */
+  loadTerrainTextures: (files: readonly ArrayBuffer[]) => Promise<TerrainTextureReport | null>
+  /** Shows the terrain textures (true, the default once loaded) or the procedural colours. */
+  setTerrainTextures: (enabled: boolean) => void
+}
+
+export type TerrainTextureReport = {
+  /** The GPU format the layers were transcoded to: BC7, ASTC, ETC2 or RGBA8. */
+  format: GPUTextureFormat
+  family: 'bc7' | 'astc' | 'etc2' | 'rgba8'
+  /** Which Basis bitstream the files held. */
+  encoding: 'etc1s' | 'uastc'
+  width: number
+  height: number
+  layers: number
+  mipLevels: number
+  /** Bytes the texture takes on the GPU. */
+  gpuBytes: number
+  /** Milliseconds from the call to the texture being ready to draw. */
+  ms: number
 }
 
 export async function createRenderer(
@@ -260,8 +288,16 @@ export async function createRenderer(
     cullMode: 'front',
     depthCompare: 'always',
   })
-  const drawPlanetMesh = (pass: GPURenderPassEncoder, pipeline: GPURenderPipeline) => {
+  // The textured variant of the planet's material, once the terrain textures
+  // have loaded. Until then (and with `setTerrainTextures(false)`) the plain
+  // procedural one draws.
+  let terrain: { material: Material; group: GPUBindGroup } | null = null
+  let terrainEnabled = true
+  const drawPlanetMesh = (pass: GPURenderPassEncoder, pipeline: GPURenderPipeline, group?: GPUBindGroup) => {
     pass.setPipeline(pipeline)
+    if (group) {
+      pass.setBindGroup(1, group)
+    }
     pass.setVertexBuffer(0, planetVertices)
     pass.setIndexBuffer(planetIndices, 'uint32')
     pass.drawIndexed(mesh.indices.length)
@@ -760,7 +796,11 @@ export async function createRenderer(
       })
       scene.setBindGroup(0, sceneFrameGroup)
       // Opaque first, then everything that blends over it, back to front.
-      drawPlanetMesh(scene, planetMaterial.pipeline)
+      if (terrain && terrainEnabled) {
+        drawPlanetMesh(scene, terrain.material.pipeline, terrain.group)
+      } else {
+        drawPlanetMesh(scene, planetMaterial.pipeline)
+      }
       followers.draw(scene, followerCount)
       trees.draw(scene, treeCount)
       huts.draw(scene, hutCount)
@@ -821,6 +861,51 @@ export async function createRenderer(
       buffer.unmap()
       buffer.destroy()
       return { width, height, pixels }
+    },
+
+    async loadTerrainTextures(files) {
+      const started = performance.now()
+      try {
+        // The transcoder and its wasm are a lazy chunk: only a game that has
+        // terrain textures to read ever downloads them.
+        const { loadTranscoder } = await import('../assets/basisLoader')
+        const layers = transcodeLayers(await loadTranscoder(), files, features)
+        const textures = uploadTerrainTextures(device, layers)
+        const material = factory.material({
+          label: 'planet-textured',
+          code: planetShader,
+          defines: { TERRAIN_TEXTURES: true },
+          vertexBuffers: planetLayout,
+          materialEntries: terrainMaterialEntries(),
+        })
+        const group = device.createBindGroup({
+          label: 'terrain-textures',
+          layout: material.materialLayout!,
+          entries: [
+            { binding: 0, resource: textures.view },
+            { binding: 1, resource: textures.sampler },
+          ],
+        })
+        terrain = { material, group }
+        return {
+          format: textures.target.gpu,
+          family: textures.target.family,
+          encoding: textures.encoding,
+          width: textures.width,
+          height: textures.height,
+          layers: textures.layers,
+          mipLevels: textures.mipLevels,
+          gpuBytes: textures.gpuBytes,
+          ms: performance.now() - started,
+        }
+      } catch (error) {
+        console.warn('[terrain] keeping the procedural colours:', error instanceof Error ? error.message : error)
+        return null
+      }
+    },
+
+    setTerrainTextures(enabled) {
+      terrainEnabled = enabled
     },
 
     async readPlanetVertices() {

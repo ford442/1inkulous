@@ -749,11 +749,13 @@ const MINI = {
     writeFileSync(join(dir, 'audio/chop.ogg'), new Uint8Array(45))
     writeFileSync(join(dir, 'audio/.gitkeep'), '')
     mkdirSync(join(dir, 'audio/nested'))
-    mkdirSync(join(dir, 'textures'))
-    writeFileSync(join(dir, 'textures/ground.png'), new Uint8Array(9))
+    writeFileSync(join(dir, 'textures/sand.ktx2'), new Uint8Array(9))
+    mkdirSync(join(dir, 'worlds'))
+    writeFileSync(join(dir, 'worlds/ground.png'), new Uint8Array(9))
     const index = scanAssets(dir)
-    check('the build indexes files in models/ and audio/ with their sizes, sorted', JSON.stringify(index) === '{"audio/chop.ogg":45,"models/follower.glb":123}', JSON.stringify(index))
-    check('and skips dot-files, folders and anything elsewhere', !('audio/.gitkeep' in index) && !('audio/nested' in index) && !('textures/ground.png' in index))
+    check('the build indexes files in models/, audio/ and textures/ with their sizes, sorted',
+      JSON.stringify(index) === '{"audio/chop.ogg":45,"models/follower.glb":123,"textures/sand.ktx2":9}', JSON.stringify(index))
+    check('and skips dot-files, folders and anything elsewhere', !('audio/.gitkeep' in index) && !('audio/nested' in index) && !('worlds/ground.png' in index))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -801,7 +803,7 @@ const MINI = {
   const urls = entries.map(([, spec]) => spec.url)
   check('every manifest URL is relative and unique', urls.every((u) => !/^([a-z]+:|\/)/i.test(u)) && new Set(urls).size === urls.length)
   const extensionOk = entries.every(([, spec]) =>
-    spec.kind === 'model' ? /\.(glb|gltf)$/.test(spec.url) : spec.kind === 'audio' ? /\.(ogg|opus|mp3|m4a|wav|flac)$/.test(spec.url) : true)
+    spec.kind === 'model' ? /\.(glb|gltf)$/.test(spec.url) : spec.kind === 'audio' ? /\.(ogg|opus|mp3|m4a|wav|flac)$/.test(spec.url) : spec.kind === 'texture' ? /\.ktx2$/.test(spec.url) : true)
   check('and its extension suits its kind', extensionOk)
   check('every manifest entry is optional: the game runs on its built-ins alone', entries.every(([, spec]) => 'optional' in spec && spec.optional === true))
 
@@ -810,7 +812,7 @@ const MINI = {
   const publicDir = new URL('../public/', import.meta.url)
   const listed = new Set<string>(urls)
   const strays: string[] = []
-  for (const folder of ['models', 'audio']) {
+  for (const folder of ['models', 'audio', 'textures']) {
     const dir = new URL(`${folder}/`, publicDir)
     if (!existsSync(dir)) continue
     for (const name of readdirSync(dir)) {
@@ -818,13 +820,13 @@ const MINI = {
       if (!listed.has(`${folder}/${name}`)) strays.push(`${folder}/${name}`)
     }
   }
-  check('every file under public/models and public/audio is in the manifest', strays.length === 0, strays.join(', '))
+  check('every file under public/models, public/audio and public/textures is in the manifest', strays.length === 0, strays.join(', '))
 
   // Art and sound must be original or properly licensed, and say so: a file in
   // public/ that CREDITS.md never mentions is one whose licence nobody wrote down.
   const credits = readFileSync(new URL('../public/CREDITS.md', import.meta.url), 'utf8')
   const unattributed: string[] = []
-  for (const folder of ['models', 'audio']) {
+  for (const folder of ['models', 'audio', 'textures']) {
     const dir = new URL(`${folder}/`, publicDir)
     if (!existsSync(dir)) continue
     for (const name of readdirSync(dir)) {
@@ -833,7 +835,7 @@ const MINI = {
       }
     }
   }
-  check('every file under public/models and public/audio is credited in public/CREDITS.md', unattributed.length === 0, unattributed.join(', '))
+  check('every file under public/models, public/audio and public/textures is credited in public/CREDITS.md', unattributed.length === 0, unattributed.join(', '))
   check('CREDITS.md says what each table is for and how to add an asset', ['## Art', '## Sound', '## Music', '## Adding an asset'].every((h) => credits.includes(h)))
 }
 

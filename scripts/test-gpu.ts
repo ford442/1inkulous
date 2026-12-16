@@ -209,28 +209,42 @@ check('and copes with a loss that has no message',
 
 // --- optional features: what is asked for, and what the game does without ---
 
-const ALL = ['timestamp-query', 'shader-f16']
+const ALL = [
+  'timestamp-query',
+  'shader-f16',
+  'texture-compression-bc',
+  'texture-compression-astc',
+  'texture-compression-etc2',
+]
 {
   const none = planFeatures([])
   check('an adapter with no optional features is asked for none, and every path is off',
-    none.requiredFeatures.length === 0 && !none.enabled.timestampQuery && !none.enabled.shaderF16)
-  const all = planFeatures([...ALL, 'float32-filterable', 'texture-compression-bc', 'subgroups'])
+    none.requiredFeatures.length === 0 && !none.enabled.timestampQuery && !none.enabled.shaderF16 &&
+      !none.enabled.textureCompressionBc && !none.enabled.textureCompressionAstc && !none.enabled.textureCompressionEtc2)
+  const all = planFeatures([...ALL, 'float32-filterable', 'subgroups'])
   check('an adapter gets only the supported features the renderer uses',
-    all.requiredFeatures.length === 2 && ALL.every((name) => all.requiredFeatures.includes(name as never)) &&
-      all.enabled.timestampQuery && all.enabled.shaderF16,
+    all.requiredFeatures.length === ALL.length && ALL.every((name) => all.requiredFeatures.includes(name as never)) &&
+      all.enabled.timestampQuery && all.enabled.shaderF16 && all.enabled.textureCompressionBc &&
+      all.enabled.textureCompressionAstc && all.enabled.textureCompressionEtc2,
     all.requiredFeatures.join(', '))
   const some = planFeatures(['timestamp-query'])
   check('a feature the adapter lacks is never requested',
     some.requiredFeatures.length === 1 && some.enabled.timestampQuery && !some.enabled.shaderF16)
-  const withheld = planFeatures(ALL, ['timestamp-query'])
+  const desktop = planFeatures(['texture-compression-bc'])
+  check('the texture-compression families are separate: a desktop adapter has BC alone',
+    desktop.enabled.textureCompressionBc && !desktop.enabled.textureCompressionAstc && !desktop.enabled.textureCompressionEtc2 &&
+      desktop.requiredFeatures.join() === 'texture-compression-bc')
+  const withheld = planFeatures(ALL, ['timestamp-query', 'texture-compression-bc'])
   check('a withheld feature is left off even where the adapter has it',
-    !withheld.enabled.timestampQuery && withheld.enabled.shaderF16 &&
-      !withheld.requiredFeatures.includes('timestamp-query'))
-  check('?features=none withholds every optional feature',
-    withheldFeatures('none').length === 2 && planFeatures(ALL, withheldFeatures('none')).requiredFeatures.length === 0)
+    !withheld.enabled.timestampQuery && withheld.enabled.shaderF16 && !withheld.enabled.textureCompressionBc &&
+      withheld.enabled.textureCompressionAstc && !withheld.requiredFeatures.includes('timestamp-query'))
+  check('?features=none withholds every optional feature, the texture formats too',
+    withheldFeatures('none').length === ALL.length && planFeatures(ALL, withheldFeatures('none')).requiredFeatures.length === 0)
   check('?features=-shader-f16 withholds just that one, and ignores what it does not know',
     withheldFeatures('-shader-f16,-made-up,timestamp-query').join() === 'shader-f16')
-  check('no ?features= withholds nothing', withheldFeatures(null).length === 0 && withheldFeatures('').length === 0)
+  check('?features=-texture-compression-bc takes the BC formats away and leaves the rest',
+    withheldFeatures('-texture-compression-bc').join() === 'texture-compression-bc')
+check('no ?features= withholds nothing', withheldFeatures(null).length === 0 && withheldFeatures('').length === 0)
 }
 
 // --- GPU timings ------------------------------------------------------------------

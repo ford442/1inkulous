@@ -1,6 +1,6 @@
 /**
- * The asset index: a small JSON file listing what is actually in `public/models`
- * and `public/audio`, with sizes — `assets-index.json`, emitted by the build and
+ * The asset index: a small JSON file listing what is actually in `public/models`,
+ * `public/audio` and `public/textures`, with sizes — `assets-index.json`, emitted by the build and
  * served by the dev server.
  *
  * Why it exists: every asset in the manifest (src/assets/manifest.ts) is
@@ -16,7 +16,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 /** Folders under `public/` whose files the game may load. */
-export const INDEXED_FOLDERS = ['models', 'audio']
+export const INDEXED_FOLDERS = ['models', 'audio', 'textures']
 
 export const INDEX_FILE = 'assets-index.json'
 

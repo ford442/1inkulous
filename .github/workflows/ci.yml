@@ -39,6 +39,43 @@ jobs:
           actions-cache-folder: emsdk-cache
 
       - run: npm ci
+
+      # The terrain textures are encoded to KTX2 by glTF Transform's `etc1s` /
+      # `uastc` commands (its `toktx()` transform), which call the **`toktx`**
+      # program from KTX-Software: a native binary, not on the runner and not an
+      # npm package. Its release is pinned in .ktx-software-version and, like
+      # the Emscripten install above, cached under that version; the Linux
+      # package is self-contained, so extracting it is the whole install.
+      - name: Read the pinned KTX-Software version
+        id: ktx
+        run: echo "version=$(tr -d '[:space:]' < .ktx-software-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache KTX-Software (toktx)
+        id: ktx-cache
+        uses: actions/cache@v4
+        with:
+          path: ktx-software
+          key: ktx-software-${{ steps.ktx.outputs.version }}-linux-x86_64
+
+      - name: Install KTX-Software (toktx)
+        if: steps.ktx-cache.outputs.cache-hit != 'true'
+        run: |
+          v="${{ steps.ktx.outputs.version }}"
+          curl -fsSL -o "$RUNNER_TEMP/ktx.deb" \
+            "https://github.com/KhronosGroup/KTX-Software/releases/download/v${v}/KTX-Software-${v}-Linux-x86_64.deb"
+          dpkg-deb -x "$RUNNER_TEMP/ktx.deb" ktx-software
+
+      - name: Put toktx on PATH
+        run: echo "$GITHUB_WORKSPACE/ktx-software/usr/bin" >> "$GITHUB_PATH"
+
+      # Proves the encoder works on the runner: encodes the four tiles afresh
+      # and checks they are KTX2 files of the shipped names and about the
+      # shipped sizes. (The shipped files themselves are checked by test:textures.)
+      - name: Encode the terrain textures
+        run: |
+          npm run assets:textures -- --out "$RUNNER_TEMP/textures"
+          node scripts/check-texture-encode.mjs "$RUNNER_TEMP/textures"
+
       - run: npx playwright install --with-deps chromium
       - run: npm run build:wasm
       # Every `test:*` script in package.json, so a new one is picked up without

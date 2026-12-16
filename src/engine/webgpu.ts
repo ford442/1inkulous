@@ -15,13 +15,26 @@ export type WebGpuContext = {
  *
  * - `timestamp-query`: GPU time per pass, for the perf line in the HUD.
  * - `shader-f16`: particles stored at half precision (32 bytes, not 48).
+ * - `texture-compression-bc` / `-astc` / `-etc2`: which GPU block format the
+ *   terrain's KTX2 textures are transcoded to (BC7, ASTC 4x4, ETC2). The three
+ *   families cover desktop, Apple and most phones; with none of them the
+ *   transcoder writes plain RGBA8, four times the memory but the same picture.
  */
-export const OPTIONAL_FEATURES = ['timestamp-query', 'shader-f16'] as const
+export const OPTIONAL_FEATURES = [
+  'timestamp-query',
+  'shader-f16',
+  'texture-compression-bc',
+  'texture-compression-astc',
+  'texture-compression-etc2',
+] as const
 export type OptionalFeature = (typeof OPTIONAL_FEATURES)[number]
 
 export type GpuFeatures = {
   readonly timestampQuery: boolean
   readonly shaderF16: boolean
+  readonly textureCompressionBc: boolean
+  readonly textureCompressionAstc: boolean
+  readonly textureCompressionEtc2: boolean
 }
 
 export type FeaturePlan = {
@@ -50,6 +63,9 @@ export function planFeatures(
     enabled: {
       timestampQuery: on('timestamp-query'),
       shaderF16: on('shader-f16'),
+      textureCompressionBc: on('texture-compression-bc'),
+      textureCompressionAstc: on('texture-compression-astc'),
+      textureCompressionEtc2: on('texture-compression-etc2'),
     },
   }
 }

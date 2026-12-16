@@ -42,3 +42,4 @@ src/wasm/core.wasm.map
 __pycache__/
 *.pyc
 webgpu-check-out/
+ktx-software/

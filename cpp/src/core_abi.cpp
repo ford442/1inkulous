@@ -305,6 +305,13 @@ INKULOUS_EXPORT int core_follower_selected_count(void) {
   return simulation().followers().selected_count();
 }
 
+INKULOUS_EXPORT void core_set_command_tribe(int tribe) {
+  simulation().followers().set_command_tribe(tribe >= 0 && tribe < inkulous::kMaxTribes ? tribe
+                                                                                        : -1);
+}
+
+INKULOUS_EXPORT int core_command_tribe(void) { return simulation().followers().command_tribe(); }
+
 INKULOUS_EXPORT int core_follower_order_move(double x, double y, double z) {
   const int routed = simulation().followers().order_move_selected(x, y, z);
   simulation().followers().refresh_instances();

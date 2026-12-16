@@ -292,7 +292,7 @@ void FollowerSet::forget(std::int32_t id) {
 std::int32_t FollowerSet::order_attack_selected(double x, double y, double z) {
   std::vector<std::int32_t> ids;
   for (std::int32_t id = 0; id < count(); ++id) {
-    if (followers_[static_cast<std::size_t>(id)].selected) {
+    if (selected(id)) {
       ids.push_back(id);
     }
   }

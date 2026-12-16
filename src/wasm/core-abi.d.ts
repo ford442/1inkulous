@@ -232,6 +232,16 @@ export type CoreExports = {
   _core_follower_clear_selection: () => void
   _core_follower_selected_count: () => number
   /**
+   * The tribe the next commands are given for, or -1 (the default) for none.
+   * While it is set, selection is that tribe's alone: core_follower_set_selected
+   * leaves other tribes' followers be, core_follower_clear_selection clears only
+   * its own, and every order for "the selected" (move, attack, enter, chop,
+   * board) takes only its own. Set round a command and put back to -1 after it;
+   * it is not part of the state hash, so it must never be left set over a step.
+   */
+  _core_set_command_tribe: (tribe: number) => void
+  _core_command_tribe: () => number
+  /**
    * Paths every selected follower to the terrain point under the direction.
    * Returns how many found a route. A plain move: fighters walk past enemies
    * (a warrior still strikes whoever he passes within reach).

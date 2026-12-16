@@ -221,6 +221,15 @@ void core_follower_set_selected(int id, int selected);
 void core_follower_clear_selection(void);
 int core_follower_selected_count(void);
 
+// The tribe the next commands are given for, or -1 (the default) for none.
+// While it is set, selection is that tribe's alone: core_follower_set_selected
+// leaves other tribes' followers be, core_follower_clear_selection clears only
+// its own, and every order for "the selected" (move, attack, enter, chop,
+// board) takes only its own. Set round a command and put back to -1 after it;
+// it is not part of the state hash, so it must never be left set over a step.
+void core_set_command_tribe(int tribe);
+int core_command_tribe(void);
+
 // Paths every selected follower to the terrain point under the direction.
 // Returns how many found a route. A plain move: fighters walk past enemies
 // (a warrior still strikes whoever he passes within reach).

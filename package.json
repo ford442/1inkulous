@@ -37,6 +37,7 @@
     "test:memory": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-memory.ts",
     "test:worker": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-worker.ts",
     "test:replay": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-replay.ts",
+    "test:lockstep": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-lockstep.ts",
     "test:interpolation": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-interpolation.ts",
     "test:assets": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-assets.ts",
     "test:audio": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-audio.ts",

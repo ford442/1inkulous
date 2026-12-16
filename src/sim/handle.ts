@@ -22,7 +22,7 @@ export type SimulationHandle = {
    * Replays the world onto a core behind `port` and switches to it. Rejects,
    * and leaves the in-process core in charge, if the replay does not match.
    */
-  moveToWorker: (port: ClientPort, options?: HostOptions) => Promise<WorkerSimulation>
+  moveToWorker: (port: ClientPort, options?: HostOptions, net?: MessagePort) => Promise<WorkerSimulation>
   /** The match so far, wherever the core is running. */
   exportReplay: () => Promise<Replay>
 }
@@ -55,12 +55,12 @@ export function createSimulationHandle(core: Simulation): SimulationHandle {
       return current
     },
     log: recorder.commands,
-    async moveToWorker(port, options) {
+    async moveToWorker(port, options, net) {
       // Nothing may change the in-process core between here and the switch,
       // or the worker would start from a world we have moved on from.
       recording = false
       try {
-        worker = await connectWorkerSimulation(port, core, recorder.commands, options)
+        worker = await connectWorkerSimulation(port, core, recorder.commands, options, net)
         current = worker
         return worker
       } catch (error) {

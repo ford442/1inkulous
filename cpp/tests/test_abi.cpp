@@ -99,6 +99,39 @@ TEST_CASE("abi: a planet goes in through pointers, and followers walk on it") {
   CHECK(core_follower_count() == 0);
 }
 
+TEST_CASE("abi: a command's tribe keeps the selection its own") {
+  const Graph graph = build_graph(12);
+  upload(graph, kLand);
+  const int mine = core_follower_spawn(0.0, 0.0, 1.0, 0);
+  const int theirs = core_follower_spawn(0.0, 0.2, 1.0, 1);
+  REQUIRE(mine >= 0);
+  REQUIRE(theirs >= 0);
+  CHECK(core_command_tribe() == -1);
+
+  // Tribe 1 selects its own, then tribe 0 tries to pick up tribe 1's too.
+  core_set_command_tribe(1);
+  core_follower_set_selected(theirs, 1);
+  core_set_command_tribe(0);
+  core_follower_set_selected(mine, 1);
+  core_follower_set_selected(theirs, 0);
+  CHECK(core_follower_selected_count() == 2);
+
+  // Tribe 0's order and clear touch only tribe 0's people.
+  CHECK(core_follower_order_move(1.0, 0.0, 0.2) == 1);
+  CHECK(core_follower_route(theirs) == 0);
+  core_follower_clear_selection();
+  CHECK(core_follower_selected_count() == 1);
+
+  // With no tribe set, as every older replay runs, selection is everyone's.
+  core_set_command_tribe(-1);
+  CHECK(core_follower_order_move(1.0, 0.0, 0.2) == 1);
+  core_follower_clear_selection();
+  CHECK(core_follower_selected_count() == 0);
+  core_set_command_tribe(7);
+  CHECK(core_command_tribe() == -1);
+  core_followers_clear();
+}
+
 TEST_CASE("abi: huts, trees and wood") {
   CHECK(core_hut_site(0.0, 0.0, 1.0, 0, 0) == 0);
   CHECK(core_hut_cost(0, 0) == 0);

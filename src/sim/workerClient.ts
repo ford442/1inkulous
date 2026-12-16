@@ -32,6 +32,19 @@ import type {
 import { SpellResult, type Spell } from './spell'
 import type { Role } from './role'
 import type { Replay, StampedCommand } from './replay'
+import type { NetEvent } from './lockstep'
+
+/** How a lockstep match stands, from the latest snapshot. All quiet in single player. */
+export type LockstepStatus = {
+  /** Peers this one has been held up by for long enough to say so: "waiting for Red". */
+  readonly waitingFor: readonly number[]
+  /** Steps ahead of the clock this peer's commands land. */
+  readonly delay: number
+  /** Round trip to the slowest peer, ms. */
+  readonly rttMs: number
+  /** The match has stopped: a desync, or this peer was dropped. See `takeNetEvents`. */
+  readonly halted: boolean
+}
 
 /** The main thread's end: a Worker, or one side of a MessageChannel. */
 /**
@@ -68,6 +81,10 @@ export type WorkerSimulation = SimulationClient & {
   flush: () => Promise<void>
   /** The match so far, from the host's log: after every command sent before the call. */
   exportReplay: () => Promise<Replay>
+  /** Lockstep's state as of the latest snapshot. */
+  readonly lockstep: LockstepStatus
+  /** Desyncs, peers gone and commands refused since the last call, oldest first. */
+  takeNetEvents: () => NetEvent[]
   dispose: () => void
 }
 
@@ -100,6 +117,8 @@ export function connectWorkerSimulation(
   shadow: Simulation,
   log: readonly StampedCommand[],
   options: HostOptions = {},
+  /** A lockstep match's transport end, handed to the host (see HostOptions.lockstep). */
+  net?: MessagePort,
 ): Promise<WorkerSimulation> {
   const expected = stateDigest(shadow)
   const expectedHash = shadow.stateHash()
@@ -119,6 +138,7 @@ export function connectWorkerSimulation(
   let queueIds: (number | null)[] = []
   let flushScheduled = false
   let failure: Error | null = null
+  let netEvents: NetEvent[] = []
 
   return new Promise<WorkerSimulation>((resolve, reject) => {
     port.onmessage = (event: MessageEvent) => {
@@ -157,6 +177,9 @@ export function connectWorkerSimulation(
           answers.get(message.id)?.(message.value)
           answers.delete(message.id)
           return
+        case 'net':
+          netEvents = [...netEvents, ...message.events].slice(-256)
+          return
         case 'error':
           failure = new Error(`Simulation worker failed: ${message.message}`)
           console.error(failure)
@@ -164,7 +187,11 @@ export function connectWorkerSimulation(
           return
       }
     }
-    send({ type: 'init', options, log })
+    if (net) {
+      send({ type: 'init', options, log, net }, [net])
+    } else {
+      send({ type: 'init', options, log })
+    }
   })
 
   function build(transport: 'shared' | 'transfer'): WorkerSimulation {
@@ -353,7 +380,11 @@ export function connectWorkerSimulation(
       },
       pause: () => send({ type: 'pause' }),
       resume: () => send({ type: 'resume' }),
-      advance: (ms) => send({ type: 'advance', ms }),
+      // After any command given before it, which may be waiting for its microtask.
+      advance: (ms) => {
+        flushQueue()
+        send({ type: 'advance', ms })
+      },
       flush() {
         flushQueue()
         // The host takes messages in order, so any answer comes after every
@@ -373,6 +404,24 @@ export function connectWorkerSimulation(
         const replay = new Promise<Replay>((done) => answers.set(id, (value) => done(value as Replay)))
         send({ type: 'replay', id })
         return replay
+      },
+      get lockstep(): LockstepStatus {
+        const mask = header(H.netWaiting)
+        const waitingFor: number[] = []
+        for (let peer = 0; mask >> peer !== 0; peer += 1) {
+          if ((mask >> peer) & 1) waitingFor.push(peer)
+        }
+        return {
+          waitingFor,
+          delay: header(H.netDelay),
+          rttMs: header(H.netRttMs),
+          halted: header(H.netHalted) !== 0,
+        }
+      },
+      takeNetEvents() {
+        const out = netEvents
+        netEvents = []
+        return out
       },
       dispose() {
         flushQueue()
@@ -405,6 +454,8 @@ export function connectWorkerSimulation(
       },
       setFollowerSelected: (...args) => command('setFollowerSelected', args, false),
       clearFollowerSelection: () => command('clearFollowerSelection', [], false),
+      // The host sets it round each command it applies; nothing here may.
+      setCommandTribe: offThread('setCommandTribe'),
       orderFollowerMove: (...args) => command('orderFollowerMove', args, true) as Promise<number>,
       orderFollowerAttack: (...args) => command('orderFollowerAttack', args, true) as Promise<number>,
       followerTarget: offThread('followerTarget') as (id: number) => number,

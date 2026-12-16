@@ -7,6 +7,8 @@ import {
   MAX_TRIBES,
   STEP_EVENT_FLOATS,
 } from '../wasm/core-limits'
+import type { Command, Seat } from './commands'
+import type { DelayRange, NetEvent } from './lockstep'
 import type { StampedCommand } from './replay'
 import type { SimEvent, SimEventType, Simulation } from './simulation'
 import { SPELLS } from './spell'
@@ -21,71 +23,26 @@ import { HUT_KINDS } from './hutSite'
  * any way this file does not describe.
  */
 
-/**
- * The calls that change the core. Each is a command, named after the method it
- * replays on the in-process adapter so the two cannot drift: a command is that
- * method's name and exactly its arguments.
- */
-export const COMMAND_OPS = [
-  'tick',
-  'reset',
-  'seedMatch',
-  'uploadNavGraph',
-  'sculptTerrain',
-  'flattenTerrain',
-  'takeTerrainDirty',
-  'generateTerrain',
-  'setTerrainHeights',
-  'clearWorld',
-  'spawnFollower',
-  'setFollowerSelected',
-  'clearFollowerSelection',
-  'orderFollowerMove',
-  'orderFollowerAttack',
-  'convertFollower',
-  'setFollowerRole',
-  'setFollowerHealth',
-  'placeHut',
-  'orderEnterHut',
-  'ejectHut',
-  'setWood',
-  'spawnTrees',
-  'orderChop',
-  'plantTree',
-  'spawnBoat',
-  'setBoatHealth',
-  'orderBoardBoat',
-  'orderSailBoat',
-  'spawnShaman',
-  'setReincarnationSteps',
-  'setMana',
-  'castSpell',
-  'cancelSpell',
-  'setSpellUnlock',
-  'enableAi',
-  'disableAi',
-  'configureAi',
-] as const satisfies readonly (keyof Simulation)[]
-
-export type CommandOp = (typeof COMMAND_OPS)[number]
+export {
+  applyCommand,
+  authorize,
+  COMMAND_OPS,
+  COMMAND_SPECS,
+  COMMAND_TABLE_ID,
+  commandTribe,
+  controls,
+  isCommandOp,
+  soloSeat,
+  type Command,
+  type CommandOp,
+  type CommandResult,
+  type ScheduledCommand,
+  type Seat,
+} from './commands'
 
 type MethodArgs<K extends keyof Simulation> = Simulation[K] extends (...args: infer A) => unknown
   ? A
   : never
-
-/** One change to the core: `MoveFollowers` is `{ op: 'orderFollowerMove', args: [target] }`. */
-export type Command = { [K in CommandOp]: { readonly op: K; readonly args: MethodArgs<K> } }[CommandOp]
-
-export type CommandResult<K extends CommandOp> = ReturnType<Simulation[K]>
-
-const COMMAND_SET: ReadonlySet<string> = new Set(COMMAND_OPS)
-export const isCommandOp = (name: PropertyKey): name is CommandOp =>
-  typeof name === 'string' && COMMAND_SET.has(name)
-
-export function applyCommand(simulation: Simulation, command: Command): unknown {
-  const method = simulation[command.op] as (...args: readonly unknown[]) => unknown
-  return method.apply(simulation, command.args)
-}
 
 /**
  * Questions whose answer depends on arguments, so no snapshot can hold it in
@@ -103,11 +60,53 @@ export type HostOptions = {
   clock?: 'auto' | 'manual'
   /** Offer SharedArrayBuffer snapshots; the host still falls back without them. */
   shared?: boolean
+  /**
+   * Who gives the commands sent from this end: the tribe a click acts for,
+   * the tribes it may command, and whether it may change the world. Omit
+   * for single player as it always was: every tribe, the world, no tribe of
+   * its own (an unscoped selection). In a match, the seat in `lockstep`.
+   */
+  seat?: Seat
+  /**
+   * Steps ahead of the clock a command from here lands, single player only:
+   * 0 (the default) is the step it arrives on. A match sets its own.
+   */
+  inputDelay?: number
+  /** Game time per real time, for tests that play a long match quickly. 1 by default. */
+  speed?: number
+  /**
+   * One peer of a lockstep match. `init` must then carry `net`, the port its
+   * frames go out of and come in on (see NetToHost and HostToNet).
+   */
+  lockstep?: {
+    /** This peer's place in `seats`. */
+    readonly self: number
+    /** Every peer's seat, in the order their commands are applied. */
+    readonly seats: readonly Seat[]
+    readonly delay?: DelayRange
+    /** Most game time a peer may run to catch up after waiting, in ms. 1000 by default. */
+    readonly catchUpMs?: number
+  }
 }
+
+/** What the host sends out of its `net` port: one message for every other peer. */
+export type HostToNet = { readonly type: 'send'; readonly bytes: ArrayBuffer }
+
+/** What comes in on the host's `net` port from the transport. */
+export type NetToHost =
+  | { readonly type: 'recv'; readonly from: number; readonly bytes: ArrayBuffer }
+  /** The transport lost this peer for good. */
+  | { readonly type: 'left'; readonly peer: number }
 
 export type ToHost =
   /** `log` is every command that built the world, stamped with its step: see replay.ts. */
-  | { readonly type: 'init'; readonly options: HostOptions; readonly log: readonly StampedCommand[] }
+  | {
+      readonly type: 'init'
+      readonly options: HostOptions
+      readonly log: readonly StampedCommand[]
+      /** The lockstep transport's end (transferred), with `options.lockstep`. */
+      readonly net?: MessagePort
+    }
   /** `ids[i]` asks for the result of `commands[i]`; null wants none. */
   | { readonly type: 'commands'; readonly commands: readonly Command[]; readonly ids: readonly (number | null)[] }
   | { readonly type: 'query'; readonly id: number; readonly query: Query }
@@ -137,6 +136,8 @@ export type FromHost =
   | { readonly type: 'results'; readonly results: readonly { id: number; value: unknown }[] }
   | { readonly type: 'answer'; readonly id: number; readonly value: unknown }
   | { readonly type: 'snapshot'; readonly buffer: ArrayBuffer }
+  /** What the match did that a snapshot cannot hold: a desync, a peer gone, a command refused. */
+  | { readonly type: 'net'; readonly events: readonly NetEvent[] }
   | { readonly type: 'error'; readonly message: string }
 
 // --- snapshot layout --------------------------------------------------------
@@ -222,7 +223,17 @@ export const H = {
   checkpointHash: 20,
   eventCount: 21,
   boatCount: 22,
-  tribes: 23,
+  /**
+   * Lockstep: the peers this one has been waiting on (a bit each) once it has
+   * waited long enough to say so; the input delay in steps; the round trip to
+   * the slowest peer in ms; 1 once the match has stopped (a desync, or this
+   * peer was dropped). All 0 in single player.
+   */
+  netWaiting: 23,
+  netDelay: 24,
+  netRttMs: 25,
+  netHalted: 26,
+  tribes: 27,
 } as const
 
 /** Per-tribe fields, offsets inside one tribe's block. */

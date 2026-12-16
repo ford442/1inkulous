@@ -168,12 +168,19 @@ void FollowerSet::set_selected(std::int32_t id, bool selected) {
   if (!takes_orders(id)) {
     return;
   }
-  followers_[static_cast<std::size_t>(id)].selected = selected;
+  Follower& follower = followers_[static_cast<std::size_t>(id)];
+  // Nobody picks up another tribe's people while a command's tribe is set.
+  if (command_tribe_ >= 0 && follower.tribe != command_tribe_) {
+    return;
+  }
+  follower.selected = selected;
 }
 
 void FollowerSet::clear_selection() {
   for (Follower& follower : followers_) {
-    follower.selected = false;
+    if (command_tribe_ < 0 || follower.tribe == command_tribe_) {
+      follower.selected = false;
+    }
   }
 }
 

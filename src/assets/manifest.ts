@@ -54,6 +54,13 @@ export const MANIFEST = {
   // The follower pawn. See src/assets/followerModel.ts for how to author one.
   'model.follower': { kind: 'model', url: 'models/follower.glb', optional: true },
 
+  // The follower's baked animation: a description and the texels it describes
+  // (scripts/bake-vat.ts writes both; src/assets/vat.ts says how to read them).
+  // With them the follower walks, chops, fights, prays and falls over; without,
+  // it stands still. Both or neither: one alone is ignored.
+  'vat.follower': { kind: 'binary', url: 'models/follower.vat.json', optional: true },
+  'vat.follower.texels': { kind: 'binary', url: 'models/follower.vat.bin', optional: true },
+
   // One short sample per sound the core can cause; see src/audio/sounds.ts.
   'audio.chop': { kind: 'audio', url: 'audio/chop.ogg', optional: true, group: 'deferred' },
   'audio.buildComplete': {

@@ -2,7 +2,7 @@ import './style.css'
 import { fetchAssetIndex } from './assets/index'
 import { createGameAssets } from './assets/manager'
 import { TERRAIN_TEXTURE_KEYS } from './assets/manifest'
-import { followerMeshFromAssets } from './assets/models'
+import { followerMeshFromAssets, followerVatFromAssets } from './assets/models'
 import { createAudioEngine } from './audio/engine'
 import { soundForEvent } from './audio/events'
 import { SOUND_SAMPLE_KEYS } from './audio/sounds'
@@ -232,6 +232,10 @@ async function main() {
     radius: game.planet.radius * FOLLOWER_RADIUS_FRACTION,
   })
 
+  // Its baked animation, if that is there too: then it walks. The texture
+  // carries its own mesh, which the renderer draws instead.
+  const followerVat = followerVatFromAssets(assets)
+
   // `?features=none` (or `-timestamp-query,-shader-f16`) runs the paths an
   // adapter without them would take; `?normals=cpu` keeps sculpted normals on
   // the CPU, for comparing the two.
@@ -239,6 +243,7 @@ async function main() {
     withholdFeatures: withheldFeatures(params.get('features')),
     gpuNormals: params.get('normals') !== 'cpu',
     ...(followerMesh ? { followerMesh } : {}),
+    ...(followerVat ? { followerVat } : {}),
   })
   startup.finish()
 

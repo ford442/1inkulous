@@ -12,24 +12,27 @@ async function run() {
   const device = await adapter.requestDevice({ requiredFeatures: f16 ? ['shader-f16'] : [] })
   const failures: string[] = []
   const notes: string[] = []
+  const compile = async (label: string, code: string) => {
+    const module = device.createShaderModule({ label, code })
+    const info = await module.getCompilationInfo()
+    const errors = info.messages.filter((message) => message.type === 'error')
+    if (errors.length) {
+      failures.push(`${label}: ${errors.map((message) => `${message.lineNum}:${message.linePos} ${message.message}`).join('\n')}`)
+    } else {
+      notes.push(`ok ${label} compiles`)
+    }
+  }
   for (const [path, code] of Object.entries(shaders)) {
+    for (const enabled of f16 ? [false, true] : [false]) {
+      await compile(`${path}${enabled ? ' with f16' : ''}`, specializeWgsl(code, { SHADER_F16: enabled }))
+    }
     // The planet has a second variant, with the terrain textures.
-    const variants: Record<string, boolean>[] = path.endsWith('/planet.wgsl') ? [{}, { TERRAIN_TEXTURES: true }] : [{}]
-    for (const extra of variants) {
-      for (const enabled of f16 ? [false, true] : [false]) {
-        const module = device.createShaderModule({
-          label: path,
-          code: specializeWgsl(code, { SHADER_F16: enabled, ...extra }),
-        })
-        const info = await module.getCompilationInfo()
-        const errors = info.messages.filter((message) => message.type === 'error')
-        const label = `${path}${extra.TERRAIN_TEXTURES ? ' with terrain textures' : ''}${enabled ? ' with f16' : ''}`
-        if (errors.length) {
-          failures.push(`${label}: ${errors.map((message) => `${message.lineNum}:${message.linePos} ${message.message}`).join('\n')}`)
-        } else {
-          notes.push(`ok ${label} compiles`)
-        }
-      }
+    if (path.endsWith('/planet.wgsl')) {
+      await compile(`${path} with TERRAIN_TEXTURES`, specializeWgsl(code, { TERRAIN_TEXTURES: true }))
+    }
+    // The follower is also a second pipeline: the vertex-animated one.
+    if (path.endsWith('/follower.wgsl')) {
+      await compile(`${path} with FOLLOWER_VAT`, specializeWgsl(code, { SHADER_F16: false, FOLLOWER_VAT: true }))
     }
   }
   device.destroy()

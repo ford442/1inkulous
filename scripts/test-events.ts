@@ -16,7 +16,8 @@
  */
 import type { Game } from '../src/game/game.ts'
 import { openingWorld } from './worlds.ts'
-import { createGameEvents, type GameEvent, type GameEventSource } from '../src/game/gameEvents.ts'
+import { soundForEvent } from '../src/audio/events.ts'
+import { createGameEvents, EFFECT_EVENTS, type GameEvent, type GameEventSource } from '../src/game/gameEvents.ts'
 import { createSpellEvents } from '../src/game/spellEffects.ts'
 import type { InputSnapshot } from '../src/input/input.ts'
 import { HutKind, HutSite } from '../src/sim/hutSite.ts'
@@ -448,7 +449,17 @@ async function compareSnapshots(shared: boolean) {
   const heard = gameEvents.poll()
   const landed = spellEvents.poll()
   check('core events drive game sounds without state changes',
-    ['death', 'treeFelled', 'hutBuilt', 'spellLanded'].every((type) => heard.filter((event) => event.type === type).length === 1))
+    ['death', 'treeFelled', 'hutBuilt', 'spellLanded', 'birth', 'warriorTrained'].every(
+      (type) => heard.filter((event) => event.type === type).length === 1))
+  const trained = heard.find((event) => event.type === 'warriorTrained')
+  check('a trained warrior arrives with its role, a birth without sound',
+    trained?.type === 'warriorTrained' && trained.role === 1 &&
+      heard.filter((event) => event.type === 'birth' || event.type === 'warriorTrained').every(
+        (event) => soundForEvent(event) === null))
+  check('the renderer drains every drawn event but not a chop or a cast',
+    ['treeFelled', 'hutBuilt', 'death', 'birth', 'warriorTrained', 'converted', 'bolt', 'boat'].every(
+      (type) => EFFECT_EVENTS.has(type as GameEvent['type'])) &&
+      !EFFECT_EVENTS.has('chop') && !EFFECT_EVENTS.has('spellCast'))
   check('spell landing uses event metadata', landed.length === 1 && landed[0]!.spell === expected[3]!.kind &&
     landed[0]!.tribe === expected[3]!.tribe && landed[0]!.radius === expected[3]!.amount)
   check('same step is not emitted twice', gameEvents.poll().length === 0 && spellEvents.poll().length === 0)

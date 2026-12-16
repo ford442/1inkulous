@@ -10,6 +10,8 @@
  */
 import type { Vec3 } from './math'
 import type { PipelineFactory } from './materials'
+import type { GameEvent } from '../game/gameEvents'
+import { Role } from '../sim/role'
 import { Spell } from '../sim/spell'
 import particleDraw from './shaders/particle_draw.wgsl'
 import particleStep from './shaders/particle_step.wgsl'
@@ -216,6 +218,163 @@ export function burstsForSplash(at: Vec3, planetRadius: number, big: boolean): P
     { center: at, radius: big ? 0.012 : 0.006, color: [0.8, 0.9, 1.0], size: 0.005 * r, count: big ? 260 : 90, speed: (big ? 0.14 : 0.08) * r, life: 1.1, spread: 0.6, variation: 0.25 },
   ]
 }
+
+/** A tree coming down: chips of wood, and a puff of leaves off the crown. */
+export function burstsForFelled(at: Vec3, planetRadius: number): ParticleBurst[] {
+  const r = planetRadius
+  return [
+    { center: at, radius: 0.004, color: [0.46, 0.30, 0.16], size: 0.0045 * r, count: 70, speed: 0.20 * r, life: 1.2, spread: 0.9, variation: 0.4 },
+    { center: at, radius: 0.005, color: [0.20, 0.44, 0.17], size: 0.007 * r, count: 36, speed: 0.07 * r, life: 1.7, spread: 0.5, variation: 0.35 },
+  ]
+}
+
+/** A hut going up: dust kicked off the site as the walls come together. */
+export function burstsForHut(at: Vec3, planetRadius: number): ParticleBurst[] {
+  const r = planetRadius
+  return [
+    { center: at, radius: 0.012, color: [0.72, 0.62, 0.44], size: 0.011 * r, count: 150, speed: 0.09 * r, life: 1.5, spread: 1.0, variation: 0.3 },
+    { center: at, radius: 0.006, color: [0.52, 0.40, 0.26], size: 0.005 * r, count: 40, speed: 0.15 * r, life: 1.0, spread: 0.8, variation: 0.4 },
+  ]
+}
+
+/** A birth: a few gold sparks lifting off the doorstep. */
+export function burstsForBirth(at: Vec3, planetRadius: number): ParticleBurst[] {
+  const r = planetRadius
+  return [
+    { center: at, radius: 0.002, color: [2.1, 1.8, 0.9], size: -0.0035 * r, count: 22, speed: 0.05 * r, life: 1.1, spread: 0.3, variation: 0.3 },
+  ]
+}
+
+/** A death: a soft pale puff where someone fell, drifting up. */
+export function burstsForDeath(at: Vec3, planetRadius: number): ParticleBurst[] {
+  const r = planetRadius
+  return [
+    { center: at, radius: 0.003, color: [0.66, 0.64, 0.72], size: -0.008 * r, count: 34, speed: 0.03 * r, life: 1.8, spread: 0.3, variation: 0.2 },
+  ]
+}
+
+/**
+ * A warrior finishing training: a spark in the colours of what they trained
+ * as — ember for a warrior, violet-gold for a preacher, fire for a firewarrior —
+ * and a little dust, since they came out of a hut at a run.
+ */
+export function burstsForTrained(at: Vec3, role: number, planetRadius: number): ParticleBurst[] {
+  const r = planetRadius
+  const color: Vec3 =
+    role === Role.preacher ? [2.2, 1.7, 2.6] : role === Role.firewarrior ? [3.0, 1.1, 0.3] : [2.6, 1.7, 0.7]
+  return [
+    { center: at, radius: 0.002, color, size: -0.004 * r, count: 36, speed: 0.07 * r, life: 1.0, spread: 0.4, variation: 0.3 },
+    { center: at, radius: 0.004, color: [0.70, 0.62, 0.46], size: 0.006 * r, count: 26, speed: 0.07 * r, life: 1.0, spread: 0.9, variation: 0.3 },
+  ]
+}
+
+/**
+ * What the world's events look like, for the ones the renderer draws
+ * (`EFFECT_EVENTS`). `surface` is the ground at the event, as `at`/`to` points
+ * are for a bolt. A switch over every `GameEvent`, with no default, so a new
+ * event is a compile error until it has a look — or says in a `case` that
+ * it has none. `from`/`to` for a bolt are given as surface points too.
+ */
+export function burstsForEvent(
+  event: GameEvent,
+  ground: { at: Vec3 | null; origin: Vec3 | null },
+  planetRadius: number,
+): ParticleBurst[] {
+  const { at, origin } = ground
+  if (!at) {
+    return []
+  }
+  switch (event.type) {
+    case 'treeFelled':
+      return burstsForFelled(at, planetRadius)
+    case 'hutBuilt':
+      return burstsForHut(at, planetRadius)
+    case 'birth':
+      return burstsForBirth(at, planetRadius)
+    case 'death':
+      return burstsForDeath(at, planetRadius)
+    case 'warriorTrained':
+      return burstsForTrained(at, event.role, planetRadius)
+    case 'converted':
+      return burstsForConversion(at, planetRadius)
+    case 'bolt':
+      return origin ? burstsForBolt(event, origin, at, planetRadius) : []
+    case 'boat':
+      return event.what === 'sailed' ? [] : burstsForSplash(at, planetRadius, event.what === 'sunk')
+    // Not drawn here: a blow is heard but not seen, a cast is the disc under
+    // the cursor, and a landing is `burstsForLanding` from its own channel.
+    case 'chop':
+    case 'spellCast':
+    case 'spellLanded':
+      return []
+    default:
+      return unlisted(event)
+  }
+}
+
+/** Seconds between puffs from one chimney. */
+export const SMOKE_INTERVAL = 0.45
+/** How long a wisp lives: long enough to climb well clear of the roof. */
+export const SMOKE_LIFE = 4.2
+
+/**
+ * Smoke over every hut with someone home: not a burst but a steady emitter,
+ * ticked every frame, each chimney puffing once every `SMOKE_INTERVAL` on its
+ * own phase so a village is not one pulse. It holds no state about huts —
+ * only the clock — so a hut that appears or empties simply starts or stops.
+ *
+ * `huts` is the core's hut instance data (position(3) .. occupants at
+ * `occupantsAt`); a hut with a ghost's negative occupants is not a hut yet.
+ * `roofHeight` lifts the puff off the ground, in world units.
+ */
+export function createHutSmoke(options: { planetRadius: number; roofHeight: number }) {
+  let clock = 0
+  const { planetRadius: r, roofHeight } = options
+  // A cheap integer hash for a hut's phase; its index is stable while the
+  // set does not change, and a reshuffle costs one puff out of step.
+  const phase = (index: number) => {
+    let x = Math.imul(index + 1, 0x9e3779b1)
+    x ^= x >>> 15
+    x = Math.imul(x, 0x85ebca6b)
+    x ^= x >>> 13
+    return ((x >>> 0) % 4096) / 4096
+  }
+  return {
+    /** Advances `dt` seconds and returns the puffs due. */
+    tick(dt: number, huts: Float32Array, stride: number, occupantsAt: number): ParticleBurst[] {
+      const before = clock
+      clock += Math.min(Math.max(dt, 0), 0.25)
+      const out: ParticleBurst[] = []
+      for (let at = 0, index = 0; at + stride <= huts.length; at += stride, index += 1) {
+        if (!(huts[at + occupantsAt]! > 0)) {
+          continue
+        }
+        const offset = phase(index) * SMOKE_INTERVAL
+        if (Math.floor((clock + offset) / SMOKE_INTERVAL) === Math.floor((before + offset) / SMOKE_INTERVAL)) {
+          continue
+        }
+        const x = huts[at]!
+        const y = huts[at + 1]!
+        const z = huts[at + 2]!
+        const lift = 1 + roofHeight / (Math.hypot(x, y, z) || 1)
+        out.push({
+          center: [x * lift, y * lift, z * lift],
+          radius: 0.0008,
+          color: [0.54, 0.52, 0.50],
+          size: -0.0055 * r,
+          count: 3,
+          speed: 0.035 * r,
+          life: SMOKE_LIFE,
+          spread: 0.15,
+          variation: 0.15,
+        })
+      }
+      return out
+    },
+  }
+}
+
+export type HutSmoke = ReturnType<typeof createHutSmoke>
 
 export type Particles = {
   readonly bytesPerParticle: number

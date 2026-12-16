@@ -46,5 +46,9 @@ export function soundForEvent(event: GameEvent): SoundRequest | null {
         : event.what === 'sunk'
           ? { sound: 'splash', at: event.position, options: { pitch: 0.7, gain: 1.5 } }
           : { sound: 'splash', at: event.position }
+    case 'birth':
+    case 'warriorTrained':
+      // Seen, not heard: a sparkle at the door (src/engine/particles.ts).
+      return null
   }
 }

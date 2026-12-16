@@ -485,7 +485,7 @@ check('material extensions a geometry reader can ignore do not stop it', (await 
 // --- the follower budget ----------------------------------------------------------------------
 
 {
-  const none = await rejects(Promise.resolve().then(() => followerMeshFromModel({ primitives: [], generator: null, triangleCount: 0, bounds: null }, { height: 1, radius: 1 })), FollowerModelError, /no geometry/)
+  const none = await rejects(Promise.resolve().then(() => followerMeshFromModel({ primitives: [], generator: null, triangleCount: 0, bounds: null, nodes: [], skin: null, animations: [] }, { height: 1, radius: 1 })), FollowerModelError, /no geometry/)
   check('a model with nothing in it is refused, in words', none === null, none ?? '')
 
   const many = 3 * (MAX_FOLLOWER_MODEL_TRIANGLES + 1)

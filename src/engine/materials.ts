@@ -79,7 +79,11 @@ export type MaterialOptions = {
   materialEntries?: GPUBindGroupLayoutEntry[]
   /** `@group(2)` bindings. */
   drawEntries?: GPUBindGroupLayoutEntry[]
-  /** Defines for this material's shader only, on top of the factory's. */
+  /**
+   * `#ifdef` names to switch on for this material's shader, on top of the
+   * device's: how one `.wgsl` file is two pipelines (the follower's static and
+   * vertex-animated forms, or the planet's procedural and textured forms).
+   */
   defines?: WgslDefines
 }
 
@@ -101,7 +105,7 @@ export type PipelineFactory = {
   /** `@group(0)`, for building the frame's bind groups. */
   readonly frameLayout: GPUBindGroupLayout
   readonly defines: WgslDefines
-  /** A shader module, with the factory's defines applied (and `extra`, which win). */
+  /** A shader module, with the factory's defines applied (and `extra`, which wins). */
   module: (label: string, code: string, extra?: WgslDefines) => GPUShaderModule
   material: (options: MaterialOptions) => Material
   /** A compute pipeline over an explicit layout, one bind group per entry list. */
@@ -135,7 +139,7 @@ export function createPipelineFactory(
 
   const modules = new Map<string, GPUShaderModule>()
   const module = (label: string, code: string, extra?: WgslDefines) => {
-    const key = `${label}\n${extra ? JSON.stringify(extra) : ''}\n${code}`
+    const key = `${label}\n${JSON.stringify(extra ?? {})}\n${code}`
     let found = modules.get(key)
     if (!found) {
       found = device.createShaderModule({ label, code: specializeWgsl(code, extra ? { ...defines, ...extra } : defines) })
@@ -270,6 +274,16 @@ export function createInstancedMesh(
     instanceStride: number
     instanceAttributes: GPUVertexAttribute[]
     maxInstances: number
+    /** `#ifdef` names for the shader, as `MaterialOptions.defines`. */
+    defines?: WgslDefines
+    /**
+     * Resources at `@group(1)`, bound for every draw of this mesh (shadow pass
+     * included): a vertex-animation texture and its clip table, say.
+     */
+    material?: {
+      entries: GPUBindGroupLayoutEntry[]
+      bindGroup: (layout: GPUBindGroupLayout) => GPUBindGroup
+    }
   },
 ): InstancedMesh {
   const { device } = factory
@@ -282,7 +296,10 @@ export function createInstancedMesh(
     code: options.code,
     vertexBuffers,
     castsShadow: true,
+    ...(options.defines ? { defines: options.defines } : {}),
+    ...(options.material ? { materialEntries: options.material.entries } : {}),
   })
+  const materialGroup = options.material ? options.material.bindGroup(material.materialLayout!) : null
   const vertexBuffer = device.createBuffer({
     label: `${options.label}-vertices`,
     size: options.mesh.vertexData.byteLength,
@@ -312,6 +329,9 @@ export function createInstancedMesh(
         return
       }
       pass.setPipeline(pipeline)
+      if (materialGroup && drawn === material) {
+        pass.setBindGroup(1, materialGroup)
+      }
       pass.setVertexBuffer(0, vertexBuffer)
       pass.setVertexBuffer(1, instanceBuffer)
       pass.draw(options.mesh.vertexCount, count, 0, first)

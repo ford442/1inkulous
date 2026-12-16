@@ -29,8 +29,12 @@ import {
   BURST_FLOATS,
   burstsForBolt,
   burstsForConversion,
+  burstsForEvent,
   burstsForLanding,
+  createHutSmoke,
   MAX_BURSTS,
+  SMOKE_INTERVAL,
+  SMOKE_LIFE,
   packBursts,
   PARTICLE_BYTES,
   PARTICLE_CAPACITY,
@@ -47,6 +51,7 @@ import {
   withheldFeatures,
 } from '../src/engine/webgpu.ts'
 import { specializeWgsl } from '../src/engine/wgsl.ts'
+import { EFFECT_EVENTS, type GameEvent } from '../src/game/gameEvents.ts'
 import { createSpellEvents, type SpellEventSource } from '../src/game/spellEffects.ts'
 import { createSun, DAY_SECONDS, dayStart, followSunDirection, SPIN_AXIS, turnSun } from '../src/game/sun.ts'
 import type { InputSnapshot } from '../src/input/input.ts'
@@ -443,6 +448,77 @@ check('water leaves positive terrain dry',
     looks[Spell.swamp]!.some((b) => b.size < 0) && looks[Spell.blast]!.every((b) => b.size > 0))
   check('and one spell landing fits the ring several times over',
     looks.every((bursts) => bursts.reduce((sum, b) => sum + b.count, 0) * 4 <= PARTICLE_CAPACITY))
+}
+
+// --- what the world's people throw up: events, and the smoke over a hut -------------------
+
+{
+  const at: [number, number, number] = [0, 1.01, 0]
+  const origin: [number, number, number] = [0.1, 1.01, 0]
+  const there = [0, 0, 0] as [number, number, number]
+  // One of every event type; a new GameEvent type is a compile error here too.
+  const events: Record<GameEvent['type'], GameEvent> = {
+    chop: { type: 'chop', position: there },
+    treeFelled: { type: 'treeFelled', position: there },
+    hutBuilt: { type: 'hutBuilt', position: there, tribe: 0, kind: 0 },
+    spellCast: { type: 'spellCast', position: there, tribe: 0, spell: Spell.blast },
+    spellLanded: { type: 'spellLanded', position: there, tribe: 0, spell: Spell.blast },
+    death: { type: 'death', position: there, tribe: 0 },
+    converted: { type: 'converted', position: there, tribe: 0, from: 1, preacher: there },
+    bolt: { type: 'bolt', position: there, origin: there, tribe: 0, tower: false },
+    boat: { type: 'boat', what: 'landed', position: there, tribe: 0 },
+    birth: { type: 'birth', position: there, tribe: 0 },
+    warriorTrained: { type: 'warriorTrained', position: there, tribe: 0, role: 1 },
+  }
+  const looks = (event: GameEvent) => burstsForEvent(event, { at, origin }, 1)
+  const drawn = (Object.keys(events) as GameEvent['type'][]).filter((type) => looks(events[type]).length > 0)
+  check('every event the renderer drains has a look, and none it does not drain has one',
+    [...EFFECT_EVENTS].every((type) => drawn.includes(type)) && drawn.every((type) => EFFECT_EVENTS.has(type)),
+    `drawn: ${drawn.join(', ')}`)
+  check('every look is a real burst that fits the ring several times over',
+    drawn.every((type) => {
+      const bursts = looks(events[type])
+      return bursts.every((b) => b.count > 0 && b.life > 0 && (b.center === at || b.center === origin)) &&
+        bursts.reduce((sum, b) => sum + b.count, 0) * 8 <= PARTICLE_CAPACITY
+    }))
+  check('an event with no ground under it draws nothing',
+    burstsForEvent(events.death, { at: null, origin: null }, 1).length === 0)
+  check('a death is a soft rising puff, a felled tree throws chips that fall',
+    looks(events.death).every((b) => b.size < 0) && looks(events.treeFelled).some((b) => b.size > 0))
+  check('three roles are told apart by their sparks',
+    new Set([1, 2, 3].map((role) => looks({ ...events.warriorTrained, role } as GameEvent)[0]!.color.join())).size === 3)
+  check('a bolt streaks from where it was fired', looks(events.bolt)[0]!.to === at && looks(events.bolt)[0]!.center === origin)
+
+  // The smoke: occupied huts only, one puff per interval each, a long life.
+  const stride = 9
+  const huts = new Float32Array(stride * 3)
+  huts.set([0, 1, 0, 0, 0, 1, 0, 3, 0], 0) // occupied
+  huts.set([1, 0, 0, 0, 0, 1, 0, 0, 0], stride) // empty
+  huts.set([0, 0, 1, 0, 0, 1, 0, -1, 0], stride * 2) // a build ghost
+  const smoke = createHutSmoke({ planetRadius: 1, roofHeight: 0.02 })
+  let puffs = 0
+  let steps = 0
+  const dt = 1 / 60
+  for (let t = 0; t < 10; t += dt) {
+    steps += 1
+    puffs += smoke.tick(dt, huts, stride, 7).length
+  }
+  const expected = 10 / SMOKE_INTERVAL
+  check('smoke: an occupied hut puffs once per interval; an empty hut and a ghost never do',
+    Math.abs(puffs - expected) <= 1, `${puffs} puffs in ${steps} frames, expected about ${expected.toFixed(1)}`)
+  const one = createHutSmoke({ planetRadius: 1, roofHeight: 0.02 }).tick(SMOKE_INTERVAL * 2, huts, stride, 7)
+  check('and the puff starts above the roof and rises for a long while',
+    one.length === 1 && one[0]!.center[1]! > 1.0199 && one[0]!.size < 0 && one[0]!.life === SMOKE_LIFE && SMOKE_LIFE > 3,
+    one.map((b) => b.center.join(',')).join(' '))
+  check('smoke never exceeds a frame\'s burst budget for a village of a hundred huts',
+    (() => {
+      const village = new Float32Array(stride * 100)
+      for (let i = 0; i < 100; i += 1) village.set([0, 1, 0, 0, 0, 1, 0, 2, 0], i * stride)
+      const city = createHutSmoke({ planetRadius: 1, roofHeight: 0.02 })
+      let worst = 0
+      for (let t = 0; t < 5; t += dt) worst = Math.max(worst, city.tick(dt, village, stride, 7).length)
+      return worst <= 8
+    })(), 'a hundred identical huts start in the same phase unless the hash spreads them')
 }
 
 // --- frame maths: reversed Z, the shadow box, the clear colour -------------------------

@@ -49,6 +49,10 @@ const VARIANTS = shadersOnly ? [{ name: 'shaders', query: '?shaders-only' }] : [
   // pawn as the pawn does, a box as something plainly different).
   { name: 'loaded-fixture', query: '?follower=fixture' },
   { name: 'loaded-box', query: '?follower=box' },
+  // The animated follower, from the shipped vertex-animation texture, with the
+  // device's features and without any: it walks, and falls over when it dies.
+  { name: 'animated', query: '?follower=vat' },
+  { name: 'animated-no-features', query: '?follower=vat&features=none' },
 ]
 
 /** A minimal RGBA8 PNG encoder: enough to look at a frame. */

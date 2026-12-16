@@ -1,12 +1,16 @@
 /**
- * A small glTF 2.0 reader: geometry and materials, nothing else.
+ * A small glTF 2.0 reader: geometry, materials, and the skin and clips a
+ * vertex-animation bake needs.
  *
  * Takes a `.glb` (or a `.gltf` whose buffers are data URIs) and gives back what
  * a mesh needs — positions, normals and indices with the node hierarchy already
- * applied, and each primitive's material name and base colour. Textures, skins,
- * animation, morph targets and cameras are skipped: the file's bind pose is the
- * model. Anything that would change the geometry and cannot be honoured
- * (Draco, GPU instancing) is refused by name rather than drawn wrong.
+ * applied, and each primitive's material name and base colour. A skinned mesh
+ * is read in its bind pose, with its joints and weights per vertex, the
+ * skin's inverse bind matrices and the node tree, and every animation's
+ * keyframe channels, so `src/assets/skinning.ts` can pose it (that is what
+ * `scripts/bake-vat.ts` does, once, offline). Textures, morph targets and
+ * cameras are skipped. Anything that would change the geometry and cannot be
+ * honoured (Draco, GPU instancing) is refused by name rather than drawn wrong.
  *
  * What the build-time optimiser leaves in a file is handled here:
  *
@@ -40,6 +44,44 @@ export type GltfPrimitive = {
   /** Triangle corners into the vertices; null means they are already in order. */
   readonly indices: Uint32Array | null
   readonly triangleCount: number
+  /** Four joint slots per vertex (indices into the skin's `joints`); null when not skinned. */
+  readonly joints: Uint16Array | null
+  /** Four weights per vertex, summing to 1; null when not skinned. */
+  readonly weights: Float32Array | null
+}
+
+/** A node's local transform and where it hangs, for posing a skeleton. */
+export type GltfNodeInfo = {
+  readonly name: string
+  /** Index of the parent node, or -1 for a root. */
+  readonly parent: number
+  readonly translation: Vec3Tuple
+  /** Quaternion, x y z w. */
+  readonly rotation: readonly [number, number, number, number]
+  readonly scale: Vec3Tuple
+}
+
+export type GltfSkin = {
+  /** Node indices of the joints, in the order vertices refer to them. */
+  readonly joints: readonly number[]
+  /** 16 floats per joint, column-major. */
+  readonly inverseBindMatrices: Float32Array
+}
+
+export type GltfChannel = {
+  readonly node: number
+  readonly path: 'translation' | 'rotation' | 'scale'
+  readonly interpolation: 'LINEAR' | 'STEP'
+  readonly times: Float32Array
+  /** 3 floats per key for translation and scale, 4 for rotation. */
+  readonly values: Float32Array
+}
+
+export type GltfAnimation = {
+  readonly name: string
+  /** Seconds: the last keyframe of any channel. */
+  readonly duration: number
+  readonly channels: readonly GltfChannel[]
 }
 
 export type GltfModel = {
@@ -48,6 +90,11 @@ export type GltfModel = {
   readonly triangleCount: number
   /** Over every vertex of every primitive. Null for a model with no geometry. */
   readonly bounds: { readonly min: Vec3Tuple; readonly max: Vec3Tuple } | null
+  /** Every node, indexed as the file's are. */
+  readonly nodes: readonly GltfNodeInfo[]
+  /** The skin the geometry is bound to; null for a static model. */
+  readonly skin: GltfSkin | null
+  readonly animations: readonly GltfAnimation[]
 }
 
 /** The part of meshoptimizer's decoder this reads. */
@@ -105,6 +152,8 @@ const TYPE_COMPONENTS: Readonly<Record<string, number>> = {
   VEC2: 2,
   VEC3: 3,
   VEC4: 4,
+  // Inverse bind matrices.
+  MAT4: 16,
 }
 
 // --- the document ----------------------------------------------------------
@@ -116,8 +165,10 @@ type Json = {
   scene?: number
   scenes?: { nodes?: number[] }[]
   nodes?: {
+    name?: string
     children?: number[]
     mesh?: number
+    skin?: number
     matrix?: number[]
     translation?: number[]
     rotation?: number[]
@@ -131,6 +182,12 @@ type Json = {
       material?: number
       mode?: number
     }[]
+  }[]
+  skins?: { joints?: number[]; inverseBindMatrices?: number; skeleton?: number }[]
+  animations?: {
+    name?: string
+    samplers?: { input: number; output: number; interpolation?: string }[]
+    channels?: { sampler: number; target: { node?: number; path: string } }[]
   }[]
   materials?: {
     name?: string
@@ -465,8 +522,11 @@ function localMatrix(node: NonNullable<Json['nodes']>[number]): Matrix {
   ])
 }
 
-/** Every (mesh, world matrix) pair the default scene draws. */
-function meshInstances(json: Json): { mesh: number; world: Matrix }[] {
+/**
+ * Every (mesh, world matrix, skin) triple the default scene draws. A skinned
+ * mesh's own node transform is ignored, as the spec says: the joints place it.
+ */
+function meshInstances(json: Json): { mesh: number; world: Matrix; skin: number | undefined }[] {
   const nodes = json.nodes ?? []
   let roots: number[]
   const scene = json.scenes?.[json.scene ?? 0]
@@ -477,7 +537,7 @@ function meshInstances(json: Json): { mesh: number; world: Matrix }[] {
     roots = nodes.map((_node, index) => index).filter((index) => !children.has(index))
   }
 
-  const found: { mesh: number; world: Matrix }[] = []
+  const found: { mesh: number; world: Matrix; skin: number | undefined }[] = []
   const walking = new Set<number>()
   const visit = (index: number, parent: Matrix) => {
     const node = nodes[index]
@@ -490,7 +550,7 @@ function meshInstances(json: Json): { mesh: number; world: Matrix }[] {
     walking.add(index)
     const world = multiply(parent, localMatrix(node))
     if (node.mesh !== undefined) {
-      found.push({ mesh: node.mesh, world })
+      found.push({ mesh: node.mesh, world: node.skin === undefined ? world : IDENTITY, skin: node.skin })
     }
     for (const child of node.children ?? []) {
       visit(child, world)
@@ -501,6 +561,96 @@ function meshInstances(json: Json): { mesh: number; world: Matrix }[] {
     visit(root, IDENTITY)
   }
   return found
+}
+
+// --- skeletons and clips ------------------------------------------------------------
+
+function nodeInfos(json: Json): GltfNodeInfo[] {
+  const nodes = json.nodes ?? []
+  const parents = new Array<number>(nodes.length).fill(-1)
+  nodes.forEach((node, index) => {
+    for (const child of node.children ?? []) {
+      if (child >= 0 && child < nodes.length) {
+        parents[child] = index
+      }
+    }
+  })
+  return nodes.map((node, index) => {
+    const [tx = 0, ty = 0, tz = 0] = node.translation ?? []
+    const [qx = 0, qy = 0, qz = 0, qw = 1] = node.rotation ?? []
+    const [sx = 1, sy = 1, sz = 1] = node.scale ?? []
+    return {
+      name: node.name ?? `node ${index}`,
+      parent: parents[index]!,
+      translation: [tx, ty, tz],
+      rotation: [qx, qy, qz, qw],
+      scale: [sx, sy, sz],
+    }
+  })
+}
+
+function readSkin(json: Json, reader: Reader, index: number): GltfSkin {
+  const skin = json.skins?.[index]
+  if (!skin || !skin.joints || skin.joints.length === 0) {
+    throw new GltfError(`skin ${index} has no joints`)
+  }
+  for (const joint of skin.joints) {
+    const node = json.nodes?.[joint]
+    if (!node) {
+      throw new GltfError(`skin ${index}: joint ${joint} is not a node`)
+    }
+    if (node.matrix) {
+      throw new GltfError(`skin ${index}: a joint with a matrix is not supported; use translation, rotation, scale`)
+    }
+  }
+  const count = skin.joints.length
+  let inverseBindMatrices: Float32Array
+  if (skin.inverseBindMatrices === undefined) {
+    inverseBindMatrices = new Float32Array(count * 16)
+    for (let joint = 0; joint < count; joint += 1) {
+      inverseBindMatrices.set(IDENTITY, joint * 16)
+    }
+  } else {
+    inverseBindMatrices = reader.floats(skin.inverseBindMatrices, 16)
+    if (inverseBindMatrices.length !== count * 16) {
+      throw new GltfError(`skin ${index}: ${inverseBindMatrices.length / 16} inverse bind matrices for ${count} joints`)
+    }
+  }
+  return { joints: skin.joints, inverseBindMatrices }
+}
+
+function readAnimations(json: Json, reader: Reader): GltfAnimation[] {
+  return (json.animations ?? []).map((animation, index) => {
+    const channels: GltfChannel[] = []
+    let duration = 0
+    for (const channel of animation.channels ?? []) {
+      const path = channel.target.path
+      if (path !== 'translation' && path !== 'rotation' && path !== 'scale') {
+        // Morph weights have no place in a skinned bake.
+        continue
+      }
+      const node = channel.target.node
+      const sampler = animation.samplers?.[channel.sampler]
+      if (node === undefined || !sampler) {
+        throw new GltfError(`animation ${index}: a channel has no node or sampler`)
+      }
+      const interpolation = sampler.interpolation ?? 'LINEAR'
+      if (interpolation !== 'LINEAR' && interpolation !== 'STEP') {
+        throw new GltfError(`animation ${index}: ${interpolation} interpolation is not supported (LINEAR and STEP are)`)
+      }
+      const times = reader.floats(sampler.input, 1)
+      const values = reader.floats(sampler.output, path === 'rotation' ? 4 : 3)
+      const width = path === 'rotation' ? 4 : 3
+      if (values.length !== times.length * width) {
+        throw new GltfError(`animation ${index}: ${times.length} keys but ${values.length / width} values`)
+      }
+      for (const time of times) {
+        duration = Math.max(duration, time)
+      }
+      channels.push({ node, path, interpolation, times, values })
+    }
+    return { name: animation.name ?? `animation ${index}`, duration, channels }
+  })
 }
 
 // --- putting it together ---------------------------------------------------------
@@ -541,7 +691,16 @@ export async function parseGltf(
   const min: [number, number, number] = [Infinity, Infinity, Infinity]
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity]
 
-  for (const { mesh: meshIndex, world } of meshInstances(json)) {
+  let skin: GltfSkin | null = null
+  let skinIndexRead: number | undefined
+  for (const { mesh: meshIndex, world, skin: skinIndex } of meshInstances(json)) {
+    if (skinIndex !== undefined) {
+      if (skinIndexRead !== undefined && skinIndexRead !== skinIndex) {
+        throw new GltfError('only one skin per model is supported')
+      }
+      skinIndexRead = skinIndex
+      skin ??= readSkin(json, reader, skinIndex)
+    }
     const mesh = json.meshes?.[meshIndex]
     if (!mesh) {
       throw new GltfError(`mesh ${meshIndex} does not exist`)
@@ -611,6 +770,37 @@ export async function parseGltf(
         indices = reader.indices(primitive.indices)
       }
       const vertexCount = positions.length / 3
+
+      let joints: Uint16Array | null = null
+      let weights: Float32Array | null = null
+      const jointAccessor = primitive.attributes?.JOINTS_0
+      const weightAccessor = primitive.attributes?.WEIGHTS_0
+      if (skinIndex !== undefined && jointAccessor !== undefined && weightAccessor !== undefined) {
+        const raw = reader.floats(jointAccessor, 4)
+        weights = reader.floats(weightAccessor, 4)
+        if (raw.length !== vertexCount * 4 || weights.length !== vertexCount * 4) {
+          throw new GltfError(`mesh ${meshIndex}: joints and weights must be one set of four per vertex`)
+        }
+        const jointCount = skin?.joints.length ?? 0
+        joints = new Uint16Array(raw.length)
+        for (let i = 0; i < raw.length; i += 1) {
+          if (raw[i]! >= jointCount) {
+            throw new GltfError(`mesh ${meshIndex}: a vertex names joint ${raw[i]} of ${jointCount}`)
+          }
+          joints[i] = raw[i]!
+        }
+        // Weights are renormalised: 8-bit weights do not sum to exactly one.
+        for (let i = 0; i < weights.length; i += 4) {
+          const sum = weights[i]! + weights[i + 1]! + weights[i + 2]! + weights[i + 3]!
+          if (sum > 1e-9) {
+            for (let c = 0; c < 4; c += 1) {
+              weights[i + c] = weights[i + c]! / sum
+            }
+          }
+        }
+      } else if (skinIndex !== undefined) {
+        throw new GltfError(`mesh ${meshIndex}: a skinned mesh needs JOINTS_0 and WEIGHTS_0`)
+      }
       const cornerCount = indices ? indices.length : vertexCount
       if (cornerCount % 3 !== 0) {
         throw new GltfError(`mesh ${meshIndex}: ${cornerCount} corners is not a whole number of triangles`)
@@ -640,6 +830,14 @@ export async function parseGltf(
                 ;[normals[a], normals[b]] = [normals[b]!, normals[a]!]
               }
             }
+            for (let c = 0; c < 4; c += 1) {
+              const a = (corner + 1) * 4 + c
+              const b = (corner + 2) * 4 + c
+              if (joints && weights) {
+                ;[joints[a], joints[b]] = [joints[b]!, joints[a]!]
+                ;[weights[a], weights[b]] = [weights[b]!, weights[a]!]
+              }
+            }
           }
         }
       }
@@ -651,6 +849,8 @@ export async function parseGltf(
         normals,
         indices,
         triangleCount: cornerCount / 3,
+        joints,
+        weights,
       })
     }
   }
@@ -660,5 +860,8 @@ export async function parseGltf(
     generator: json.asset.generator ?? null,
     triangleCount: primitives.reduce((sum, primitive) => sum + primitive.triangleCount, 0),
     bounds: primitives.length > 0 ? { min, max } : null,
+    nodes: nodeInfos(json),
+    skin,
+    animations: readAnimations(json, reader),
   }
 }

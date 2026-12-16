@@ -90,7 +90,7 @@ CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
 | `npm run test:scenarios` | Worlds as data: every shipped world and the catalogue parse; a broken world is refused saying where (a typo, two shamans, a height field the wrong length, …); canonical text reads back as itself; a seed and parameters generate the same ground to the bit, with the land asked for; every shipped world builds as its file says, and its baked copy is the same world to the state hash; the editor's edits survive export → import → export byte for byte and build the world it showed; every shipped world, all tribes on the AI, finishes; the campaign remembers wins, whatever storage does |
 | `npm run test:replay` | Determinism: the opening world, both tribes on the AI, 10,000 steps on ragged frame times, replayed twice to the same state hash and every checkpoint; another seed, a nudged order and a late one are each caught; the checked-in recording still plays to its hash; no `Math.random` in `src/sim` or `src/game`. `-- file.replay.json` plays a saved replay instead; `-- --record` re-records the checked-in one |
 | `npm run test:interpolation` | Followers drawn between steps: at 144 Hz on a 30 Hz core a walker moves the same distance every frame (and would stutter without it), the previous pose is the one the step began from, someone set down is not slid, and the shader and renderer source say the same |
-| `npm run test:gpu` | Drawing-buffer sizing, limit and feature planning, GPU error reporting and loss messages, GPU timings, WGSL `#include`/`#ifdef`, the frame and particle layouts shader and CPU share, the particle ring, reversed Z, the shadow box, the sun, spell landings, and what the renderer's source must keep true |
+| `npm run test:gpu` | Drawing-buffer sizing, limit and feature planning, GPU error reporting and loss messages, GPU timings, WGSL `#include`/`#ifdef`, the frame and particle layouts shader and CPU share, the particle ring, what every spell and drawn event throws up, the hut smoke's rate, reversed Z, the shadow box, the sun, spell landings, and what the renderer's source must keep true |
 | `npm run test:shaders` | Compile every composed shader in headless WebGPU, including the f16 variant when available; requires Playwright's Chromium (`npx playwright install chromium`) |
 | `npm run test:assets` | The asset path with no browser: the glTF reader on plain, quantised and meshopt-compressed files (one of them the real optimiser's output), node transforms, every refusal; a model made into a follower, and the procedural pawn written out and read back as itself; the manager's progress, caching, optional versus required, cancelling and index; the loading bar's numbers |
 | `npm run test:audio` | Sound with no speaker: settings and `localStorage` (hostile storage included), the listener's geometry, the events the world raises (chops, huts, casts, deaths) and which sound each makes, and the engine driven against a stand-in `AudioContext` that refuses what the real one refuses — mute and volume restored on load, voices capped, samples over synthesis |
@@ -263,6 +263,18 @@ What is on the planet:
   from the same buffer. The CPU sends only where and what — debris and sparks
   for Blast, rising bubbles for Swamp, dust for Flatten, sand for a bridge
   (`burstsForLanding` in `particles.ts`). No particle comes back to the CPU.
+- **World effects.** The people's own doings ride the same ring, off the same
+  event channel the speakers hear (`game.takeEffects()`): a tree felled throws
+  wood chips and a puff of leaves, a hut going up kicks dust, a birth lifts a
+  few gold sparks, a death leaves a soft pale puff, a warrior finishing
+  training sparks in its role's colour (`burstsForEvent`, one `switch` over
+  every `GameEvent` with no `default:`, so a new event is a compile error until
+  it has a look or says in a `case` that it has none). A hut with someone home
+  also breathes a thin smoke, a long-lived emitter rather than a burst
+  (`createHutSmoke`): each chimney puffs on its own phase, every 0.45 s, and a
+  wisp lives 4 s. Births and trainings come from the core's `birth` and
+  `warriorTrained` step events; they have no sound. None of this is read back,
+  and none of it is in the state hash or a snapshot.
 - **Terrain normals on the GPU.** After a sculpt the CPU moves the vertices
   (picking and the core need positions) and leaves normals to a compute pass
   over the dirty range (`terrain_normals.wgsl`), the same area-weighted sum
@@ -329,7 +341,7 @@ checks:
   GPU validation error;
 - the frame shows the planet, and the background survives the exposure curve;
 - after a sculpt, the normals the GPU rebuilt match the CPU's (to within 0.1°);
-- a Blast landing puts particles on screen; `N` turns the day;
+- a Blast landing, and the world's events (a felled tree, a hut, a birth, a death, a training), put particles on screen; `N` turns the day;
 - with `timestamp-query`, GPU pass timings come back; without, none are claimed.
 
 It runs four times: with every optional feature the adapter has, with
@@ -490,8 +502,9 @@ music ────────────────────────�
 and the rest of what the world did: a chop blow (the tree's chop progress
 crossing one of six marks), a tree felled, a hut built (huts go up whole, so
 this is also when building completes), a spell cast and one landing, a death,
-a conversion and a bolt (these last two straight from the core's step events,
-which also feed the renderer through `game.takeEffects()`).
+a conversion and a bolt, plus a birth and a warrior trained, which the speakers
+ignore (these last four straight from the core's step events, which also feed
+the renderer through `game.takeEffects()`).
 The core does not push events — it keeps state — so these are *read* from it,
 by looking at what changed since the last step (and not at all on frames
 where none ran). That keeps them out of the
@@ -1192,8 +1205,9 @@ the HUD row, a cancel, and the mesh matching the core after each cast.
 - Swarm, earthquake, erode, volcano, hypnotise, angel of death.
 - Spells are sculpted earth like any other, so the brush can undo them, and
   followers standing on a bridge's path are lifted with the ground. Blast
-  moves the people it throws in one step, not along an arc; there are no
-  particles — the height change is the effect.
+  moves the people it throws in one step, not along an arc. Every spell also
+  throws up particles where it lands (`burstsForLanding`, see "Spell effects" under the renderer);
+  those are drawn, never simulated, so they change nothing in the state hash.
 - Swamp does not spare huts: one standing in the disc keeps its footprint
   blocked on ground that is now water.
 - No line-of-sight rule.

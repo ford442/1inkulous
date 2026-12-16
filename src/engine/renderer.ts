@@ -44,11 +44,10 @@ import { createFollowerMesh, FOLLOWER_VERTEX_BYTES, type FollowerMesh } from './
 import { createHutMesh, HUT_VERTEX_BYTES } from './mesh/hutMesh'
 import { createTreeMesh, TREE_VERTEX_BYTES } from './mesh/treeMesh'
 import {
-  burstsForBolt,
-  burstsForConversion,
+  burstsForEvent,
   burstsForLanding,
-  burstsForSplash,
   burstsForWake,
+  createHutSmoke,
   createParticles,
   STEP_FLOATS,
 } from './particles'
@@ -86,6 +85,8 @@ const AIR_RADIUS = 1.12
  * drawn under water.
  */
 const WATER_LIFT = 0.04
+/** A hut instance's occupants slot: position(3), heading(3), tribe, occupants, kind. */
+const HUT_OCCUPANTS = 7
 /** Seconds between wake puffs off a boat under way. */
 const WAKE_SECONDS = 0.12
 /** Noon sunlight. The same warm white the shaders used before the sun moved. */
@@ -378,6 +379,7 @@ export async function createRenderer(
   let wakeSeconds = 0
 
   const particles = createParticles(factory, { f16: features.shaderF16, planetRadius: planet.radius })
+  const hutSmoke = createHutSmoke({ planetRadius: planet.radius, roofHeight: game.huts.radius * HUT_HEIGHT_RATIO })
 
   // --- the frame's bind groups -------------------------------------------------
 
@@ -688,18 +690,15 @@ export async function createRenderer(
       for (const landing of currentGame.takeSpellLandings()) {
         particles.emit(burstsForLanding(landing, planet.surfacePointAt(landing.target), planet.radius))
       }
-      // Bolts and conversions: where the core said, on the ground as it is now.
+      // Everything else the world did, where the core said, on the ground as
+      // it is now: bolts, conversions, boats, trees, huts, births, deaths.
       for (const effect of currentGame.takeEffects()) {
-        if (effect.type === 'bolt') {
-          const from = planet.surfacePointAt(effect.origin)
-          const to = planet.surfacePointAt(effect.position)
-          particles.emit(burstsForBolt(effect, from, to, planet.radius))
-        } else if (effect.type === 'converted') {
-          particles.emit(burstsForConversion(planet.surfacePointAt(effect.position), planet.radius))
-        } else if (effect.type === 'boat' && effect.what !== 'sailed') {
-          particles.emit(burstsForSplash(planet.surfacePointAt(effect.position), planet.radius, effect.what === 'sunk'))
-        }
+        const at = effect.position ? planet.surfacePointAt(effect.position) : null
+        const origin = effect.type === 'bolt' ? planet.surfacePointAt(effect.origin) : null
+        particles.emit(burstsForEvent(effect, { at, origin }, planet.radius))
       }
+      // A thin smoke over every hut with someone home.
+      particles.emit(hutSmoke.tick(dt, hutData, hutState.instanceFloats, HUT_OCCUPANTS))
 
       // --- passes ---
 

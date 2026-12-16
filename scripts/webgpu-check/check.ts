@@ -338,6 +338,35 @@ async function run(): Promise<Result> {
   }
   check('a blast landing changes the picture (particles)', changed > 200, `${changed} pixels changed`)
 
+  // --- what the world's people do puts particles up too ----------------------------
+  {
+    const frame = await renderer.capture()
+    const takeEffects = game.takeEffects
+    let sent = false
+    const spot: [number, number, number] = [home[0] * game.planet.radius, home[1] * game.planet.radius, home[2] * game.planet.radius]
+    game.takeEffects = () => {
+      const real = takeEffects()
+      if (!sent) {
+        sent = true
+        real.push(
+          { type: 'treeFelled', position: spot },
+          { type: 'hutBuilt', position: spot, tribe: 0, kind: 0 },
+          { type: 'birth', position: spot, tribe: 0 },
+          { type: 'death', position: spot, tribe: 0 },
+          { type: 'warriorTrained', position: spot, tribe: 0, role: 1 },
+        )
+      }
+      return real
+    }
+    await draw(10)
+    const shot = await capture('world-effects')
+    let moved = 0
+    for (let i = 0; i < shot.pixels.length; i += 4) {
+      if (Math.abs(shot.pixels[i]! - frame.pixels[i]!) > 24) moved += 1
+    }
+    check('a tree felled, a hut raised, a birth, a death and a training put particles up', moved > 150, `${moved} pixels changed`)
+  }
+
   // --- the day turns ------------------------------------------------------------
   game.sun.update(0, idle(['KeyN']), game.camera.eye)
   check('N turns the sun to the day cycle', game.sun.mode === 'cycle')

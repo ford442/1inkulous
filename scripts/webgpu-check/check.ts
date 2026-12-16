@@ -13,6 +13,11 @@
  *
  * `?features=` withholds optional features, as in the game.
  *
+ * `?follower=vat` draws them animated, from the vertex-animation texture the
+ * repository ships (public/models/follower.vat.*), loaded through the real
+ * manifest and manager; the page then checks that a walking follower looks
+ * different at two times and that a death draws a ghost falling over.
+ *
  * `?follower=fixture` draws the followers from the optimiser-made glTF in
  * scripts/fixtures, `?follower=box` from a deliberately different shape, both
  * loaded through the real manifest, asset manager and mesh glue (a stand-in
@@ -22,7 +27,7 @@
  * against the browser's own `AudioContext` and `localStorage`.
  */
 import { createGameAssets } from '../../src/assets/manager'
-import { followerMeshFromAssets } from '../../src/assets/models'
+import { followerMeshFromAssets, followerVatFromAssets } from '../../src/assets/models'
 import { createAudioEngine } from '../../src/audio/engine'
 import { AUDIO_SETTINGS_KEY } from '../../src/audio/settings'
 import { createNoise, SOUND_IDS, SOUNDS } from '../../src/audio/sounds'
@@ -230,10 +235,24 @@ async function run(): Promise<Result> {
       followerMesh ? `${followerMesh.triangleCount} triangles` : 'the glue refused it')
   }
 
+  // The baked animation, as main.ts loads it: the real files, the real glue.
+  let followerVat: ReturnType<typeof followerVatFromAssets> = null
+  if (mode === 'vat') {
+    const assets = createGameAssets({ baseUrl: `${location.origin}/`, index: null })
+    await Promise.all([assets.load('vat.follower'), assets.load('vat.follower.texels')])
+    followerVat = followerVatFromAssets(assets)
+    check('the shipped animation loads through the manager', followerVat !== null)
+  }
+
+  // The renderer's clock is the real one until the vat checks take it over, so
+  // the same pose can be drawn at chosen times.
+  let virtualMs: number | null = null
   const renderer = await createRenderer(canvas, game, {
     offscreen: true,
     withholdFeatures: withheldFeatures(params.get('features')),
+    clock: () => virtualMs ?? performance.now(),
     ...(followerMesh ? { followerMesh } : {}),
+    ...(followerVat ? { followerVat } : {}),
   })
   if (followerMesh) {
     check('the renderer draws the loaded mesh, not the procedural pawn',
@@ -292,6 +311,89 @@ async function run(): Promise<Result> {
     game.camera.reset()
     game.camera.focusOn(home, true)
     await draw(30)
+  }
+
+  // --- the animated follower: it walks, and it falls over when it dies ---------------
+  if (followerVat) {
+    check('the renderer draws the animated mesh', renderer.statusMessage.includes(`followers instanced (${followerVat.meta.vertexCount / 3 + 40} triangles each)`),
+      renderer.statusMessage)
+    const stride = core.followerInstanceFloats
+    const start = game.match.playerHome ?? [0, 1, 0]
+    const walker = core.spawnFollower(start, 0)
+    const side: [number, number, number] = [start[1], -start[0], 0]
+    const reach = Math.hypot(...side) || 1
+    const goal: [number, number, number] = [start[0] + (side[0] / reach) * 0.4, start[1] + (side[1] / reach) * 0.4, start[2]]
+    const length = Math.hypot(...goal)
+    core.clearFollowerSelection()
+    core.setFollowerSelected(walker, true)
+    core.orderFollowerMove([goal[0] / length, goal[1] / length, goal[2] / length])
+    core.clearFollowerSelection()
+    let flags = 0
+    for (let i = 0; i < 40 && (flags & 2) === 0; i += 1) {
+      core.tick(50)
+      flags = core.followerInstances()[walker * stride + 7]!
+    }
+    check('a follower sent across the ground is flagged walking', (flags & 2) !== 0, `flags ${flags}`)
+
+    // Freeze the world where the walker is, frame the camera on them, and let
+    // only the render clock move.
+    const at = core.followerInstances().slice(walker * stride, walker * stride + 3)
+    game.camera.focusOn([at[0]!, at[1]!, at[2]!], true)
+    for (let i = 0; i < 3; i += 1) game.update(16, idle(), CANVAS_ASPECT)
+    game.update(16, { ...idle(), pointer: { ...idle().pointer, wheel: -140 } }, CANVAS_ASPECT)
+    for (let i = 0; i < 40; i += 1) game.update(16, idle(), CANVAS_ASPECT)
+    const around = { x0: 452, y0: 334, x1: 572, y1: 434 }
+    const frameAt = async (ms: number, name: string) => {
+      virtualMs = 1_000_000 + ms
+      renderer.render(game)
+      renderer.render(game)
+      return capture(name)
+    }
+    const diff = (a: { pixels: Uint8Array; width: number }, b: { pixels: Uint8Array }, region = around) => {
+      let count = 0
+      for (let y = region.y0; y < region.y1; y += 1) {
+        for (let x = region.x0; x < region.x1; x += 1) {
+          const i = (y * a.width + x) * 4
+          if (Math.abs(a.pixels[i]! - b.pixels[i]!) > 16 || Math.abs(a.pixels[i + 1]! - b.pixels[i + 1]!) > 16 || Math.abs(a.pixels[i + 2]! - b.pixels[i + 2]!) > 16) count += 1
+        }
+      }
+      return count
+    }
+    const first = await frameAt(0, 'walk-0')
+    const second = await frameAt(400, 'walk-400')
+    const again = await frameAt(0, 'walk-0-again')
+    const half = diff(first, second)
+    check('a walking follower draws differently at two times (the legs have swung)', half > 12, `${half} pixels differ over half a cycle`)
+    check('and the same at the same time (the pose is a function of the clock)', diff(first, again) <= 5, `${diff(first, again)} pixels differ over no time`)
+
+    // A death, as the core reports it: a ghost falls over where the walker was.
+    const takeEffects = game.takeEffects
+    let sent = false
+    game.takeEffects = () => {
+      const real = takeEffects()
+      if (!sent) {
+        sent = true
+        real.push({ type: 'death', position: [at[0]!, at[1]!, at[2]!], tribe: 0 })
+      }
+      return real
+    }
+    // Frames 100 ms apart, as the renderer caps a step at that.
+    const through = async (fromMs: number, toMs: number) => {
+      for (let t = fromMs; t < toMs; t += 100) {
+        virtualMs = 1_000_000 + t
+        renderer.render(game)
+      }
+    }
+    await through(10_000, 10_200)
+    const soon = await frameAt(10_300, 'death-start')
+    await through(10_300, 10_900)
+    const late = await frameAt(10_900, 'death-late')
+    check('a death draws a ghost that falls over where the walker stood', diff(soon, late) > 20, `${diff(soon, late)} pixels differ as it falls`)
+    await through(10_900, 12_300)
+    const gone = await frameAt(12_300, 'death-gone')
+    check('and the ghost is gone once its clip is over', diff(late, gone) > 20, `${diff(late, gone)} pixels differ after it goes`)
+    virtualMs = null
+    game.takeEffects = takeEffects
   }
 
   // --- GPU normals match the CPU's after a sculpt -------------------------------

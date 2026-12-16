@@ -62,6 +62,22 @@ export type BuildOptions = {
   mode?: BuildMode
   /** Hand every tribe to the AI, the player's too: for tests and demos. */
   allAi?: boolean
+  /**
+   * A match between people: the tribes they play. These are nobody's AI
+   * whatever the world says, and every other tribe that is not empty is the
+   * AI's — the world's own player included, when nobody took it. Each one's
+   * mind is still set up, so the AI can take it over if its player leaves.
+   */
+  humans?: readonly number[]
+}
+
+/** Who plays `tribe` once built: a person, the AI, or nobody. */
+export function controlOf(tribe: Pick<TribeSpec, 'tribe' | 'control'>, options: BuildOptions): TribeSpec['control'] {
+  if (options.humans) {
+    return tribe.control === 'none' ? 'none' : options.humans.includes(tribe.tribe) ? 'player' : 'ai'
+  }
+  // As it always was: `allAi` hands the AI every tribe the world lists.
+  return options.allAi ? 'ai' : tribe.control
 }
 
 export type BuiltTribe = {
@@ -560,7 +576,8 @@ function populate(
         simulation.setSpellUnlock(tribe.tribe, Spell[key], at)
       }
     }
-    if (tribe.control === 'ai' || options.allAi) {
+    const control = controlOf(tribe, options)
+    if (control === 'ai' || (options.humans && control === 'player')) {
       simulation.configureAi(tribe.tribe, aiWeights(tribe.ai))
     }
   })
@@ -571,7 +588,7 @@ function populate(
   // 9. The AI, in play.
   if (mode === 'play') {
     scenario.tribes.forEach((tribe) => {
-      if (tribe.control === 'ai' || options.allAi) {
+      if (controlOf(tribe, options) === 'ai') {
         simulation.enableAi(tribe.tribe)
       }
     })
@@ -580,9 +597,11 @@ function populate(
   const tribes: BuiltTribe[] = scenario.tribes.map((tribe, i) => ({
     tribe: tribe.tribe,
     name: tribeName(tribe),
-    control: tribe.control,
+    // Who it is for the match: in single player the world's word, even with
+    // every tribe on the AI (a demo still has a side to watch).
+    control: options.humans ? controlOf(tribe, options) : tribe.control,
     home: homes[i] ?? null,
-    personality: tribe.control === 'ai' || options.allAi ? personalityLabel(tribe.ai) : null,
+    personality: controlOf(tribe, options) === 'ai' ? personalityLabel(tribe.ai) : null,
   }))
   for (const problem of problems) {
     console.warn(`[world] ${scenario.id}: ${problem}`)

@@ -105,8 +105,8 @@ export type Shaman = {
   update: (deltaMs: number, input: InputSnapshot, view: ShamanViewContext) => ShamanUpdate
 }
 
-export function createShaman(planet: Planet, simulation: SimulationClient): Shaman {
-  const tribe = PLAYER_TRIBE
+/** `tribe` is the shaman this page casts with: the player's, unless a match gave it another. */
+export function createShaman(planet: Planet, simulation: SimulationClient, tribe: number = PLAYER_TRIBE): Shaman {
   let aiming: Spell | null = null
   let preview: SpellPreview | null = null
   let notice: string | null = null

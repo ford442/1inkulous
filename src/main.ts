@@ -12,7 +12,11 @@ import { FOLLOWER_HEIGHT_FRACTION, FOLLOWER_RADIUS_FRACTION } from './game/follo
 import { createGame, type Game } from './game/game'
 import { createHud, matchBanner, showFatal, type Hud } from './ui/hud'
 import { createStartupProgress } from './ui/loading'
-import { createMenu, type Menu } from './ui/menu'
+import { createMenu, desyncText, type Menu } from './ui/menu'
+import { runLobbyPanel } from './ui/lobby'
+import { seatsOf, type AgreedMatch, type WorldRef } from './net/lobby'
+import { pageNetConfig } from './net/config'
+import { tribeName } from './world/build'
 import { createInput } from './input/input'
 import { createSimulationHandle, type SimulationHandle } from './sim/handle'
 import { encodeReplay } from './sim/replay'
@@ -42,6 +46,8 @@ const BRIEFING_MS = 30_000
 /** Where a world came from, which decides what the end of its match offers. */
 type WorldChoice = {
   readonly scenario: Scenario
+  /** How another page builds the same world from its own files; null for the editor's draft. */
+  readonly ref: WorldRef | null
   /** Its campaign id when it is one of the campaign's worlds. */
   readonly campaignId: string | null
   /** The editor's play-test: the end of the match offers the way back. */
@@ -57,21 +63,59 @@ async function chooseWorld(params: URLSearchParams, catalog: Catalog | null, pro
   if (params.has('draft')) {
     const draft = loadDraft()
     if (draft) {
-      return { scenario: draft, campaignId: null, fromEditor: true }
+      return { scenario: draft, ref: null, campaignId: null, fromEditor: true }
     }
     console.warn('[world] no draft from the editor in this tab; playing the campaign instead')
   }
   const random = params.get('random')
   if (random !== null) {
     const seed = Number(random)
-    return { scenario: skirmishWorld(Number.isInteger(seed) ? seed : 1), campaignId: null, fromEditor: false }
+    const drawn = Number.isInteger(seed) ? seed : 1
+    return { scenario: skirmishWorld(drawn), ref: { random: drawn }, campaignId: null, fromEditor: false }
   }
   const id = params.get('world') ?? (catalog ? nextWorld(catalog, progress) : null)
   if (id === null) {
     throw new Error('There is no world to play: worlds/index.json could not be read.')
   }
   const inCampaign = catalog?.campaign.worlds.some((world) => world.id === id) ?? false
-  return { scenario: await fetchWorld(id), campaignId: inCampaign ? id : null, fromEditor: false }
+  return { scenario: await fetchWorld(id), ref: { world: id }, campaignId: inCampaign ? id : null, fromEditor: false }
+}
+
+/** A world another page names, built from this page's own files. */
+function loadWorld(ref: WorldRef): Promise<Scenario> {
+  return 'world' in ref ? fetchWorld(ref.world) : Promise.resolve(skirmishWorld(ref.random))
+}
+
+/**
+ * `?host` makes a room for the world this page would play, `?join[=CODE]`
+ * joins one; either waits in the lobby until the match is agreed. Null when
+ * there is no lobby, or the player walked out of it to play alone.
+ */
+async function lobbyFor(
+  params: URLSearchParams,
+  core: string,
+  offer: () => Promise<{ world: WorldRef; scenario: Scenario; seed: number }>,
+): Promise<AgreedMatch | null> {
+  const hosting = params.has('host')
+  if (!hosting && !params.has('join')) {
+    return null
+  }
+  const { signalUrl, iceServers } = pageNetConfig()
+  const agreed = await runLobbyPanel({
+    signalUrl,
+    iceServers,
+    core,
+    load: loadWorld,
+    offer: hosting ? await offer() : null,
+    code: hosting ? null : params.get('join') || null,
+  })
+  if (!agreed) {
+    // Alone, then: the same world without the lobby, or the campaign.
+    const rest = Object.fromEntries([...params].filter(([key]) => key !== 'host' && key !== 'join'))
+    goTo(rest)
+    await new Promise(() => {})
+  }
+  return agreed
 }
 
 /** Goes to another world: a navigation, because a page builds one world. */
@@ -130,17 +174,35 @@ async function main() {
     return null
   })
   let progress: Progress = catalog ? loadProgress(catalog) : { won: [] }
-  const choice = await chooseWorld(params, catalog, progress)
-  const editing = params.has('editor')
   // `?seed=` replays a match's start; with its replay, the whole of it.
   const seed = matchSeedFromUrl()
-  const scenario = seed === null ? choice.scenario : { ...choice.scenario, seed }
+  // A match between people first agrees on its world in the lobby.
+  const multiplayer = await lobbyFor(params, simulation.version, async () => {
+    const offered = await chooseWorld(params, catalog, progress)
+    if (!offered.ref) {
+      throw new Error('The editor\'s draft cannot be played with others: save it as a world first.')
+    }
+    return { world: offered.ref, scenario: offered.scenario, seed: seed ?? offered.scenario.seed }
+  })
+  const choice: WorldChoice = multiplayer
+    ? { scenario: multiplayer.scenario, ref: multiplayer.plan.world, campaignId: null, fromEditor: false }
+    : await chooseWorld(params, catalog, progress)
+  const editing = !multiplayer && params.has('editor')
+  const scenario = multiplayer
+    ? { ...choice.scenario, seed: multiplayer.plan.seed }
+    : seed === null ? choice.scenario : { ...choice.scenario, seed }
   console.info(`[world] ${scenario.name} (${scenario.id}), match seed ${scenario.seed}`)
-  const game = createGame(simulation, { scenario, mode: editing ? 'edit' : 'play' })
+  const game = createGame(simulation, {
+    scenario,
+    mode: editing ? 'edit' : 'play',
+    ...(multiplayer
+      ? { players: { local: multiplayer.plan.tribes[multiplayer.self]!, humans: multiplayer.plan.tribes } }
+      : {}),
+  })
   exposeReplay(handle)
   // The editor keeps the core here: it reads the world back synchronously,
   // and nothing runs on the clock while a world is being made.
-  const worker = editing ? null : await moveCoreToWorker(handle)
+  const worker = editing ? null : await moveCoreToWorker(handle, multiplayer)
   const live: SimulationClient = handle.current
   hud.setStatus(
     worker
@@ -148,6 +210,8 @@ async function main() {
       : `core ${simulation.version} on the main thread`,
   )
   hud.setStatus(`core ${simulation.version} · ${scenario.name} — starting renderer…`)
+  // The match's own clock: who is late, who left, and whether it can go on.
+  const net = multiplayer && worker ? watchMatch(multiplayer, worker, scenario) : null
 
   startup.stage(2, 'Loading assets', assets.progress.fraction)
   const stopWatching = assets.onProgress((progress) =>
@@ -183,6 +247,10 @@ async function main() {
   const menu = createMenu()
   let paused = false
   const setPaused = (next: boolean) => {
+    // A match between people runs on whatever one page's menu is doing.
+    if (multiplayer) {
+      return
+    }
     if (next !== paused) {
       paused = next
       if (worker) {
@@ -193,7 +261,7 @@ async function main() {
   }
   const openMenu = () => {
     setPaused(true)
-    showWorldMenu(menu, catalog, progress, scenario, {
+    showWorldMenu(menu, catalog, progress, scenario, choice.ref, {
       close: () => {
         menu.hide()
         setPaused(false)
@@ -237,6 +305,7 @@ async function main() {
     running = false
     cancelAnimationFrame(frameHandle)
     worker?.dispose()
+    multiplayer?.leave()
     hud.showFatal(message)
   }
   // Attached straight away, so a loss during the first frames is not missed.
@@ -335,6 +404,9 @@ async function main() {
       hud.setAudio({ muted: audio.settings.muted, master: audio.settings.master, state: audio.state })
       hud.setBrush(game.sculptor)
       hud.setSimulation(live)
+      if (net) {
+        hud.setNet(net.update(menu))
+      }
       hud.setFollowers(game.followers)
       hud.setHuts(game.huts)
       hud.setShaman(game.shaman)
@@ -367,6 +439,52 @@ async function main() {
   frameHandle = requestAnimationFrame(frame)
 }
 
+/**
+ * A lockstep match, frame by frame: the HUD's line about it, and the panel
+ * when it cannot go on — two pages out of step, or this one left behind.
+ */
+function watchMatch(match: AgreedMatch, worker: WorkerSimulation, scenario: Scenario) {
+  const nameOf = (peer: number) => {
+    const tribe = match.plan.tribes[peer]
+    const spec = scenario.tribes.find((candidate) => candidate.tribe === tribe)
+    return spec ? tribeName(spec) : `player ${peer + 1}`
+  }
+  let notice: string | null = null
+  let stopped = false
+  const save = () => {
+    const saving = (globalThis as { __1inkulous?: { saveReplay: () => Promise<unknown> } }).__1inkulous
+    void saving?.saveReplay()
+  }
+  const stop = (menu: Menu, title: string, text: string) => {
+    if (stopped) return
+    stopped = true
+    menu.showStopped({ title, text }, { replay: save, leave: () => location.reload() })
+  }
+  return {
+    update(menu: Menu) {
+      for (const event of worker.takeNetEvents()) {
+        if (event.kind === 'desync') {
+          console.error(`[lockstep] out of step with ${nameOf(event.peer)} at step ${event.step}`)
+          stop(menu, 'Out of step', desyncText(event.step, event.ours, event.theirs, nameOf(event.peer)))
+        } else if (event.kind === 'kicked') {
+          stop(menu, 'Left behind', 'The other players stopped hearing from this page and handed its tribe to the AI. The match goes on without it.')
+        } else if (event.kind === 'dropping') {
+          notice = `${nameOf(event.peer)} went quiet`
+        } else if (event.kind === 'dropped') {
+          notice = `${nameOf(event.peer)} left; the AI plays them from step ${event.step}`
+        }
+      }
+      const status = worker.lockstep
+      return {
+        waitingFor: status.waitingFor.map(nameOf),
+        delay: status.delay,
+        rttMs: status.rttMs,
+        notice: status.halted && !stopped ? 'stopped' : notice,
+      }
+    },
+  }
+}
+
 /** `?seed=`, overriding the world's own match seed; null when not given. */
 function matchSeedFromUrl(): number | null {
   const param = new URLSearchParams(location.search).get('seed')
@@ -385,6 +503,7 @@ function showWorldMenu(
   catalog: Catalog | null,
   progress: Progress,
   current: Scenario,
+  ref: WorldRef | null,
   actions: { close: () => void },
 ) {
   menu.showWorlds(
@@ -414,6 +533,10 @@ function showWorldMenu(
           }
         })
       },
+      host: ref
+        ? () => goTo('world' in ref ? { host: '', world: ref.world } : { host: '', random: String(ref.random) })
+        : null,
+      join: () => goTo({ join: '' }),
       close: actions.close,
     },
   )
@@ -454,7 +577,7 @@ function endMatch(
     {
       next: (id) => goTo({ world: id }),
       again: () => location.reload(),
-      menu: () => showWorldMenu(menu, catalog, progress, scenario, { close: () => menu.hide() }),
+      menu: () => showWorldMenu(menu, catalog, progress, scenario, choice.ref, { close: () => menu.hide() }),
       editor: () => goTo({ editor: '', draft: '' }),
     },
   )
@@ -487,23 +610,34 @@ function exposeReplay(handle: SimulationHandle) {
  */
 async function moveCoreToWorker(
   handle: SimulationHandle,
+  match: AgreedMatch | null,
 ): Promise<WorkerSimulation | null> {
-  if (new URLSearchParams(location.search).get('core') === 'main') {
+  if (!match && new URLSearchParams(location.search).get('core') === 'main') {
     return null
   }
   let thread: Worker | null = null
   try {
     thread = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' })
-    const worker = await handle.moveToWorker(thread, {
-      shared: globalThis.crossOriginIsolated === true,
-    })
-    document.addEventListener('visibilitychange', () =>
-      document.hidden ? worker.pause() : worker.resume(),
-    )
+    const shared = globalThis.crossOriginIsolated === true
+    // A match's clock is every page's: it runs on the worker, and a hidden
+    // tab keeps it going rather than holding everyone up.
+    const worker = match
+      ? await handle.moveToWorker(thread, { shared, lockstep: { self: match.self, seats: seatsOf(match.plan) } }, match.net)
+      : await handle.moveToWorker(thread, { shared })
+    if (!match) {
+      document.addEventListener('visibilitychange', () =>
+        document.hidden ? worker.pause() : worker.resume(),
+      )
+    }
     console.info(`[core] running on a worker, ${worker.transport} snapshots`)
     return worker
   } catch (error) {
     thread?.terminate()
+    if (match) {
+      throw new Error(`A match needs the core on a worker, and it would not start there: ${String(error)}`, {
+        cause: error,
+      })
+    }
     console.warn('[core] could not move the core to a worker; it stays on the main thread', error)
     return null
   }

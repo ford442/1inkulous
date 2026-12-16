@@ -285,14 +285,16 @@ export const COMMAND_SPECS: { readonly [K in CommandOp]: CommandSpec<K> } = {
  * it before a match and a binary replay carries it, so two builds whose
  * commands would be read differently refuse each other instead.
  */
-export const COMMAND_TABLE_ID: number = (() => {
+export const COMMAND_TABLE_ID: number = fnv1a(JSON.stringify(COMMAND_OPS.map((op) => [op, COMMAND_SPECS[op].args])))
+
+/** FNV-1a over a string's UTF-16 code units: the same number on every engine. */
+export function fnv1a(text: string): number {
   let hash = 0x811c9dc5
-  const text = JSON.stringify(COMMAND_OPS.map((op) => [op, COMMAND_SPECS[op].args]))
   for (let i = 0; i < text.length; i += 1) {
     hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193)
   }
   return hash >>> 0
-})()
+}
 
 // --- seats --------------------------------------------------------------------
 

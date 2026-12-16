@@ -112,9 +112,20 @@ export function matchOutcome(
   return 'playing'
 }
 
-/** The match over a built world, read live from `simulation`. */
-export function createMatch(world: Pick<World, 'scenario' | 'tribes'>, simulation: SimulationClient): Match {
-  const player = world.tribes.find((tribe) => tribe.control === 'player') ?? null
+/**
+ * The match over a built world, read live from `simulation`, as `localTribe`
+ * sees it: the world's own player when it is not given. In a match between
+ * people each page passes its own, and every other tribe is a rival.
+ */
+export function createMatch(
+  world: Pick<World, 'scenario' | 'tribes'>,
+  simulation: SimulationClient,
+  localTribe?: number,
+): Match {
+  const player =
+    (localTribe === undefined
+      ? world.tribes.find((tribe) => tribe.control === 'player')
+      : world.tribes.find((tribe) => tribe.tribe === localTribe)) ?? null
   const playerTribe = player ? player.tribe : -1
   const victory = world.scenario.rules?.victory ?? DEFAULT_VICTORY
   const rivals = world.tribes.filter((tribe) => tribe.tribe !== playerTribe)

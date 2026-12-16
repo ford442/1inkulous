@@ -49,6 +49,26 @@ export type HostHooks = {
   readonly now?: () => number
 }
 
+/**
+ * How many of `tribe`'s followers are selected. A match keeps every player's
+ * selection in the one world; a page's "anyone selected?" is about its own.
+ */
+function selectedOf(sim: Simulation, tribe: number, count: number): number {
+  const data = sim.followerInstances()
+  const stride = sim.followerInstanceFloats
+  let selected = 0
+  for (let id = 0; id < count; id += 1) {
+    if (data[id * stride + FOLLOWER_TRIBE] === tribe && ((data[id * stride + FOLLOWER_FLAGS]! | 0) & 1) !== 0) {
+      selected += 1
+    }
+  }
+  return selected
+}
+
+/** Instance floats: the tribe and the flags (bit 0 selected), as followers.hpp packs them. */
+const FOLLOWER_TRIBE = 6
+const FOLLOWER_FLAGS = 7
+
 /** Single player's seat: every tribe and the world, and no tribe of its own. */
 const EVERYONE: Seat = { tribe: -1, controls: 'all', world: true }
 /** A frame's worth of catch-up at most, single player: as the core's own clock caps it. */
@@ -120,7 +140,7 @@ export function serveCore(port: HostPort, hooks: HostHooks = {}): void {
     const trees = Math.min(sim.treeCount, MAX_TREES)
     const boats = Math.min(sim.boatCount, MAX_BOATS)
     header[H.followerCount] = followers
-    header[H.selectedCount] = sim.selectedFollowerCount
+    header[H.selectedCount] = seat.tribe >= 0 ? selectedOf(sim, seat.tribe, followers) : sim.selectedFollowerCount
     header[H.hutCount] = huts
     header[H.housedCount] = sim.housedCount
     header[H.treeCount] = trees

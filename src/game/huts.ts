@@ -24,7 +24,7 @@ import { isSculptModifierHeld, isSculptModifierIn } from './sculpt'
 /** Overall height of the placeholder hut, as a multiple of its footprint radius. */
 export const HUT_HEIGHT_RATIO = 1.0
 
-/** The player's tribe. Huts it builds are its own from the start. */
+/** The player's tribe, unless a match gave this page another. Huts it builds are its own from the start. */
 const PLAYER_TRIBE = 0
 
 /** Instance layout, in floats: position(3), heading(3), tribe, occupants, kind. */
@@ -102,7 +102,7 @@ export type Huts = {
   update: (deltaMs: number, input: InputSnapshot, view: HutViewContext) => HutUpdate
 }
 
-export function createHuts(planet: Planet, simulation: SimulationClient): Huts {
+export function createHuts(planet: Planet, simulation: SimulationClient, tribe: number = PLAYER_TRIBE): Huts {
   const radius = simulation.hutRadius
   const height = radius * HUT_HEIGHT_RATIO
   const instanceFloats = simulation.hutInstanceFloats
@@ -125,7 +125,7 @@ export function createHuts(planet: Planet, simulation: SimulationClient): Huts {
     }
     // Judged for the player's tribe, so a site the ground would take but the
     // stockpile cannot pay for shows red, with the price on the HUD.
-    const report = simulation.hutSite(direction, kind, PLAYER_TRIBE)
+    const report = simulation.hutSite(direction, kind, tribe)
     const centre = report.centre ?? direction
     return {
       kind,
@@ -144,16 +144,16 @@ export function createHuts(planet: Planet, simulation: SimulationClient): Huts {
       return buildKind
     },
     get dwellingCost() {
-      return simulation.hutCost(HutKind.dwelling, PLAYER_TRIBE)
+      return simulation.hutCost(HutKind.dwelling, tribe)
     },
     get trainingCost() {
-      return simulation.hutCost(HutKind.training, PLAYER_TRIBE)
+      return simulation.hutCost(HutKind.training, tribe)
     },
     get costs() {
-      return HUT_KINDS.map((kind) => simulation.hutCost(kind, PLAYER_TRIBE))
+      return HUT_KINDS.map((kind) => simulation.hutCost(kind, tribe))
     },
     get wood() {
-      return simulation.wood(PLAYER_TRIBE)
+      return simulation.wood(tribe)
     },
     get ghost() {
       return ghost
@@ -244,11 +244,11 @@ export function createHuts(planet: Planet, simulation: SimulationClient): Huts {
             continue
           }
           if (site.site !== HutSite.ok) {
-            say(siteProblem(site.site, simulation.hutCost(buildKind, PLAYER_TRIBE)))
+            say(siteProblem(site.site, simulation.hutCost(buildKind, tribe)))
             continue
           }
           const placing = buildKind
-          settle(simulation.placeHut(site.direction, site.heading, PLAYER_TRIBE, placing), (id) => {
+          settle(simulation.placeHut(site.direction, site.heading, tribe, placing), (id) => {
             if (id < 0) {
               return
             }
@@ -280,7 +280,7 @@ export function createHuts(planet: Planet, simulation: SimulationClient): Huts {
         if (simulation.selectedFollowerCount === 0) {
           // Nobody to send in: the player's own hut empties instead, the
           // reverse of going in. Anyone else's is left alone.
-          if (simulation.hutTribe(id) !== PLAYER_TRIBE) {
+          if (simulation.hutTribe(id) !== tribe) {
             continue
           }
           consumed.add(click)
@@ -292,7 +292,7 @@ export function createHuts(planet: Planet, simulation: SimulationClient): Huts {
         // follow: walking the selection into the wall instead would surprise.
         consumed.add(click)
         settle(simulation.orderEnterHut(id), (sent) =>
-          say(sent > 0 ? `${sent} going in` : enterProblem(simulation, id)),
+          say(sent > 0 ? `${sent} going in` : enterProblem(simulation, id, tribe)),
         )
       }
 
@@ -302,7 +302,7 @@ export function createHuts(planet: Planet, simulation: SimulationClient): Huts {
 }
 
 /** Why an enter order sent nobody, as the HUD says it. */
-function enterProblem(simulation: SimulationClient, id: number): string {
+function enterProblem(simulation: SimulationClient, id: number, tribe: number): string {
   const kind = simulation.hutKind(id)
   if (kind === -1) {
     return 'that is not a hut'
@@ -315,7 +315,7 @@ function enterProblem(simulation: SimulationClient, id: number): string {
     return 'nobody selected can man a tower — only warriors and firewarriors do'
   }
   const kit = simulation.traineeCosts[kind] ?? 0
-  if (kit > simulation.wood(PLAYER_TRIBE)) {
+  if (kit > simulation.wood(tribe)) {
     const role = kind === HutKind.temple ? 'preacher' : kind === HutKind.fireHut ? 'firewarrior' : 'warrior'
     return `training a ${role} needs ${kit} wood`
   }

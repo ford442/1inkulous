@@ -134,6 +134,12 @@ export type FollowersOptions = {
    * the player's, in a match. Omit to let any tribe be selected.
    */
   selectTribe?: number
+  /**
+   * Draw only `selectTribe`'s selection: in a match between people every
+   * player's selection lives in the shared world, and nobody should see what
+   * another has picked.
+   */
+  ownSelectionOnly?: boolean
 }
 
 export type FollowerViewContext = {
@@ -280,6 +286,10 @@ export function createFollowers(
   }
 
   let selectionBand: DragRect | null = null
+  // The instances with other tribes' selection taken out, when only ours is drawn.
+  let masked = new Float32Array(0)
+  /** The tribe whose people this page counts and picks by role: the player's, or a match's. */
+  const mine = options.selectTribe ?? PLAYER_TRIBE
 
   /** The player's tribe's followers whose flags pass `test`. */
   const countMine = (test: (flags: number) => boolean): number => {
@@ -287,7 +297,7 @@ export function createFollowers(
     const stride = simulation.followerInstanceFloats
     let total = 0
     for (let id = 0; id < data.length / stride; id += 1) {
-      if (data[id * stride + OFFSET_TRIBE] === PLAYER_TRIBE && test(data[id * stride + OFFSET_FLAGS]!)) {
+      if (data[id * stride + OFFSET_TRIBE] === mine && test(data[id * stride + OFFSET_FLAGS]!)) {
         total += 1
       }
     }
@@ -306,7 +316,7 @@ export function createFollowers(
     for (let id = 0; id < data.length / stride; id += 1) {
       const flags = data[id * stride + OFFSET_FLAGS]!
       if (
-        data[id * stride + OFFSET_TRIBE] === PLAYER_TRIBE &&
+        data[id * stride + OFFSET_TRIBE] === mine &&
         (flags & FLAG_SHAMAN) === 0 &&
         roleOfFlags(flags) === role
       ) {
@@ -353,7 +363,23 @@ export function createFollowers(
       return simulation.selectedFollowerCount
     },
     instances() {
-      return simulation.followerInstances()
+      const data = simulation.followerInstances()
+      if (!options.ownSelectionOnly || options.selectTribe === undefined) {
+        return data
+      }
+      if (masked.length < data.length) {
+        masked = new Float32Array(data.length)
+      }
+      const view = masked.subarray(0, data.length)
+      view.set(data)
+      const stride = simulation.followerInstanceFloats
+      for (let at = 0; at < data.length; at += stride) {
+        const flags = view[at + OFFSET_FLAGS]!
+        if (view[at + OFFSET_TRIBE] !== options.selectTribe && (flags & FLAG_SELECTED) !== 0) {
+          view[at + OFFSET_FLAGS] = flags - FLAG_SELECTED
+        }
+      }
+      return view
     },
     instanceFloats: simulation.followerInstanceFloats,
     get stepAlpha() {

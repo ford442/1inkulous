@@ -25,6 +25,10 @@ export type MenuActions = {
   editor: () => void
   /** A world file the player picked. */
   open: (file: File) => void
+  /** Make a room to play this world with others; null when it cannot be shared (the editor's draft). */
+  host: (() => void) | null
+  /** Join someone else's room by its code. */
+  join: () => void
   close: () => void
 }
 
@@ -45,6 +49,15 @@ export type EndActions = {
   editor: () => void
 }
 
+/** A lockstep match that cannot go on: out of step, or left behind. */
+export type StoppedModel = { readonly title: string; readonly text: string }
+
+export type StoppedActions = {
+  /** Downloads this page's replay of the match. */
+  replay: () => void
+  leave: () => void
+}
+
 /** A world's line in the menu. Pure. */
 export function standingLabel(world: MenuModel['worlds'][number]): string {
   const mark = world.won ? '✓' : world.open ? '▸' : '🔒'
@@ -60,6 +73,7 @@ export type Menu = {
   readonly open: boolean
   showWorlds: (model: MenuModel, actions: MenuActions) => void
   showEnd: (model: EndModel, actions: EndActions) => void
+  showStopped: (model: StoppedModel, actions: StoppedActions) => void
   hide: () => void
 }
 
@@ -123,7 +137,13 @@ export function createMenu(parent: HTMLElement = document.body): Menu {
         button('World editor', actions.editor),
         button('Back to the game', actions.close),
       )
-      open([title, list, row, file])
+      const together = document.createElement('div')
+      together.className = 'menu-row'
+      together.append(
+        button('Play this world with others…', () => actions.host?.(), actions.host === null),
+        button('Join a match…', actions.join),
+      )
+      open([title, list, row, together, file])
     },
     showEnd(model, actions) {
       const title = document.createElement('h2')
@@ -140,6 +160,16 @@ export function createMenu(parent: HTMLElement = document.body): Menu {
       if (model.fromEditor) {
         row.append(button('Back to the editor', actions.editor))
       }
+      open([title, text, row])
+    },
+    showStopped(model, actions) {
+      const title = document.createElement('h2')
+      title.textContent = model.title
+      const text = document.createElement('p')
+      text.textContent = model.text
+      const row = document.createElement('div')
+      row.className = 'menu-row'
+      row.append(button('Download my replay', actions.replay), button('Leave the match', actions.leave))
       open([title, text, row])
     },
     hide() {

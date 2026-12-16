@@ -18,6 +18,27 @@ export type BrushReadout = {
 }
 
 /** The slice of the simulation core the HUD reports on. */
+/** A lockstep match as the HUD reports it; null in single player. */
+export type NetReadout = {
+  /** The players this page has been held up by: "Red". Empty when nobody is late. */
+  readonly waitingFor: readonly string[]
+  /** Steps ahead of the clock this page's orders land. */
+  readonly delay: number
+  /** Round trip to the slowest peer, ms. */
+  readonly rttMs: number
+  /** The latest thing to say about the match: a player gone, the AI taking over. */
+  readonly notice: string | null
+}
+
+/** The match's line: who it is waiting for, or how the link stands. Pure. */
+export function netLine(net: NetReadout): string {
+  if (net.waitingFor.length > 0) {
+    return `waiting for ${net.waitingFor.join(', ')}…`
+  }
+  const link = `lockstep · ${net.delay} step${net.delay === 1 ? '' : 's'} input delay · ${Math.round(net.rttMs)} ms round trip`
+  return net.notice ? `${link} · ${net.notice}` : link
+}
+
 export type SimulationReadout = {
   readonly version: string
   readonly stepCount: number
@@ -189,6 +210,8 @@ export type Hud = {
   setAudio: (audio: AudioReadout) => void
   setBrush: (brush: BrushReadout) => void
   setSimulation: (simulation: SimulationReadout) => void
+  /** The lockstep match's line, or null to hide it. */
+  setNet: (net: NetReadout | null) => void
   setFollowers: (followers: FollowerReadout) => void
   setHuts: (huts: HutReadout) => void
   setShaman: (shaman: ShamanReadout) => void
@@ -453,6 +476,7 @@ export function createHud(): Hud {
       <p class="hint" id="hud-fps">— fps</p>
       <p class="hint" id="hud-brush">—</p>
       <p class="hint" id="hud-sim">—</p>
+      <p class="net" id="hud-net" role="status" hidden></p>
       <p class="hint" id="hud-followers">—</p>
       <p class="hint" id="hud-huts">—</p>
       <p class="hint" id="hud-shaman">—</p>
@@ -488,6 +512,7 @@ export function createHud(): Hud {
   const fpsEl = root.querySelector<HTMLParagraphElement>('#hud-fps')
   const brushEl = root.querySelector<HTMLParagraphElement>('#hud-brush')
   const simEl = root.querySelector<HTMLParagraphElement>('#hud-sim')
+  const netEl = root.querySelector<HTMLParagraphElement>('#hud-net')
   const followersEl = root.querySelector<HTMLParagraphElement>('#hud-followers')
   const hutsEl = root.querySelector<HTMLParagraphElement>('#hud-huts')
   const shamanEl = root.querySelector<HTMLParagraphElement>('#hud-shaman')
@@ -600,6 +625,14 @@ export function createHud(): Hud {
         simEl.textContent =
           `core ${simulation.version} · ${simulation.stepCount} steps · ` +
           `${(simulation.elapsedMs / 1000).toFixed(1)}s simulated`
+      }
+    },
+    setNet(net: NetReadout | null) {
+      if (netEl) {
+        netEl.hidden = net === null
+        netEl.classList.toggle('waiting', net !== null && net.waitingFor.length > 0)
+        const line = net === null ? '' : netLine(net)
+        if (netEl.textContent !== line) netEl.textContent = line
       }
     },
     setFollowers(followers: FollowerReadout) {

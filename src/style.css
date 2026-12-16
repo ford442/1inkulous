@@ -246,6 +246,49 @@ body {
   display: none;
 }
 
+/* A lockstep match: the link, and who it is waiting for when someone is late. */
+#hud .net {
+  margin: 0.15rem 0;
+  font-size: 0.8rem;
+  opacity: 0.85;
+}
+
+#hud .net.waiting {
+  color: #ffd27a;
+  opacity: 1;
+}
+
+#hud .net[hidden] {
+  display: none;
+}
+
+/* The lobby: the room's code large enough to read out. */
+.lobby-code strong {
+  font-size: 1.6rem;
+  letter-spacing: 0.2em;
+}
+
+.lobby-member select,
+.lobby-input {
+  padding: 0.3rem 0.5rem;
+  border: 1px solid rgba(232, 228, 220, 0.45);
+  border-radius: 4px;
+  background: rgba(232, 228, 220, 0.08);
+  color: inherit;
+  font: inherit;
+}
+
+.lobby-input {
+  display: block;
+  margin: 0 0 0.75rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.lobby-status {
+  min-height: 1.4em;
+}
+
 /* The world menu and the end of a match: a panel over the middle of the game. */
 .menu {
   position: fixed;

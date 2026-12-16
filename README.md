@@ -72,7 +72,7 @@ CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
 | `npm run build:wasm` | Compiles `cpp/` into `src/wasm/core.js` + `core.wasm` (release) |
 | `npm run build:wasm:debug` | Opt-in `-O0 -g -sASSERTIONS=2` core, in its own directory |
 | `npm test` | Every `test:*` script below, one after another, with a summary. This is what CI runs |
-| `npm run test:lint` | ESLint (typescript-eslint, flat config) over `src/` and `scripts/` |
+| `npm run test:lint` | ESLint (typescript-eslint, flat config) over `src/`, `scripts/` and `server/` |
 | `npm run gen:abi` | Regenerates `src/wasm/core-abi.d.ts` from `core_abi.h` |
 | `npm run gen:catalog` | Regenerates `cpp/include/1inkulous/catalog.gen.hpp` and `src/sim/catalog.gen.ts` from `content/catalog.json` |
 | `npm run test:types` | `tsc` over `src/` and every `scripts/**/*.ts` with the project's strict options (`tsconfig.scripts.json`): a test script that reads `array[i]` unchecked, or drifts from a type it uses, is a compile error. Tests read indexed data through `nth`/`triple` in `scripts/lib/nth.ts`, which throw instead of yielding `undefined`; they share `check`/`finish` from `scripts/lib/check.ts` |
@@ -89,6 +89,9 @@ CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
 | `npm run test:worker` | The core moved to a worker over a MessageChannel, both transports: the log replays to the same world and state hash, commands and queries answer, and the host's replay plays back to the same hash; Temple Reach on the AI in lockstep with an in-process core, every step's events (conversions and bolts included) and every tower's garrison the same; and The Wide Water the same way until a boat lands, its tribe, state, passengers and health in the snapshot every step |
 | `npm run test:scenarios` | Worlds as data: every shipped world and the catalogue parse; a broken world is refused saying where (a typo, two shamans, a height field the wrong length, …); canonical text reads back as itself; a seed and parameters generate the same ground to the bit, with the land asked for; every shipped world builds as its file says, and its baked copy is the same world to the state hash; the editor's edits survive export → import → export byte for byte and build the world it showed; every shipped world, all tribes on the AI, finishes; the campaign remembers wins, whatever storage does |
 | `npm run test:replay` | Determinism: the opening world, both tribes on the AI, 10,000 steps on ragged frame times, replayed twice to the same state hash and every checkpoint; another seed, a nudged order and a late one are each caught; the checked-in recording still plays to its hash; no `Math.random` in `src/sim` or `src/game`. `-- file.replay.json` plays a saved replay instead; `-- --record` re-records the checked-in one |
+| `npm run test:lockstep` | Lockstep without a network: the command codec round-trips every op losslessly in tens of bytes, refuses malformed input, and reads the binary and JSON replays alike; single player with an input delay; then two cores on one thread over `MessageChannel`s with 20–150 ms latency, 30% jitter and reordering, each giving random legal (and some illegal) orders for 10,000 steps, on 20 seeds — equal state hashes at every checkpoint, illegal orders refused alike, the input delay following the latency; one float nudged in one core is caught at the next checkpoint, naming the step; a third peer dropped is handed to the AI on a step both others agree. `--seeds N`, `--seed X` |
+| `npm run test:lobby` | The signalling relay (rooms by code, four at most, locked once a match starts; SDP and ICE copied field by field and anything else refused) and the lobby's agreement: the world's canonical-text hash, the core version and the command table compared, and the refusal naming which differs; who plays which tribe; the HUD's match line and the desync panel's text; where the relay and ICE servers come from |
+| `npm run test:netplay` | Two Chromium contexts play five minutes of a match (6000 steps, at 10× speed) through the relay and WebRTC data channels, each giving its own orders: every checkpoint the same on both, an order for the other's tribe refused and logged on both, and the AI taking the guest's tribe when its tab closes. Needs the core built and Playwright's Chromium. `--steps`, `--speed`, `--world` |
 | `npm run test:interpolation` | Followers drawn between steps: at 144 Hz on a 30 Hz core a walker moves the same distance every frame (and would stutter without it), the previous pose is the one the step began from, someone set down is not slid, and the shader and renderer source say the same |
 | `npm run test:gpu` | Drawing-buffer sizing, limit and feature planning, GPU error reporting and loss messages, GPU timings, WGSL `#include`/`#ifdef`, the frame and particle layouts shader and CPU share, the particle ring, reversed Z, the shadow box, the sun, spell landings, and what the renderer's source must keep true |
 | `npm run test:shaders` | Compile every composed shader in headless WebGPU, including the f16 variant when available; requires Playwright's Chromium (`npx playwright install chromium`) |
@@ -97,6 +100,8 @@ CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
 | `npm run test:events` | The sound events against the real game, with the core in-process and behind a worker: a follower killed, a tree planted and chopped down (six blows, one felling), a hut raised, a Blast cast, a preacher converting an enemy brave, a firewarrior's bolt — each reported once, where it happened, and the opening seconds quiet. The worker run is what proves the events survive the snapshot proxy |
 | `npm run test:bundle` | The bundle-size report: files sorted into categories, sizes measured, budgets enforced with an exit code, and that CI runs it |
 | `npm run check:webgpu` | The real game drawn in headless Chromium on a software GPU: every shader compiles, no validation errors, GPU normals match the CPU's, particles and timings work, with and without optional features; a loaded glTF replaces the followers on screen; every synthesised sound renders offline; the audio engine, HUD and `localStorage` work in the browser's own. Needs the core built and Playwright; not part of `npm test` (see [Headless WebGPU check](#headless-webgpu-check)) |
+| `npm run check:engines` | The opening replay on every engine: Node, then Chromium (V8), Firefox (SpiderMonkey) and WebKit (JavaScriptCore) through Playwright, each held to Node's state hash at every checkpoint and to the recorded final hash. Needs `npx playwright install --with-deps chromium firefox webkit`; CI runs it in a job of its own, not in `npm test` (see [Multiplayer](#multiplayer)) |
+| `npm run signal` | The signalling relay for multiplayer, `server/signal.mjs`, on port 8787 (`--port`, or `PORT`) |
 | `npm run report:bundle` | What `dist/` weighs, by category and file, raw/gzip/brotli, against `bundle-budget.json` — after `npm run build`. CI runs it and puts the table in the job summary |
 | `npm run assets:follower` | Writes the procedural follower out as `assets/models/follower.glb`, a working example of the model conventions |
 | `npm run assets:optimize` | `assets/models/*.glb` → `public/models/`, welded, quantised and meshopt-compressed by glTF Transform |
@@ -512,7 +517,7 @@ per-sound cooldown and voice caps exist for.
 `npm run report:bundle` (after `npm run build`) measures every file in
 `dist/` raw, gzipped and brotlied, sorts them into what the player pays for —
 `entry` (the page, its script and style), `worker`, `wasm`, `lazy` (the meshopt
-decoder and the world editor), `media` (`public/models`, `public/audio` and
+decoder, the world editor and multiplayer), `media` (`public/models`, `public/audio` and
 `public/worlds`), `other` — and checks
 each category's *transfer* size (gzip for what compresses, raw for models and
 audio, which are already coded) against `bundle-budget.json`. Over a budget it
@@ -528,9 +533,14 @@ new buildings and the AI that uses them raised `wasm` again (70 000 to
 boat yard and the AI that ferries — raised `wasm` to 84 000 (the core grew
 9.4 kB gzipped, 69.0 to 78.4 kB), `entry` to 86 000 (76.8 to 81.0 kB: the
 boat mesh, picking, HUD line and sounds) and `worker` to 10 500 (9.3 to
-9.9 kB: the snapshot's boat region).
-At the time of writing: entry 81.0 kB, worker 9.9 kB, wasm 78.4 kB, lazy
-10.9 kB, all gzipped.
+9.9 kB: the snapshot's boat region); lockstep raised `worker` to 16 500 (9.9
+to 15.5 kB: every command, single player's too, now goes through a session,
+the binary codec and the authority table on the worker) and `lazy` to 18 000
+(10.9 to 16.9 kB: the lobby, WebRTC and the relay's client, a chunk of their
+own that only `?host` and `?join` load, so `entry` stayed within its budget at
+83.0 kB).
+At the time of writing: entry 83.0 kB, worker 15.5 kB, wasm 78.4 kB, lazy
+16.9 kB, all gzipped.
 
 ### Licences
 
@@ -622,10 +632,13 @@ on. What keeps it true:
   Nothing on the TypeScript side of the simulation may call `Math.random`, and
   `test:replay` fails if `src/sim` or `src/game` does.
 - **Commands land between steps.** Every change to the core is a command
-  (`COMMAND_OPS` in `src/sim/protocol.ts`), and every command is recorded
+  (`COMMAND_OPS` in `src/sim/commands.ts`), and every command is recorded
   stamped with the step count it was applied at: by the handle while the core
-  is in-process, by the host once it is on the worker. The clock never stops
-  mid-step, so a command always lands on a step boundary. Frame ticks are not
+  is in-process, by the host once it is on the worker. The host's clock runs
+  one step at a time and applies every command due on a step before running
+  it, so a command always lands on a step boundary — in single player the step
+  it arrives on (or `inputDelay` steps later), in a match the step every peer
+  scheduled it for (see [Multiplayer](#multiplayer)). Frame ticks are not
   recorded: the stamps already say how many steps ran.
 - **Strict floating point.** No `-ffast-math`, `-Ofast` or contraction into
   fused multiply-adds: `cpp/CMakeLists.txt` passes `-fno-fast-math
@@ -638,7 +651,7 @@ timers and orders, the huts, trees, stores, mana, casts and cooldowns, the AI's
 minds, the ground, and the random state. Render buffers, scratch and the
 accumulator are left out. The core takes it every 100 steps as a checkpoint (5
 s at 20 Hz), kept for the match; two cores that part company say roughly when.
-It is the desync detector lockstep will compare and the regression oracle the
+It is what lockstep peers swap to catch a desync and the regression oracle the
 tests use. A system that gains state deciding what it does next must add it in
 `state_hash.cpp`.
 
@@ -648,7 +661,12 @@ checkpoints and final hash it was recorded with. `playReplay` runs it on a fresh
 core in exact steps and reports whether every checkpoint and the final hash
 agree, and if not, the first checkpoint that did not. Its text form is JSON,
 with the graph upload's typed arrays in base64; the opening match's is about
-280 KB.
+280 KB. Format 2 stamps each command with the tribe that gave it, so a match's
+replay scopes each player's selection as the match did; format 1 files (no
+tribes) still read and play. `writeReplay`/`readReplay` give the binary form,
+through the command codec (`src/sim/codec.ts`): the match part of the opening
+replay is 178 bytes instead of about 1 KB of JSON, and `readReplay` takes
+either form.
 
 - `?seed=1234` starts the world with that match seed instead of its own;
   the console logs the world and seed of every match.
@@ -663,9 +681,81 @@ with the graph upload's typed arrays in base64; the opening match's is about
   file with the change that moved it. Run `CORE_WASM_DIR=cpp/build-wasm-debug/out
   npm run test:replay` to hold the debug build to the same numbers.
 
-Not done yet: commands still apply on the step they arrive at. Lockstep will
-want them scheduled a few steps ahead (stamped with a future step, held by the
-host until the clock reaches it), and a peer to compare checkpoints with.
+## Multiplayer
+
+Up to four people play one world, each a tribe, in **lockstep**: every page
+runs the whole simulation, and they exchange only the orders each player
+gives. The same world, core and commands, applied on the same steps, are the
+same match everywhere, so nothing else needs to cross the network.
+
+**Playing.** In the world menu, *Play this world with others…* (or a URL with
+`?host`) makes a room for the world on screen and shows its code; the others
+choose *Join a match…* and enter the code, or open `?join=CODE`. The host gives
+each player a tribe — every tribe nobody takes is the AI's, the world's own
+player included — and starts. The HUD's line under the clock shows the input
+delay and round trip, and *waiting for Red…* when someone is late. The brush is
+single player's: in a match the ground moves only by spells.
+
+**Commands, scheduled** (`src/sim/commands.ts`, `src/sim/lockstep.ts`). A
+command is `{ op, args, tribe }`, stamped with the step it lands on. The host
+(`src/sim/host.ts`) holds each until its step and applies everything due on
+step N, in peer order, before it runs N. Single player goes through the same
+path, a session of one. Every op names its **authority**: the world (only
+single player's seat may sculpt or set stores), a tribe argument, the
+selection, or the owner of a hut or boat. A command its sender's seat may not
+give is ignored on every peer at the same step, and logged (`[lockstep]
+ignored …`). While a command runs, the core scopes selection to its tribe
+(`core_set_command_tribe`), so players' selections live side by side in one
+world.
+
+**The clock.** Each peer sends exactly one frame per step — its orders for
+that step, empty when it gives none, so silence can be told from lag — `delay`
+steps ahead of its own clock, and runs step N only once it holds every peer's
+frame for N. The delay follows the measured round trip: `ceil((rtt/2 +
+2·jitter) / step) + 1`, between 2 and 12 steps, moving one step a second at
+most. At every checkpoint the peers swap state hashes. The first that differs
+stops the match on every page, naming the checkpoint and both hashes, and offers
+each player their replay to download. When a peer's channel closes, the rest
+agree on a step — one past the last frame any of them holds from it — at which
+the AI takes its tribe, and play on.
+
+**On the wire.** Commands are binary (`src/sim/codec.ts`): one op byte (its
+place in `COMMAND_OPS`), the tribe, then each argument by its schema — varints,
+`f64`s, raw typed arrays — so an order is tens of bytes. The schemas are
+type-checked against `Simulation`'s methods, and `COMMAND_TABLE_ID` hashes the
+table so two builds that would read commands differently refuse each other.
+
+**Transport** (`src/net/`). Peers meet through a signalling relay,
+`server/signal.mjs` (`npm run signal`), whose rooms are five-letter codes. It
+hands an SDP offer or answer or an ICE candidate from one member to another,
+copied field by field; anything else is refused, so no game data passes
+through it. Each pair of peers then opens an `RTCPeerConnection` with two
+negotiated data channels, both reliable and ordered: `lobby` (JSON) and `game`
+(the lockstep bytes, bridged to the core's worker over a `MessagePort`).
+Configuration:
+
+| Setting | Default |
+| --- | --- |
+| `VITE_SIGNAL_URL` at build time, or `?signal=` | `ws(s)://<this host>:8787` |
+| ICE | `stun:stun.l.google.com:19302`; `?stun=none` drops it |
+| `VITE_TURN_URLS` (comma-separated), `VITE_TURN_USERNAME`, `VITE_TURN_CREDENTIAL` | none: TURN is configuration, not hosted here |
+
+**The lobby** (`src/net/lobby.ts`). Before anyone plays, every member builds the
+host's world from its own files and compares the hash of its canonical text
+(`stringifyScenario`), the core version and the command table with the host's,
+and refuses on any difference, saying which. Only once all have accepted does
+the host say go, and the relay locks the room.
+
+**Testing it.** `test:lockstep` plays matches between two or three cores in one
+Node process over a simulated network (latency, jitter, reordering) for 10,000
+steps on 20 seeds. `test:netplay` plays five minutes between two browser
+contexts through the real relay and WebRTC. `check:engines` holds Chromium,
+Firefox and WebKit to Node's hashes on the opening replay; if an engine ever
+disagrees, look first at the floating-point flags in `cpp/CMakeLists.txt`.
+
+Not done yet: matchmaking, accounts, spectators, chat, rollback, a hosted TURN
+server, more than four players. A desync stops the match: there is no
+resynchronising from a snapshot.
 
 ## Controls
 
@@ -1528,8 +1618,8 @@ the editor showed to the state hash.
 ### Not done yet
 
 - Spies, super-warriors and the other roles past these four.
-- Lockstep multiplayer: the determinism is there, and a world is now a file
-  both peers can hold; the transport and command scheduling are not.
+- A match between people plays only a shipped world or a seed: the editor's
+  draft is not sent to the others.
 - Resizing a planet in the editor: a world of another resolution is a new
   page (Import does that for you).
 - The editor has no undo; Export often.

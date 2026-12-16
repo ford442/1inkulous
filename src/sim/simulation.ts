@@ -283,6 +283,14 @@ export type Simulation = {
   readonly selectedFollowerCount: number
   setFollowerSelected: (id: number, selected: boolean) => void
   clearFollowerSelection: () => void
+  /**
+   * The tribe the commands that follow are given for, or -1 for none. While
+   * one is set, selection is that tribe's alone: other tribes' followers
+   * cannot be picked up, a clear clears only its own, and every order for
+   * "the selected" moves only its own. Not a command: `applyCommand` sets it
+   * round each command that carries a tribe and puts it back.
+   */
+  setCommandTribe: (tribe: number) => void
   /** Sends every selected follower to a terrain direction. Returns how many routed. */
   orderFollowerMove: (direction: Vec3) => number
   /**
@@ -801,6 +809,9 @@ export async function createSimulation(
       module._core_follower_set_selected(id, selected ? 1 : 0)
     },
 
+    setCommandTribe(tribe: number) {
+      module._core_set_command_tribe(tribe)
+    },
     clearFollowerSelection() {
       module._core_follower_clear_selection()
     },

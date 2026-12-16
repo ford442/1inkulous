@@ -81,6 +81,13 @@ export type GameOptions = {
   mode?: BuildMode
   /** Every tribe on the AI, the player's too: for tests and demos. */
   allAi?: boolean
+  /**
+   * A match between people (src/net/lobby.ts): the tribe this page plays,
+   * and every tribe someone plays. Those are nobody's AI; the rest are the
+   * AI's. The brush stays down — sculpting is single player's — and a decided
+   * match leaves the AI as it is, since another page may still be playing.
+   */
+  players?: { readonly local: number; readonly humans: readonly number[] }
 }
 
 /**
@@ -91,7 +98,12 @@ export type GameOptions = {
 export function createGame(simulation: Simulation, options: GameOptions): Game {
   const scenario =
     options.seed === undefined ? options.scenario : { ...options.scenario, seed: options.seed >>> 0 }
-  const buildOptions = { mode: options.mode ?? 'play', allAi: options.allAi ?? false } as const
+  const players = options.players ?? null
+  const buildOptions = {
+    mode: options.mode ?? 'play',
+    allAi: options.allAi ?? false,
+    ...(players ? { humans: players.humans } : {}),
+  } as const
   // The planet, the ground the core now owns, every tribe and the forest.
   // Its first command seeds the match, so it is the first thing a replay does.
   let world = buildWorld(simulation, scenario, buildOptions)
@@ -105,17 +117,18 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
   const sculptor = createSculptor(terrain)
   // The world planted its own forest; this module is the glue for chop orders.
   const trees = createTrees(planet, simulation, { count: 0 })
-  let match = createMatch(world, simulation)
+  let match = createMatch(world, simulation, players?.local)
   // The world spawned every tribe. The follower module is only the glue for
   // clicks: it spawns nobody of its own.
   const followers = createFollowers(terrain, simulation, {
     spawnCount: 0,
     shamanTribe: null,
     selectTribe: match.playerTribe,
+    ownSelectionOnly: players !== null,
   })
-  const huts = createHuts(planet, simulation)
+  const huts = createHuts(planet, simulation, players?.local)
   const boats = createBoats(planet, simulation, { playerTribe: () => match.playerTribe })
-  const shaman = createShaman(planet, simulation)
+  const shaman = createShaman(planet, simulation, players?.local)
 
   const sun = createSun()
   const tribes = world.tribes.map((tribe) => tribe.tribe)
@@ -162,7 +175,7 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
     rebuild(next: Scenario) {
       const populated = rebuildWorld(simulation, terrain, next, buildOptions)
       world = { ...world, ...populated, scenario: next }
-      match = createMatch(world, simulation)
+      match = createMatch(world, simulation, players?.local)
       decided = false
       // Whatever the old world landed or said is not this one's.
       spellEvents.poll()
@@ -193,7 +206,7 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
     update(deltaMs: number, input: InputSnapshot, aspect: number) {
       // While the brush is armed it owns drag and the wheel, so an edit never
       // swings the camera at the same time.
-      const sculpting = isSculptModifierHeld(input)
+      const sculpting = !players && isSculptModifierHeld(input)
       camera.update(deltaMs, input, {
         allowPointerOrbit: !sculpting,
         allowPointerZoom: !sculpting,
@@ -202,7 +215,9 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
       // After the camera, so picking uses the view that is about to be drawn.
       // The stroke edits the core directly, so a hut site judged or a path
       // searched later this frame already sees it.
-      sculptor.update(deltaMs, input, { camera, aspect })
+      if (!players) {
+        sculptor.update(deltaMs, input, { camera, aspect })
+      }
 
       // A spell being aimed sees the clicks first: a cast is not
       // also a hut, a selection or a move order. Then huts, which own the left
@@ -270,7 +285,7 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
         ...happened.filter((event) => event.type === 'bolt' || event.type === 'converted' || event.type === 'boat'),
       ].slice(-48)
 
-      if (!decided && match.outcome !== 'playing') {
+      if (!decided && !players && match.outcome !== 'playing') {
         decided = true
         for (const tribe of world.tribes) {
           if (simulation.aiEnabled(tribe.tribe)) {

@@ -1,5 +1,6 @@
 import { fromBase64, toBase64 } from './base64'
-import { applyCommand, type Command, type CommandOp } from './protocol'
+import { ByteReader, ByteWriter, CODEC_VERSION, readCommand, writeCommand } from './codec'
+import { applyCommand, COMMAND_TABLE_ID, type Command, type CommandOp } from './commands'
 import type { Simulation } from './simulation'
 
 /**
@@ -18,17 +19,25 @@ import type { Simulation } from './simulation'
  * worker (src/sim/host.ts), which is also where lockstep will take its turns.
  */
 
-/** Bumped when the shape below changes; old replays are then refused. */
-export const REPLAY_FORMAT = 1
+/**
+ * Bumped when the shape below changes. 2 added each command's tribe; a
+ * format-1 replay (no tribes: every command applied as the world's) still
+ * plays, as it was recorded.
+ */
+export const REPLAY_FORMAT = 2
+export const READABLE_FORMATS: readonly number[] = [1, 2]
 
-/** A command and the step count it was applied at. */
-export type StampedCommand = Command & { readonly step: number }
+/**
+ * A command and the step count it was applied at, with the tribe it was given
+ * for: -1, or left out, for the world's own (and for every format-1 command).
+ */
+export type StampedCommand = Command & { readonly step: number; readonly tribe?: number }
 
 /** The core's state hash as step `step` ended. */
 export type Checkpoint = { readonly step: number; readonly hash: number }
 
 export type Replay = {
-  readonly format: typeof REPLAY_FORMAT
+  readonly format: 1 | 2
   /** The core that recorded it, e.g. "0.14.0". Another core may well disagree. */
   readonly coreVersion: string
   /** What the match was seeded with; the seeding itself is in `commands`. */
@@ -55,8 +64,11 @@ type Clock = { readonly stepCount: number }
 
 export type CommandRecorder = {
   readonly commands: readonly StampedCommand[]
-  /** Stamps `command` with the clock's step and keeps a copy, if it is part of a match. */
-  record: (command: Command) => void
+  /**
+   * Stamps `command` with the clock's step and keeps a copy, if it is part of
+   * a match. A command that carries a tribe keeps it.
+   */
+  record: (command: Command & { readonly tribe?: number }) => void
 }
 
 /** A log that carries on from `initial`, which must already be stamped. */
@@ -69,7 +81,13 @@ export function createRecorder(clock: Clock, initial: readonly StampedCommand[] 
         return
       }
       // A copy: the caller may reuse its vectors.
-      commands.push({ op: command.op, args: structuredClone(command.args), step: clock.stepCount } as StampedCommand)
+      const args = structuredClone(command.args)
+      const step = clock.stepCount
+      commands.push(
+        (command.tribe === undefined
+          ? { op: command.op, args, step }
+          : { op: command.op, args, step, tribe: command.tribe }) as StampedCommand,
+      )
     },
   }
 }
@@ -125,8 +143,8 @@ export type ReplayResult = {
  * the same. The core must have been created with the replay's step length.
  */
 export function playReplay(simulation: Simulation, replay: Replay): ReplayResult {
-  if (replay.format !== REPLAY_FORMAT) {
-    throw new Error(`Replay format ${String(replay.format)} is not ${REPLAY_FORMAT}.`)
+  if (!READABLE_FORMATS.includes(replay.format)) {
+    throw new Error(`Replay format ${String(replay.format)} is not one of ${READABLE_FORMATS.join(', ')}.`)
   }
   if (simulation.stepMs !== replay.stepMs) {
     throw new Error(`The replay steps every ${replay.stepMs}ms; this core every ${simulation.stepMs}ms.`)
@@ -146,6 +164,9 @@ export function playReplay(simulation: Simulation, replay: Replay): ReplayResult
 }
 
 // --- text form --------------------------------------------------------------
+//
+// The first form replays took, and still the checked-in fixture's. Readable,
+// diffable, and about ten times the size of the binary form below.
 
 /**
  * JSON, with the typed arrays a graph upload carries written as base64 so a
@@ -177,4 +198,88 @@ export function decodeReplay(text: string): Replay {
     }
     return value
   }) as Replay
+}
+
+// --- binary form --------------------------------------------------------------
+
+/** "1nkR": what a binary replay starts with, so a reader can tell it from JSON. */
+const MAGIC = [0x31, 0x6e, 0x6b, 0x52] as const
+
+/**
+ * A replay as bytes: the magic, the codec's version and the command table's
+ * id (a replay written against another table is refused, not misread), then
+ * the header, every command (step as a delta from the one before, then the
+ * command as a lockstep frame carries it) and the checkpoints.
+ */
+export function writeReplay(replay: Replay): Uint8Array {
+  const out = new ByteWriter()
+  for (const byte of MAGIC) out.u8(byte)
+  out.u8(CODEC_VERSION)
+  out.u32(COMMAND_TABLE_ID)
+  out.u8(replay.format)
+  out.text(replay.coreVersion)
+  out.u32(replay.seed)
+  out.f64(replay.stepMs)
+  out.varuint(replay.commands.length)
+  let step = 0
+  for (const command of replay.commands) {
+    out.varuint(command.step - step)
+    step = command.step
+    writeCommand(out, { ...command, tribe: command.tribe ?? -1 })
+  }
+  out.varuint(replay.checkpoints.length)
+  step = 0
+  for (const checkpoint of replay.checkpoints) {
+    out.varuint(checkpoint.step - step)
+    step = checkpoint.step
+    out.u32(checkpoint.hash)
+  }
+  out.varuint(replay.final.step)
+  out.u32(replay.final.hash)
+  return out.finish()
+}
+
+/** Is `bytes` a binary replay (rather than JSON text)? */
+export const isBinaryReplay = (bytes: Uint8Array): boolean => MAGIC.every((byte, i) => bytes[i] === byte)
+
+/** A replay from its bytes: the binary form, or the JSON text form of either format. */
+export function readReplay(bytes: Uint8Array): Replay {
+  if (!isBinaryReplay(bytes)) {
+    return decodeReplay(new TextDecoder().decode(bytes))
+  }
+  const input = new ByteReader(bytes)
+  for (let i = 0; i < MAGIC.length; i += 1) input.u8()
+  const codec = input.u8()
+  if (codec !== CODEC_VERSION) {
+    throw new Error(`This replay was written by command codec ${codec}; this build reads ${CODEC_VERSION}.`)
+  }
+  const table = input.u32()
+  if (table !== COMMAND_TABLE_ID) {
+    throw new Error(
+      `This replay was written against another command table (${table.toString(16)}, ` +
+        `this build has ${COMMAND_TABLE_ID.toString(16)}).`,
+    )
+  }
+  const format = input.u8()
+  if (format !== 1 && format !== 2) {
+    throw new Error(`Replay format ${format} is not one of ${READABLE_FORMATS.join(', ')}.`)
+  }
+  const coreVersion = input.text()
+  const seed = input.u32()
+  const stepMs = input.f64()
+  const commands: StampedCommand[] = []
+  let step = 0
+  for (let count = input.varuint(); count > 0; count -= 1) {
+    step += input.varuint()
+    const command = readCommand(input)
+    commands.push((command.tribe < 0 ? { op: command.op, args: command.args, step } : { ...command, step }) as StampedCommand)
+  }
+  const checkpoints: Checkpoint[] = []
+  step = 0
+  for (let count = input.varuint(); count > 0; count -= 1) {
+    step += input.varuint()
+    checkpoints.push({ step, hash: input.u32() })
+  }
+  const final = { step: input.varuint(), hash: input.u32() }
+  return { format, coreVersion, seed, stepMs, commands, checkpoints, final }
 }

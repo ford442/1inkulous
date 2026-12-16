@@ -141,6 +141,18 @@ class FollowerSet {
   void clear_selection();
   std::int32_t selected_count() const;
 
+  // The tribe the command in hand was given for, or -1 for none: the world's
+  // own commands, and every replay recorded before commands carried a tribe.
+  // While it is set, the selection is that tribe's alone: set_selected leaves
+  // anyone else's follower be, clear_selection clears only its own, and
+  // selected() — which every order "for the selected" reads — sees only its
+  // own. So in a match of several players nobody's click reaches anyone
+  // else's people. Whoever applies a command sets it round that command and
+  // puts it back to -1 (src/sim/protocol.ts, applyCommand): it is never set
+  // while a step runs, so it is not part of the state.
+  void set_command_tribe(std::int32_t tribe) { command_tribe_ = tribe; }
+  std::int32_t command_tribe() const { return command_tribe_; }
+
   // Sends every selected follower to the terrain point under `x, y, z`. The
   // group is given a spot each, packed round the point, and each one paths to
   // its own. Returns how many found a route.
@@ -196,7 +208,11 @@ class FollowerSet {
   std::int32_t tribe(std::int32_t id) const {
     return followers_[static_cast<std::size_t>(id)].tribe;
   }
-  bool selected(std::int32_t id) const { return followers_[static_cast<std::size_t>(id)].selected; }
+  // Selected, and of the command's tribe while one is set (set_command_tribe).
+  bool selected(std::int32_t id) const {
+    const Follower& follower = followers_[static_cast<std::size_t>(id)];
+    return follower.selected && (command_tribe_ < 0 || follower.tribe == command_tribe_);
+  }
   bool is_walking(std::int32_t id) const {
     return walking(followers_[static_cast<std::size_t>(id)]);
   }
@@ -526,6 +542,8 @@ class FollowerSet {
   std::vector<Follower> followers_;
   std::vector<float> instances_;
   double speed_ = kDefaultFollowerSpeed;
+  // See set_command_tribe: -1 between commands, so never read by a step.
+  std::int32_t command_tribe_ = -1;
 
   // Scratch kept allocated between calls.
   std::vector<std::int32_t> path_scratch_;

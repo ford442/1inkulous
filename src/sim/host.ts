@@ -1,5 +1,7 @@
 import {
   applyCommand,
+  authorize,
+  commandTribe,
   createTripleBuffer,
   encodeStepEvents,
   H,
@@ -18,9 +20,14 @@ import {
   tripleBufferWriter,
   viewSnapshot,
   type FromHost,
+  type HostToNet,
+  type NetToHost,
+  type ScheduledCommand,
+  type Seat,
   type SnapshotLayout,
   type ToHost,
 } from './protocol'
+import { LockstepSession, SoloSession, type Due, type NetEvent, type Session } from './lockstep'
 import { createRecorder, exportReplay, playCommands, type CommandRecorder } from './replay'
 import { createSimulation, type Simulation } from './simulation'
 import type { HutKind } from './hutSite'
@@ -32,14 +39,72 @@ export type HostPort = {
   postMessage: (message: unknown, transfer: Transferable[]) => void
 }
 
+/** For tests: a look at the core, and the clock to read. */
+export type HostHooks = {
+  /** The core once the log has been replayed onto it. */
+  readonly ready?: (core: Simulation) => void
+  /** Before each step the host runs, with the step count it runs from. */
+  readonly beforeStep?: (core: Simulation, step: number) => void
+  /** The time, in ms, that pings and waits are measured in: `performance.now` by default. */
+  readonly now?: () => number
+}
+
+/**
+ * How many of `tribe`'s followers are selected. A match keeps every player's
+ * selection in the one world; a page's "anyone selected?" is about its own.
+ */
+function selectedOf(sim: Simulation, tribe: number, count: number): number {
+  const data = sim.followerInstances()
+  const stride = sim.followerInstanceFloats
+  let selected = 0
+  for (let id = 0; id < count; id += 1) {
+    if (data[id * stride + FOLLOWER_TRIBE] === tribe && ((data[id * stride + FOLLOWER_FLAGS]! | 0) & 1) !== 0) {
+      selected += 1
+    }
+  }
+  return selected
+}
+
+/** Instance floats: the tribe and the flags (bit 0 selected), as followers.hpp packs them. */
+const FOLLOWER_TRIBE = 6
+const FOLLOWER_FLAGS = 7
+
+/** Single player's seat: every tribe and the world, and no tribe of its own. */
+const EVERYONE: Seat = { tribe: -1, controls: 'all', world: true }
+/** A frame's worth of catch-up at most, single player: as the core's own clock caps it. */
+const MAX_FRAME_MS = 250
+/** How long a peer waits before it says who it is waiting for: not every late frame is news. */
+const WAIT_SHOWN_AFTER_MS = 150
+
 /**
  * The core's side of the channel: owns the WebAssembly module and the
- * fixed-step clock, applies commands in the order they arrive, and publishes
- * a snapshot after anything changes. Transport-agnostic, so a Node test can run
- * it over a MessageChannel on one thread.
+ * fixed-step clock, and publishes a snapshot after anything changes.
+ *
+ * Every command reaches the core through a session (./lockstep): stamped with
+ * the step it lands on, checked against its sender's seat, and applied at that
+ * step's boundary before the step runs. Single player is a session of one,
+ * whose commands land on the step they arrive at; a lockstep peer holds its
+ * clock until every peer's frame for the next step is in. Either way the
+ * clock runs one step at a time, so a command due between two steps of a
+ * frame lands between exactly those two.
+ *
+ * Transport-agnostic, so a Node test can run it over a MessageChannel on one
+ * thread — or two of them, as two peers of a match.
  */
-export function serveCore(port: HostPort): void {
+export function serveCore(port: HostPort, hooks: HostHooks = {}): void {
+  const now = hooks.now ?? (() => performance.now())
   let core: Simulation | null = null
+  let session: Session = new SoloSession(EVERYONE)
+  let seat: Seat = EVERYONE
+  let net: MessagePort | null = null
+  let speed = 1
+  let lockstep = false
+  // Game time owed to the clock, in ms: what it has not yet run in steps.
+  let owedMs = 0
+  let catchUpMs = MAX_FRAME_MS
+  let waitingSince = -1
+  let waitingMask = 0
+  let results: { id: number; value: unknown }[] = []
   // The match so far: the world-building log, then every command since.
   let recorder: CommandRecorder | null = null
   let layout: SnapshotLayout | null = null
@@ -75,7 +140,7 @@ export function serveCore(port: HostPort): void {
     const trees = Math.min(sim.treeCount, MAX_TREES)
     const boats = Math.min(sim.boatCount, MAX_BOATS)
     header[H.followerCount] = followers
-    header[H.selectedCount] = sim.selectedFollowerCount
+    header[H.selectedCount] = seat.tribe >= 0 ? selectedOf(sim, seat.tribe, followers) : sim.selectedFollowerCount
     header[H.hutCount] = huts
     header[H.housedCount] = sim.housedCount
     header[H.treeCount] = trees
@@ -98,12 +163,16 @@ export function serveCore(port: HostPort): void {
     header[H.dirtyLast] = dirtyLast
     header[H.simMsTotal] = simMsTotal
     header[H.simStepsTotal] = simStepsTotal
-    header[H.pendingMs] = sim.module._core_pending_ms()
+    header[H.pendingMs] = owedMs
     header[H.clockAt] = manual ? -1 : clockAt
     header[H.matchSeed] = sim.matchSeed
     const checkpoints = sim.module._core_checkpoint_count()
     header[H.checkpointStep] = checkpoints > 0 ? sim.module._core_checkpoint_step(checkpoints - 1) : 0
     header[H.checkpointHash] = checkpoints > 0 ? sim.module._core_checkpoint_hash(checkpoints - 1) >>> 0 : 0
+    header[H.netWaiting] = waitingMask
+    header[H.netDelay] = lockstep ? session.delay : 0
+    header[H.netRttMs] = session.rttMs
+    header[H.netHalted] = session.halted ? 1 : 0
 
     for (let tribe = 0; tribe < MAX_TRIBES; tribe += 1) {
       const at = H.tribes + tribe * T.size
@@ -167,48 +236,193 @@ export function serveCore(port: HostPort): void {
     send({ type: 'snapshot', buffer }, [buffer])
   }
 
-  const advance = (ms: number) => {
-    const started = performance.now()
-    const steps = core!.tick(ms)
-    clockAt = performance.timeOrigin + started
+  /** Applies commands due now, each checked against its sender's seat. How many landed. */
+  const apply = (dues: readonly Due[]): number => {
+    const sim = core!
+    let applied = 0
+    for (const due of dues) {
+      const command = { ...due.command, step: sim.stepCount } as ScheduledCommand
+      // The match's own commands (a handover to the AI) need no seat.
+      const refused = due.peer < 0 ? null : authorize(sim, command, session.seatOf(due.peer))
+      if (refused !== null) {
+        const event: NetEvent = {
+          kind: 'rejected',
+          peer: due.peer,
+          step: sim.stepCount,
+          op: command.op,
+          tribe: command.tribe,
+          reason: refused,
+        }
+        console.warn(`[lockstep] ignored ${command.op} from peer ${due.peer} on step ${sim.stepCount}: ${refused}`)
+        send({ type: 'net', events: [event] })
+        continue
+      }
+      recorder!.record(command)
+      const value = applyCommand(sim, command)
+      if (due.id !== null) {
+        results.push({ id: due.id, value })
+      }
+      applied += 1
+    }
+    return applied
+  }
+
+  /**
+   * Gives the clock `ms` more and runs every step it can: at each boundary the
+   * session sends what it owes, then — if every command for that step is
+   * in — they are applied and, if the time is owed, the step runs.
+   */
+  const drive = (ms: number): { steps: number; applied: number } => {
+    const sim = core!
+    const started = now()
+    const gained = ms * speed
+    owedMs = lockstep ? Math.min(owedMs + gained, catchUpMs) : owedMs + Math.min(gained, MAX_FRAME_MS)
+    let steps = 0
+    let applied = 0
+    let simMs = 0
+    for (;;) {
+      const step = sim.stepCount
+      session.pump(step, started)
+      if (!session.ready(step)) {
+        break
+      }
+      applied += apply(session.take(step))
+      if (owedMs < sim.stepMs || session.halted) {
+        break
+      }
+      hooks.beforeStep?.(sim, step)
+      const before = performance.now()
+      sim.runSteps(1)
+      simMs += performance.now() - before
+      owedMs -= sim.stepMs
+      steps += 1
+      if (sim.stepCount % sim.checkpointEvery === 0) {
+        session.checkpoint(sim.stepCount, sim.stateHash())
+      }
+    }
+    clockAt = performance.timeOrigin + performance.now()
     if (steps > 0) {
-      simMsTotal += performance.now() - started
+      simMsTotal += simMs
       simStepsTotal += steps
     }
-    return steps
+    // Stalled: the time is owed but a peer's frame is not here. Said after a
+    // moment, so a frame that is merely late does not flash a banner.
+    const stalled = !session.halted && owedMs >= sim.stepMs && !session.ready(sim.stepCount)
+    if (stalled && waitingSince < 0) {
+      waitingSince = started
+    } else if (!stalled) {
+      waitingSince = -1
+    }
+    const mask =
+      waitingSince >= 0 && started - waitingSince >= WAIT_SHOWN_AFTER_MS
+        ? session.waitingFor(sim.stepCount).reduce((bits, peer) => bits | (1 << peer), 0)
+        : 0
+    const changed = mask !== waitingMask
+    waitingMask = mask
+    const events = session.takeEvents()
+    if (events.length > 0) {
+      for (const event of events) {
+        if (event.kind === 'desync') {
+          console.error(
+            `[lockstep] desync at the checkpoint on step ${event.step}: ` +
+              `${event.ours.toString(16)} here, ${event.theirs.toString(16)} on peer ${event.peer}`,
+          )
+        } else if (event.kind === 'dropped') {
+          console.warn(`[lockstep] peer ${event.peer} left; the AI takes tribe ${event.tribes.join(', ')} from step ${event.step}`)
+        }
+      }
+      send({ type: 'net', events })
+    }
+    if (results.length > 0) {
+      send({ type: 'results', results })
+      results = []
+    }
+    return { steps, applied: applied + (changed || events.length > 0 ? 1 : 0) }
   }
 
   const schedule = () => {
-    if (manual || paused || timer !== null || !core) {
+    if (manual || paused || timer !== null || !core || session.halted) {
       return
     }
-    // Sleep until the next step is due rather than spinning.
-    const wait = Math.max(1, core.stepMs - core.module._core_pending_ms())
-    timer = setTimeout(loop, wait)
+    // Sleep until the next step is due rather than spinning; while waiting on
+    // a peer, a frame's arrival wakes the loop sooner (see the net port).
+    const stepRealMs = core.stepMs / speed
+    const due = (core.stepMs - owedMs) / speed
+    const wait = waitingSince >= 0 ? Math.min(stepRealMs, 20) : due
+    timer = setTimeout(loop, Math.max(1, wait))
   }
 
   function loop() {
     timer = null
-    const now = performance.now()
-    const steps = advance(now - lastTime)
-    lastTime = now
-    if (steps > 0) {
+    const time = performance.now()
+    const { steps, applied } = drive(time - lastTime)
+    lastTime = time
+    if (steps > 0 || applied > 0) {
       publish()
     }
     schedule()
   }
 
+  /** A peer's message, or a peer gone: what it makes ready runs now rather than at the next tick. */
+  const onNet = (message: NetToHost) => {
+    if (!core) {
+      return
+    }
+    if (message.type === 'recv') {
+      session.receive(message.from, new Uint8Array(message.bytes), now())
+    } else {
+      session.left(message.peer)
+    }
+    if (manual) {
+      if (drive(0).applied > 0) {
+        publish()
+      }
+    } else if (waitingSince >= 0 && timer !== null) {
+      clearTimeout(timer)
+      loop()
+    }
+  }
+
   const handle = async (message: ToHost) => {
     switch (message.type) {
       case 'init': {
-        manual = message.options.clock === 'manual'
-        
- core = await createSimulation(
-  message.options.stepMs === undefined ? {} : { stepMs: message.options.stepMs },
-)
-playCommands(core, message.log)
-recorder = createRecorder(core, message.log)
-        
+        const options = message.options
+        manual = options.clock === 'manual'
+        speed = options.speed !== undefined && options.speed > 0 ? options.speed : 1
+        core = await createSimulation(options.stepMs === undefined ? {} : { stepMs: options.stepMs })
+        playCommands(core, message.log)
+        recorder = createRecorder(core, message.log)
+        hooks.ready?.(core)
+        if (options.lockstep) {
+          const { lockstep: match } = options
+          const peer = match.seats[match.self]
+          if (!peer || !message.net) {
+            throw new Error('A lockstep host needs its own seat among the seats, and a net port.')
+          }
+          seat = peer
+          lockstep = true
+          catchUpMs = match.catchUpMs ?? 1000
+          net = message.net
+          const out = net
+          session = new LockstepSession({
+            self: match.self,
+            seats: match.seats,
+            start: core.stepCount,
+            stepRealMs: core.stepMs / speed,
+            ...(match.delay ? { delay: match.delay } : {}),
+            send: (bytes) => {
+              const copy = bytes.slice().buffer
+              out.postMessage({ type: 'send', bytes: copy } satisfies HostToNet, [copy])
+            },
+          })
+          out.onmessage = (event: MessageEvent) => {
+            busy = busy.then(() => onNet(event.data as NetToHost)).catch(report)
+          }
+        } else {
+          seat = options.seat ?? EVERYONE
+          session = new SoloSession(seat, Math.max(0, Math.floor(options.inputDelay ?? 0)))
+        }
+
         // Digest before the snapshot's first fill clears the terrain's dirty range.
         const digest = stateDigest(core)
         const hash = core.stateHash()
@@ -237,22 +451,22 @@ recorder = createRecorder(core, message.log)
         return
       }
       case 'commands': {
-        const results: { id: number; value: unknown }[] = []
+        // Each takes its place in the session: the step it arrived on (single
+        // player), or the next frame out (lockstep). Never mid-step: the clock
+        // only runs in `drive`.
         message.commands.forEach((command, i) => {
-          // Between steps, always: the clock only runs in `advance`.
-          recorder!.record(command)
-          const value = applyCommand(core!, command)
-          const id = message.ids[i]
-          if (id !== null && id !== undefined) {
-            results.push({ id, value })
+          const tribed = { ...command, tribe: commandTribe(command, seat) }
+          try {
+            session.local(tribed, message.ids[i] ?? null, core!.stepCount)
+          } catch (error) {
+            console.warn(`[host] ${command.op} cannot be sent and was dropped:`, error)
           }
         })
-        if (results.length > 0) {
-          send({ type: 'results', results })
-        }
         // Straight away, so a selection or an order shows on the next frame
         // rather than at the next step.
-        publish()
+        if (drive(0).applied > 0) {
+          publish()
+        }
         return
       }
       case 'query': {
@@ -265,12 +479,19 @@ recorder = createRecorder(core, message.log)
       case 'replay':
         send({ type: 'answer', id: message.id, value: exportReplay(core!, recorder!.commands) })
         return
-      case 'advance':
-        if (advance(message.ms) > 0) {
+      case 'advance': {
+        const { steps, applied } = drive(message.ms)
+        if (steps > 0 || applied > 0) {
           publish()
         }
         return
+      }
       case 'pause':
+        // A match does not stop for one peer's hidden tab: the others would
+        // wait on it. Its clock keeps running.
+        if (lockstep) {
+          return
+        }
         paused = true
         if (timer !== null) {
           clearTimeout(timer)
@@ -297,10 +518,17 @@ recorder = createRecorder(core, message.log)
           clearTimeout(timer)
         }
         port.onmessage = null
+        if (net) {
+          net.onmessage = null
+          net.close()
+        }
         return
     }
   }
 
+  const report = (error: unknown) => {
+    send({ type: 'error', message: error instanceof Error ? error.stack ?? error.message : String(error) })
+  }
   let busy = Promise.resolve()
   port.onmessage = (event: MessageEvent) => {
     const message = event.data as ToHost
@@ -309,10 +537,6 @@ recorder = createRecorder(core, message.log)
       return
     }
     // In order, even across the init's await.
-    busy = busy
-      .then(() => handle(message))
-      .catch((error: unknown) => {
-        send({ type: 'error', message: error instanceof Error ? error.stack ?? error.message : String(error) })
-      })
+    busy = busy.then(() => handle(message)).catch(report)
   }
 }

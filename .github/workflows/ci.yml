@@ -61,6 +61,37 @@ jobs:
           path: bundle-report.json
           if-no-files-found: ignore
 
+  # The core on every browser engine: lockstep trusts each player's machine to
+  # compute the same world, so the opening replay must pass every checkpoint
+  # with the same state hash in Node and in Chromium (V8), Firefox
+  # (SpiderMonkey) and WebKit (JavaScriptCore). The only job that installs
+  # Firefox and WebKit. When it fails, the step it names is where the engines
+  # part; look first at the floating-point flags in cpp/CMakeLists.txt.
+  engines:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Read the pinned Emscripten version
+        id: emsdk
+        run: echo "version=$(tr -d '[:space:]' < .emsdk-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ steps.emsdk.outputs.version }}
+          actions-cache-folder: emsdk-cache
+
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npm run build:wasm
+      - run: npm run check:engines
+
   # The core as a plain library with the doctest unit tests in cpp/tests: once
   # as a debug build, and once under AddressSanitizer and UBSan, which find
   # heap overruns, use after free and undefined arithmetic that the wasm build's

@@ -48,6 +48,18 @@ export type GameEvent =
       readonly tribe: number
       readonly tower: boolean
     }
+  /** A boat launched from a yard, setting sail, landing a party, or going down. */
+  | { readonly type: 'boat'; readonly what: BoatEvent; readonly position: Vec3; readonly tribe: number }
+
+export type BoatEvent = 'launched' | 'sailed' | 'landed' | 'sunk'
+
+/** The core's boat step events, by what they mean here. */
+const BOAT_EVENTS: Readonly<Partial<Record<string, BoatEvent>>> = {
+  boatLaunched: 'launched',
+  boatSailed: 'sailed',
+  boatLanded: 'landed',
+  boatSunk: 'sunk',
+}
 
 /** The instance layouts, in floats; mirrors trees.hpp, huts.hpp and followers.hpp. */
 const TREE_PROGRESS = 7
@@ -313,6 +325,8 @@ export function createGameEvents(
               tribe: event.sourceTribe,
               tower: event.sourceId < 0,
             })
+          } else if (BOAT_EVENTS[event.type] !== undefined) {
+            events.push({ type: 'boat', what: BOAT_EVENTS[event.type]!, position: onSphere(event.dir), tribe: event.tribe })
           } else if (event.type === 'treeFelled') {
             events.push({ type: 'treeFelled', position: onSphere(event.dir) })
           } else if (event.type === 'hutPlaced') {

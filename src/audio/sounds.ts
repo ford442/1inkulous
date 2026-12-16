@@ -23,6 +23,8 @@ export const SOUND_IDS = [
   'death',
   'convert',
   'bolt',
+  'splash',
+  'horn',
   'click',
 ] as const
 export type SoundId = (typeof SOUND_IDS)[number]
@@ -39,6 +41,8 @@ export const SOUND_SAMPLE_KEYS = {
   death: 'audio.death',
   convert: 'audio.convert',
   bolt: 'audio.bolt',
+  splash: 'audio.splash',
+  horn: 'audio.horn',
   click: 'audio.click',
 } as const satisfies Record<SoundId, AssetKey>
 
@@ -202,6 +206,23 @@ const bolt: Synth = (voice) => {
   return 0.3
 }
 
+/** Water thrown up: a wash of filtered noise falling away, with a soft plop under it. */
+const splash: Synth = (voice) => {
+  burst(voice, 'bandpass', 1800, 0.6, 0, 0.004, 0.5, 0.6)
+  burst(voice, 'lowpass', 700, 0.7, 0.02, 0.01, 0.6, 0.45)
+  tone(voice, 'sine', 160, 60, 0, 0.003, 0.18, 0.5)
+  return 0.7
+}
+
+/** A boat setting out: a low horn, two reedy notes a fourth apart. */
+const horn: Synth = (voice) => {
+  for (const [start, hz] of [[0, 146.83], [0.42, 196.0]] as const) {
+    tone(voice, 'sawtooth', hz, hz, start, 0.08, 0.5, 0.22, { type: 'lowpass', frequency: 700, to: 500, q: 1.5 })
+    tone(voice, 'sine', hz, hz * 0.998, start, 0.08, 0.55, 0.3)
+  }
+  return 1.1
+}
+
 /** A small, dry tick. */
 const click: Synth = (voice) => {
   tone(voice, 'sine', 920, 640, 0, 0.001, 0.035, 0.5)
@@ -216,6 +237,8 @@ export const SOUNDS: Readonly<Record<SoundId, SoundSpec>> = {
   death: { bus: 'sfx', positional: true, gain: 0.7, maxVoices: 3, cooldownMs: 120, jitter: 0.12, synth: death },
   convert: { bus: 'sfx', positional: true, gain: 0.6, maxVoices: 2, cooldownMs: 200, jitter: 0.02, synth: convert },
   bolt: { bus: 'sfx', positional: true, gain: 0.55, maxVoices: 4, cooldownMs: 70, jitter: 0.1, synth: bolt },
+  splash: { bus: 'sfx', positional: true, gain: 0.7, maxVoices: 3, cooldownMs: 150, jitter: 0.08, synth: splash },
+  horn: { bus: 'sfx', positional: true, gain: 0.6, maxVoices: 2, cooldownMs: 600, jitter: 0.02, synth: horn },
   click: { bus: 'ui', positional: false, gain: 0.6, maxVoices: 2, cooldownMs: 40, jitter: 0, synth: click },
 }
 

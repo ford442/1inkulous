@@ -529,6 +529,8 @@ std::int32_t FollowerSet::order_walk(
     Follower& follower = followers_[static_cast<std::size_t>(id)];
     follower.hut = -1;
     follower.tree = -1;
+    follower.boat = -1;
+    follower.passage = Passage::kNone;
     // An order ends any fight; an attack-move starts a march that takes on
     // what it meets, for those who fight at all.
     disengage(follower);

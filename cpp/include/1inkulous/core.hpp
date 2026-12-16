@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "1inkulous/boats.hpp"
 #include "1inkulous/followers.hpp"
 #include "1inkulous/huts.hpp"
 #include "1inkulous/nav.hpp"
@@ -22,7 +23,7 @@ namespace inkulous {
 
 // Semantic version of the core, so the loader can report what it got.
 constexpr int kVersionMajor = 0;
-constexpr int kVersionMinor = 13;
+constexpr int kVersionMinor = 14;
 constexpr int kVersionPatch = 0;
 
 // Encoded as MAJOR * 10000 + MINOR * 100 + PATCH: cheap to pass across the
@@ -87,6 +88,7 @@ class Simulation {
   NavGrid& nav() { return nav_; }
   FollowerSet& followers() { return followers_; }
   HutSet& huts() { return huts_; }
+  BoatSet& boats() { return boats_; }
   Shamans& shamans() { return shamans_; }
   Terrain& terrain() { return terrain_; }
   TreeSet& trees() { return trees_; }
@@ -121,7 +123,7 @@ class Simulation {
   void reset();
 
   // Takes everything off the world but the ground and the clock: followers,
-  // huts, trees, the shamans' mana, casts, cooldowns and unlocks, the
+  // huts, boats, trees, the shamans' mana, casts, cooldowns and unlocks, the
   // stores, and the AI. The editor rebuilds a world on this.
   void clear_world();
 
@@ -142,6 +144,7 @@ class Simulation {
   FollowerSet followers_;
   TreeSet trees_;
   HutSet huts_;
+  BoatSet boats_;
   Shamans shamans_;
   TribeAi ai_;
 };

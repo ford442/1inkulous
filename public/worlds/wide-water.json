@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "id": "wide-water",
+  "name": "The Wide Water",
+  "description": "The Tidewardens hold the far continent, and no bridge your shaman can raise will reach it: the sea between is wider than any Land Bridge. Build a boat yard (O) on the beach, by open water, and a brave inside will launch a boat for 12 wood. Select warriors and right-click the boat to board; then click the boat and right-click the enemy's coast to sail across and put them ashore. The Tidewardens know the way of boats too, so watch your beaches.",
+  "author": "1inkulous",
+  "seed": 6,
+  "planet": {
+    "resolution": 24,
+    "terrain": { "kind": "generated", "seed": 36, "land": 0.3, "continents": 2, "continentSize": 0.7, "continentWeight": 1 }
+  },
+  "trees": { "scatter": 140, "groves": 4 },
+  "tribes": [
+    { "tribe": 0, "name": "Kindred", "control": "player", "braves": 16, "wood": 20 },
+    {
+      "tribe": 1,
+      "name": "Tidewardens",
+      "control": "ai",
+      "ai": "admiral",
+      "braves": 10,
+      "huts": [{ "kind": "dwelling" }, { "kind": "training" }],
+      "wood": 10
+    }
+  ],
+  "rules": {
+    "victory": [{ "kind": "conquest" }],
+    "spells": { "swamp": "never" },
+    "placement": { "separate": true, "apart": 0.5 }
+  }
+}

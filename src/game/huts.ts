@@ -45,6 +45,7 @@ export const BUILD_KEYS: ReadonlyArray<readonly [string, HutKind]> = [
   ['KeyY', HutKind.temple],
   ['KeyU', HutKind.fireHut],
   ['KeyI', HutKind.tower],
+  ['KeyO', HutKind.boatYard],
 ]
 const CANCEL_KEYS = ['Escape']
 
@@ -349,6 +350,8 @@ export function siteProblem(site: HutSite, cost = 0): string {
       return 'no room for more huts'
     case HutSite.noWood:
       return `not enough wood (${cost} needed) — send braves to chop trees`
+    case HutSite.noShore:
+      return 'a boat yard stands on the shore, by open water'
     default:
       return 'the world is not ready'
   }

@@ -211,6 +211,7 @@ export const AiSchema = v.union(
       towers: v.optional(whole(0, MAX_HUTS, 'ai.towers')),
       escort: v.optional(whole(0, MAX_FOLLOWERS, 'ai.escort')),
       defend: v.optional(v.boolean()),
+      ferry: v.optional(v.boolean()),
     }),
   ],
   `ai is a personality (${PERSONALITY_NAMES.join(', ')}) or { personality, …weights }`,

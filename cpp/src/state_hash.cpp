@@ -77,6 +77,8 @@ void FollowerSet::hash(StateHash& out) const {
     out.add(f.lane);
     out.add(f.hut);
     out.add(f.tree);
+    out.add(f.boat);
+    out.add(static_cast<std::int32_t>(f.passage));
     out.add3(f.push);
     // The fight: who it has taken on, the leash, the march, the bolt and the
     // sermon under way.
@@ -111,8 +113,36 @@ void HutSet::hash(StateHash& out) const {
     out.add_all(hut.footprint);
     out.add(hut.door);
     out.add(hut.reach);
+    out.add(hut.shore);
     out.add(static_cast<std::int32_t>(hut.garrison));
     out.add(hut.shot_wait);
+  }
+}
+
+void BoatSet::hash(StateHash& out) const {
+  out.add(static_cast<std::uint32_t>(boats_.size()));
+  for (const Boat& boat : boats_) {
+    out.add3(boat.dir);
+    out.add3(boat.heading);
+    out.add(boat.tribe);
+    out.add(boat.node);
+    out.add(boat.health);
+    out.add(static_cast<std::int32_t>(boat.state));
+    out.add(static_cast<std::uint32_t>(boat.passengers.size()));
+    for (const Passenger& passenger : boat.passengers) {
+      out.add(static_cast<std::int32_t>(passenger.role));
+      out.add(passenger.health);
+    }
+    out.add(static_cast<std::uint32_t>(boat.path.size()));
+    for (const NavPoint& point : boat.path) {
+      add_point(out, point);
+    }
+    out.add(static_cast<std::uint32_t>(boat.path_index));
+    add_point(out, boat.goal);
+    out.add(boat.landing);
+    out.add3(boat.ashore);
+    out.add(boat.repaths);
+    out.add(boat.struck_by);
   }
 }
 
@@ -183,6 +213,7 @@ void TribeAi::hash(StateHash& out) const {
     out.add(p.towers);
     out.add(p.escort);
     out.add(p.defend);
+    out.add(p.ferry);
   }
 }
 
@@ -198,6 +229,7 @@ std::uint32_t Simulation::state_hash() const {
   followers_.hash(out);
   trees_.hash(out);
   huts_.hash(out);
+  boats_.hash(out);
   shamans_.hash(out);
   ai_.hash(out);
   return out.value();

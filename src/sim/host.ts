@@ -5,6 +5,7 @@ import {
   H,
   HUT_KIND_COUNT,
   HUT_META,
+  MAX_BOATS,
   MAX_FOLLOWERS,
   MAX_HUTS,
   MAX_STEP_EVENTS,
@@ -72,11 +73,13 @@ export function serveCore(port: HostPort): void {
     const followers = Math.min(sim.followerCount, MAX_FOLLOWERS)
     const huts = Math.min(sim.hutCount, MAX_HUTS)
     const trees = Math.min(sim.treeCount, MAX_TREES)
+    const boats = Math.min(sim.boatCount, MAX_BOATS)
     header[H.followerCount] = followers
     header[H.selectedCount] = sim.selectedFollowerCount
     header[H.hutCount] = huts
     header[H.housedCount] = sim.housedCount
     header[H.treeCount] = trees
+    header[H.boatCount] = boats
     header[H.matchOver] = sim.matchOver ? 1 : 0
     header[H.matchWinner] = sim.matchWinner
     const events = sim.stepEvents
@@ -138,6 +141,7 @@ export function serveCore(port: HostPort): void {
     floats.set(sim.followerInstances().subarray(0, followers * shape.followerFloats), shape.followers)
     floats.set(sim.hutInstances().subarray(0, huts * shape.hutFloats), shape.huts)
     floats.set(sim.treeInstances().subarray(0, trees * shape.treeFloats), shape.trees)
+    floats.set(sim.boatInstances().subarray(0, boats * shape.boatFloats), shape.boats)
     floats.set(sim.navHeights(), shape.heights)
     for (let id = 0; id < huts; id += 1) {
       const at = shape.hutMeta + id * HUT_META.size
@@ -213,6 +217,7 @@ recorder = createRecorder(core, message.log)
           core.followerInstanceFloats,
           core.hutInstanceFloats,
           core.treeInstanceFloats,
+          core.boatInstanceFloats,
         )
         const shared =
           message.options.shared && typeof SharedArrayBuffer !== 'undefined'

@@ -69,6 +69,15 @@ struct SurfacePoint {
 constexpr double kRouteSupport = 0.02;
 constexpr double kStepSupport = 0.15;
 
+// Which graph a search walks. The two share every node, link and the
+// nearest-node index; they differ only in which nodes and steps they accept.
+//
+//   kLand  dry, unblocked ground within a step's slope: what followers walk
+//   kSea   water a boat floats on: see NavGrid::sailable
+//
+// Values cross the ABI as ints.
+enum class NavLayer : std::int32_t { kLand = 0, kSea = 1 };
+
 // A place on a route: a direction (not necessarily a node's own) and the node
 // nearest it.
 struct NavPoint {
@@ -111,6 +120,32 @@ class NavGrid {
     return heights_[idx(node)] > kWaterHeight && blocked_[idx(node)] == 0;
   }
 
+  // Below the water line.
+  bool wet(std::int32_t node) const { return !dry(node); }
+  // Water every one of whose neighbours is water too: a cell clear of the
+  // shore all round. The sea is flat at sea level, so this is what depth is.
+  bool open_water(std::int32_t node) const;
+  // Water a boat can float on: open water, or the shallow margin one link
+  // off it, so a boat can come alongside a beach. A pond or creek with no
+  // open water in it — a Swamp's puddle, a channel two cells wide — is not.
+  bool sailable(std::int32_t node) const;
+  // Land a party can step aboard from, or ashore onto: walkable, with a
+  // sailable node next door.
+  bool dockside(std::int32_t node) const;
+  // Whether a boat may take link `link` out of `from`: both ends sailable,
+  // and if it is a diagonal, the quad's other two corners wet, so a route
+  // never cuts across the tip of a headland.
+  bool sea_steppable(std::int32_t from, std::int32_t link) const;
+  // A node a route on `layer` may start or end on, and a link it may take:
+  // walkable() and steppable() on land, sailable() and sea_steppable() at
+  // sea. The searches are these with the layer fixed.
+  bool layer_node(std::int32_t node, NavLayer layer) const {
+    return layer == NavLayer::kSea ? sailable(node) : walkable(node);
+  }
+  bool layer_step(std::int32_t from, std::int32_t link, NavLayer layer) const {
+    return layer == NavLayer::kSea ? sea_steppable(from, link) : steppable(from, link);
+  }
+
   // Footprint nodes, set and cleared by the hut set. Cleared by allocate(),
   // which also bumps topology_generation() so the owner knows to mark again.
   bool blocked(std::int32_t node) const { return blocked_[idx(node)] != 0; }
@@ -140,6 +175,15 @@ class NavGrid {
   // As above, but skips water. Standing room is the height test; slope is
   // decided per step by passable(), not here.
   std::int32_t nearest_walkable_node(double x, double y, double z) const;
+  // As above, for a boat: the nearest sailable node.
+  std::int32_t nearest_sailable_node(double x, double y, double z) const;
+  // The nearest node a party can board from or land on (see dockside()).
+  std::int32_t nearest_dockside_node(double x, double y, double z) const;
+  // nearest_walkable_node or nearest_sailable_node, by layer.
+  std::int32_t nearest_layer_node(double x, double y, double z, NavLayer layer) const {
+    return layer == NavLayer::kSea ? nearest_sailable_node(x, y, z)
+                                   : nearest_walkable_node(x, y, z);
+  }
 
   // Nearest node to a direction, found by walking downhill on distance from
   // `hint` through the links. A follower moves a fraction of a cell per step, so
@@ -168,10 +212,24 @@ class NavGrid {
   // itself is not tested, so a follower that has been pushed onto bad ground
   // can still be routed off it.
   bool clear_line(const double from[3], std::int32_t from_node, const double to[3]) const;
+  // The same walk at sea: every sample's nearest node sailable and every
+  // corner carrying more than kRouteSupport of it wet. `kLand` is clear_line.
+  bool clear_line(const double from[3],
+                  std::int32_t from_node,
+                  const double to[3],
+                  NavLayer layer) const;
+  // Whether a boat may float at `dir`: the sea counterpart of footing(),
+  // `node` nearest it, read the same both-diagonals way.
+  bool afloat(const double dir[3], std::int32_t node, double support, SurfacePoint& out) const;
 
   // A* from `from` to `to`. On success `out` holds the node sequence to walk,
   // starting at the first node *after* `from` and ending at `to`.
   bool find_path(std::int32_t from, std::int32_t to, std::vector<std::int32_t>& out);
+  // The same search on `layer`. On kLand it is exactly the call above.
+  bool find_path(std::int32_t from,
+                 std::int32_t to,
+                 std::vector<std::int32_t>& out,
+                 NavLayer layer);
 
   // One search serving a whole group bound for the same node. Settles nodes
   // outwards from `to` until every node in `starts` that can reach it has been
@@ -196,6 +254,12 @@ class NavGrid {
                    const std::vector<std::int32_t>& nodes,
                    const NavPoint& goal,
                    std::vector<NavPoint>& out);
+  // The same on `layer`, its legs checked by that layer's clear_line.
+  void smooth_path(const NavPoint& start,
+                   const std::vector<std::int32_t>& nodes,
+                   const NavPoint& goal,
+                   std::vector<NavPoint>& out,
+                   NavLayer layer);
 
   // Shortest and longest link on the graph, in radians. Set by commit().
   double min_link_angle() const { return min_link_angle_; }
@@ -225,9 +289,15 @@ class NavGrid {
 
   void build_spatial_index();
   void clear_spatial_index();
-  // `walkable_only` skips water. Both queries share the index.
-  std::int32_t nearest_impl(double x, double y, double z, bool walkable_only) const;
-  std::int32_t nearest_linear(double nx, double ny, double nz, bool walkable_only) const;
+  // Which nodes a nearest-node query will answer with. Every query shares
+  // the one index.
+  enum class NodeFilter { kAny, kWalkable, kSailable, kDockside };
+  bool accepts(std::int32_t node, NodeFilter filter) const;
+  std::int32_t nearest_impl(double x, double y, double z, NodeFilter filter) const;
+  std::int32_t nearest_linear(double nx, double ny, double nz, NodeFilter filter) const;
+  // Whether a sea sample can be floated on to `support`, read from its
+  // nearest node only. afloat() tries both splits of the quad.
+  bool afloat_sampled(const SurfacePoint& point, double support) const;
   // Slot whose key matches, or the empty slot where it would be inserted.
   std::size_t spatial_probe(std::uint32_t key) const;
 

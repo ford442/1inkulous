@@ -40,6 +40,12 @@ export const CEILINGS = [
     alias: 'MAX_TREE_INSTANCES',
   },
   {
+    header: 'cpp/include/1inkulous/boats.hpp',
+    symbol: 'kMaxBoats',
+    name: 'MAX_BOATS',
+    alias: 'MAX_BOAT_INSTANCES',
+  },
+  {
     header: 'cpp/include/1inkulous/tribes.hpp',
     symbol: 'kMaxTribes',
     name: 'MAX_TRIBES',

@@ -75,6 +75,14 @@ export type TreeReadout = {
   readonly notice: string | null
 }
 
+/** The slice of the boats the HUD reports on. */
+export type BoatReadout = {
+  readonly count: number
+  /** The player's selected boat, or -1. */
+  readonly selected: number
+  readonly notice: string | null
+}
+
 /** The slice of the match the HUD reports on. */
 export type MatchReadout = {
   readonly playerTribe: number
@@ -185,6 +193,7 @@ export type Hud = {
   setHuts: (huts: HutReadout) => void
   setShaman: (shaman: ShamanReadout) => void
   setTrees: (trees: TreeReadout) => void
+  setBoats: (boats: BoatReadout) => void
   setMatch: (match: MatchReadout) => void
   setWorld: (world: WorldReadout) => void
   /** Screen-space selection box, or null when there isn't one. */
@@ -254,6 +263,23 @@ export function hutLine(huts: HutReadout): string {
 export function treeLine(trees: TreeReadout): string {
   const head = `${trees.count} tree${trees.count === 1 ? '' : 's'}`
   return trees.notice ? `${head} · ${trees.notice}` : `${head} · right-click one to chop it`
+}
+
+/**
+ * The boats line, or empty while there are none: a boat yard (O) launches
+ * them. Pure.
+ */
+export function boatLine(boats: BoatReadout): string {
+  if (boats.notice) {
+    return boats.notice
+  }
+  if (boats.count === 0) {
+    return ''
+  }
+  const head = `${boats.count} boat${boats.count === 1 ? '' : 's'}`
+  return boats.selected >= 0
+    ? `${head} · right-click the sea to sail, a coast to land`
+    : `${head} · click one to command it; right-click one to board the selected`
 }
 
 /** The shaman's line: mana, wood, and what she has to say. Pure. */
@@ -432,6 +458,7 @@ export function createHud(): Hud {
       <p class="hint" id="hud-shaman">—</p>
       <p class="hint" id="hud-spells">—</p>
       <p class="hint" id="hud-trees">—</p>
+      <p class="hint" id="hud-boats"></p>
       <div id="hud-opponents"></div>
       <p class="match-end" id="hud-match" role="status" hidden></p>
       <p class="hint">Right-drag to orbit · scroll to zoom · 1–4 cardinal views · 0 or middle-click resets</p>
@@ -466,6 +493,7 @@ export function createHud(): Hud {
   const shamanEl = root.querySelector<HTMLParagraphElement>('#hud-shaman')
   const spellsEl = root.querySelector<HTMLParagraphElement>('#hud-spells')
   const treesEl = root.querySelector<HTMLParagraphElement>('#hud-trees')
+  const boatsEl = root.querySelector<HTMLParagraphElement>('#hud-boats')
   const opponentsEl = root.querySelector<HTMLDivElement>('#hud-opponents')
   const worldEl = root.querySelector<HTMLParagraphElement>('#hud-world')
   const briefingEl = root.querySelector<HTMLParagraphElement>('#hud-briefing')
@@ -595,6 +623,11 @@ export function createHud(): Hud {
           'refused',
           shaman.preview !== null && shaman.preview.result !== SpellResult.ok,
         )
+      }
+    },
+    setBoats(boats: BoatReadout) {
+      if (boatsEl) {
+        boatsEl.textContent = boatLine(boats)
       }
     },
     setTrees(trees: TreeReadout) {

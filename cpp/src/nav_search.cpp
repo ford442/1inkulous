@@ -28,6 +28,11 @@ void NavGrid::next_stamp() {
   }
 }
 
+// Every search below is written once, with the layer a parameter, and the
+// land layer's predicates are exactly the ones the land-only search used:
+// walkable() for the ends and steppable() for each link. So adding the sea
+// changed no land route.
+
 bool NavGrid::search_toward(std::int32_t to, const std::vector<std::int32_t>& starts) {
   toward_ = -1;
   if (!committed_ || to < 0 || to >= node_count_ || !walkable(to)) {
@@ -125,6 +130,13 @@ double NavGrid::distance_toward(std::int32_t from) const {
 }
 
 bool NavGrid::find_path(std::int32_t from, std::int32_t to, std::vector<std::int32_t>& out) {
+  return find_path(from, to, out, NavLayer::kLand);
+}
+
+bool NavGrid::find_path(std::int32_t from,
+                        std::int32_t to,
+                        std::vector<std::int32_t>& out,
+                        NavLayer layer) {
   out.clear();
 
   if (!committed_ || from < 0 || to < 0 || from >= node_count_ || to >= node_count_) {
@@ -133,7 +145,7 @@ bool NavGrid::find_path(std::int32_t from, std::int32_t to, std::vector<std::int
   if (from == to) {
     return true;
   }
-  if (!walkable(from) || !walkable(to)) {
+  if (!layer_node(from, layer) || !layer_node(to, layer)) {
     return false;
   }
 
@@ -175,7 +187,7 @@ bool NavGrid::find_path(std::int32_t from, std::int32_t to, std::vector<std::int
       const std::int32_t next = neighbors_[idx(link)];
       // The run is the link's own, fixed at commit; only the climb is live.
       const double run = link_lengths_[static_cast<std::size_t>(link)];
-      if (!steppable(current, link)) {
+      if (!layer_step(current, link, layer)) {
         continue;
       }
       if (visit_stamp_[idx(next)] == stamp_ && closed_[idx(next)] == 1) {
@@ -216,6 +228,14 @@ void NavGrid::smooth_path(const NavPoint& start,
                           const std::vector<std::int32_t>& nodes,
                           const NavPoint& goal,
                           std::vector<NavPoint>& out) {
+  smooth_path(start, nodes, goal, out, NavLayer::kLand);
+}
+
+void NavGrid::smooth_path(const NavPoint& start,
+                          const std::vector<std::int32_t>& nodes,
+                          const NavPoint& goal,
+                          std::vector<NavPoint>& out,
+                          NavLayer layer) {
   out.clear();
 
   // Candidates in walking order. Each is reachable from the one before it
@@ -266,14 +286,14 @@ void NavGrid::smooth_path(const NavPoint& start,
   while (next <= last) {
     std::size_t reach = next;
     if (next < last) {
-      if (clear_line(anchor.dir, anchor.node, candidates[last].dir)) {
+      if (clear_line(anchor.dir, anchor.node, candidates[last].dir, layer)) {
         reach = last;
       } else {
         std::size_t seen = next;
         std::size_t blocked = last;
         while (blocked - seen > 1) {
           const std::size_t mid = seen + (blocked - seen) / 2;
-          if (clear_line(anchor.dir, anchor.node, candidates[mid].dir)) {
+          if (clear_line(anchor.dir, anchor.node, candidates[mid].dir, layer)) {
             seen = mid;
           } else {
             blocked = mid;

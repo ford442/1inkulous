@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "1inkulous/boats.hpp"
 #include "1inkulous/catalog.gen.hpp"
 #include "1inkulous/followers.hpp"
 #include "1inkulous/nav.hpp"
@@ -106,6 +107,29 @@ inline bool trains(HutKind kind) {
   return known_hut_kind(kind) && hut_rules(kind).trains != Role::kBrave;
 }
 
+// Takes a brave who builds a boat and launches it: a boat yard.
+inline bool launches(HutKind kind) { return known_hut_kind(kind) && hut_rules(kind).launches; }
+
+// Keeps one brave at work for a while and charges wood at the door for it:
+// a hut that trains, or a yard building a boat.
+inline bool works(HutKind kind) { return trains(kind) || launches(kind); }
+
+// Wood paid at the door by whoever goes in to work: a trainee's kit, or the
+// boat a yard builds.
+inline std::int32_t entry_wood(HutKind kind) {
+  return launches(kind) ? kBoatWoodCost : hut_rules(kind).trainee_wood;
+}
+// Seconds that work takes.
+inline double work_seconds(HutKind kind) {
+  return launches(kind) ? kBoatBuildSeconds : hut_rules(kind).train_seconds;
+}
+
+// A boat yard stands on the shore: sailable water within this of its pad's
+// edge, in world units. It is the Flatten radius, so a pad the shaman levels
+// at the water's edge — which pushes the beach out by about that much —
+// still counts as shore, and the yard launches into the water past it.
+constexpr double kYardShoreReach = kSpellRules[static_cast<std::int32_t>(Spell::kFlatten)].radius;
+
 // Occupant-seconds per birth. One occupant breeds once in this long; a full
 // hut three times as often.
 constexpr double kHutBreedSeconds = 30.0;
@@ -125,6 +149,8 @@ enum class HutSite : std::int32_t {
   kFull = 5,
   // The tribe building it cannot pay the wood.
   kNoWood = 6,
+  // A boat yard with no sailable water within kYardShoreReach of its pad.
+  kNoShore = 7,
 };
 
 class HutSet {
@@ -136,6 +162,8 @@ class HutSet {
     followers_ = followers;
     stores_ = stores;
   }
+  // Not owned. Without boats, a boat yard builds but never launches.
+  void set_boats(BoatSet* boats) { boats_ = boats; }
 
   // Whether `tribe` could build a hut of `kind` on the nav node nearest the
   // direction, and if not, why: the ground first, then the wood. A negative
@@ -229,6 +257,9 @@ class HutSet {
     double breeding = 0.0;
     // Towards the one a training hut, temple or fire hut is making: out at 1.
     double training = 0.0;
+    // A boat yard's launch reach: the angle from its centre within which the
+    // water it launches into must lie. Zero for every other kind.
+    double shore = 0.0;
     // A guard tower's garrison, while it has one, and the seconds before he
     // shoots again.
     Role garrison = Role::kBrave;
@@ -256,11 +287,14 @@ class HutSet {
   void admit_arrivals();
   void breed(double dt_seconds);
   void train(double dt_seconds);
+  // A yard's builder, once the boat is done: launches it and comes out.
+  void launch(Hut& hut);
   void guard(double dt_seconds);
 
   NavGrid* grid_ = nullptr;
   FollowerSet* followers_ = nullptr;
   Stockpile* stores_ = nullptr;
+  BoatSet* boats_ = nullptr;
   // Whether each tribe has had its free dwelling.
   std::array<bool, kMaxTribes> free_dwelling_used_{};
   std::vector<Hut> huts_;

@@ -2,7 +2,7 @@
 // change the catalog and run `npm run gen:catalog`. `npm run test:abi` fails when
 // this file is not what the catalog produces.
 //
-// What lives here is the data: which spells, roles and hut kinds there are, the
+// What lives here is the data: which spells, roles, hut kinds and vehicles there are, the
 // values they cross the ABI as, and their numbers. What a spell does lives in
 // Shamans::apply, a switch over Spell with no `default:`, so a row added here
 // without a `case` there does not compile (-Wswitch under -Werror).
@@ -120,8 +120,9 @@ enum class HutKind : std::int32_t {
   kTemple = 2,
   kFireHut = 3,
   kTower = 4,
+  kBoatYard = 5,
 };
-constexpr std::int32_t kHutKindCount = 5;
+constexpr std::int32_t kHutKindCount = 6;
 
 // One kind's numbers: what it holds, what it costs, what it makes.
 struct HutRules {
@@ -136,6 +137,9 @@ struct HutRules {
   double train_seconds;
   // Takes a fighter, not a brave, and shoots with him.
   bool garrison;
+  // Takes a brave who builds a vehicle and launches it beside the pad; the
+  // vehicle row says what that costs and how long it takes.
+  bool launches;
   // Radius of the pad, in world units on the unit planet: the ring of ground
   // under the walls that has to be dry and level, and the placeholder mesh.
   double footprint;
@@ -143,15 +147,46 @@ struct HutRules {
 
 constexpr HutRules kHutRules[kHutKindCount] = {
     // Hut. Houses up to three and breeds.
-    {3, 10, Role::kBrave, 0, 0.0, false, 0.05},
+    {3, 10, Role::kBrave, 0, 0.0, false, false, 0.05},
     // Training hut. Turns one brave and some wood into a warrior.
-    {1, 15, Role::kWarrior, 5, 8.0, false, 0.05},
+    {1, 15, Role::kWarrior, 5, 8.0, false, false, 0.05},
     // Temple. Dearer, and slower to make a preacher.
-    {1, 20, Role::kPreacher, 8, 10.0, false, 0.05},
+    {1, 20, Role::kPreacher, 8, 10.0, false, false, 0.05},
     // Fire hut. Turns one brave and some wood into a firewarrior.
-    {1, 20, Role::kFirewarrior, 10, 10.0, false, 0.05},
+    {1, 20, Role::kFirewarrior, 10, 10.0, false, false, 0.05},
     // Guard tower. Holds one warrior or firewarrior, who shoots from it.
-    {1, 15, Role::kBrave, 0, 0.0, true, 0.05},
+    {1, 15, Role::kBrave, 0, 0.0, true, false, 0.05},
+    // Boat yard. Stands on a shore pad. A brave sent in builds a boat for the wood the boat row
+    // asks and launches it into the water beside the yard, then walks back out.
+    {1, 15, Role::kBrave, 0, 0.0, false, true, 0.05},
+};
+
+// --- Vehicles ---------------------------------------------------------------
+
+// What carries followers where they cannot walk. Values cross the ABI as ints.
+enum class Vehicle : std::int32_t {
+  kBoat = 0,
+};
+constexpr std::int32_t kVehicleCount = 1;
+
+// One vehicle's numbers.
+struct VehicleRules {
+  // Passengers aboard at once.
+  std::int32_t capacity;
+  // Multiplies the follower set's walking speed.
+  double speed;
+  // Health it is launched with; at none it sinks with everyone aboard.
+  double health;
+  // Wood one costs, paid as the builder goes into the yard, and the seconds
+  // the build takes.
+  std::int32_t wood;
+  double build_seconds;
+};
+
+constexpr VehicleRules kVehicleRules[kVehicleCount] = {
+    // Boat. Carries a muster across water no bridge spans. Half again a brave's pace afloat;
+    // two lightning strikes sink it, and everyone aboard with it.
+    {6, 1.5, 40.0, 12, 10.0},
 };
 
 }  // namespace inkulous

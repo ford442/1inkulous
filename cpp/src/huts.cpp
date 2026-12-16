@@ -186,6 +186,20 @@ HutSite HutSet::check_site(double x, double y, double z, HutKind kind, std::int3
   if (site != HutSite::kOk) {
     return site;
   }
+  // A yard needs the sea beside it: the nearest sailable node, within reach
+  // of the pad's edge.
+  if (launches(kind)) {
+    const std::int32_t water = grid_->nearest_sailable_node(centre[0], centre[1], centre[2]);
+    if (water < 0) {
+      return HutSite::kNoShore;
+    }
+    const float* w = grid_->direction(water);
+    double at[3] = {w[0], w[1], w[2]};
+    normalize3(at);
+    if (angle_between(centre, at) > extent + kYardShoreReach / grid_->planet_radius()) {
+      return HutSite::kNoShore;
+    }
+  }
   if (count() >= kMaxHuts) {
     return HutSite::kFull;
   }
@@ -249,6 +263,9 @@ std::int32_t HutSet::place(double x,
   }
   hut.door = extent + kFollowerSpacing / radius;
   hut.reach = ring + kFollowerSpacing * 1.5 / radius;
+  if (launches(kind)) {
+    hut.shore = extent + kYardShoreReach / radius;
+  }
 
   huts_.push_back(std::move(hut));
   if (followers_ != nullptr && followers_->events() != nullptr) {
@@ -397,8 +414,7 @@ std::int32_t HutSet::order_enter(const std::vector<std::int32_t>& ids, std::int3
   }
   // Paid on the way in, not now; but nobody walks over to find the tribe
   // cannot pay.
-  if (trains(hut.kind) && stores_ != nullptr &&
-      stores_->wood(hut.tribe) < hut_rules(hut.kind).trainee_wood) {
+  if (works(hut.kind) && stores_ != nullptr && stores_->wood(hut.tribe) < entry_wood(hut.kind)) {
     return 0;
   }
 
@@ -454,12 +470,12 @@ void HutSet::admit_arrivals() {
       const bool room = hut.occupants < capacity(hut.kind) && (hut.tribe < 0 || hut.tribe == tribe);
       // A trainee pays for its kit at the door; a tribe that spent the wood
       // while it walked leaves it outside.
-      const bool paid = room && (!trains(hut.kind) || stores_ == nullptr ||
-                                 stores_->spend_wood(tribe, hut_rules(hut.kind).trainee_wood));
+      const bool paid = room && (!works(hut.kind) || stores_ == nullptr ||
+                                 stores_->spend_wood(tribe, entry_wood(hut.kind)));
       if (paid) {
         hut.tribe = tribe;
         hut.occupants += 1;
-        if (trains(hut.kind)) {
+        if (works(hut.kind)) {
           hut.training = 0.0;
         }
         if (hut_rules(hut.kind).garrison) {
@@ -519,17 +535,40 @@ void HutSet::breed(double dt_seconds) {
   }
 }
 
+void HutSet::launch(Hut& hut) {
+  const std::int32_t boat = boats_ != nullptr ? boats_->launch(hut.dir, hut.shore, hut.tribe) : -1;
+  if (boat < 0) {
+    // No room on the water, or the water has gone: the boat waits, built,
+    // until there is.
+    hut.training = 1.0;
+    return;
+  }
+  double step_out[3];
+  door_point(hut, step_out);
+  // The builder walks back out. With the follower set full he stays in, and
+  // the boat is launched all the same.
+  if (followers_->spawn_at(step_out, hut.tribe) >= 0) {
+    hut.occupants -= 1;
+  }
+  hut.training = 0.0;
+}
+
 void HutSet::train(double dt_seconds) {
   bool changed = false;
 
   for (Hut& hut : huts_) {
-    if (!trains(hut.kind) || hut.occupants <= 0 || hut.tribe < 0) {
+    if (!works(hut.kind) || hut.occupants <= 0 || hut.tribe < 0) {
       hut.training = 0.0;
       continue;
     }
     const HutRules& rules = hut_rules(hut.kind);
-    hut.training += dt_seconds / rules.train_seconds;
+    hut.training += dt_seconds / work_seconds(hut.kind);
     if (hut.training < 1.0) {
+      continue;
+    }
+    if (launches(hut.kind)) {
+      launch(hut);
+      changed = true;
       continue;
     }
     double step_out[3];
@@ -635,11 +674,12 @@ std::int32_t HutSet::eject(std::int32_t id) {
     }
     hut.occupants -= 1;
     out += 1;
-    if (trains(hut.kind)) {
-      // Training is abandoned and the kit goes back on the pile.
+    if (works(hut.kind)) {
+      // Training, or the boat, is abandoned and the wood goes back on the
+      // pile.
       hut.training = 0.0;
       if (stores_ != nullptr) {
-        stores_->add_wood(hut.tribe, hut_rules(hut.kind).trainee_wood);
+        stores_->add_wood(hut.tribe, entry_wood(hut.kind));
       }
     }
   }

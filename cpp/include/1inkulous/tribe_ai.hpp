@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "1inkulous/boats.hpp"
 #include "1inkulous/followers.hpp"
 #include "1inkulous/huts.hpp"
 #include "1inkulous/nav.hpp"
@@ -40,9 +41,17 @@
 //      the idle fighters at home at the nearest, attack-moving
 //   9. preachers are idle: send them at the nearest enemy brave or warrior,
 //      with an escort of idle fighters, all attack-moving
-//  10. warriors and firewarriors are idle: send them at the enemy shaman —
+//  10. the enemy is across water no bridge spans (a personality that
+//      `ferry`s): build a boat yard on the coast, send a brave in to launch
+//      a boat, put a muster of idle fighters aboard, sail them to the coast
+//      nearest the enemy shaman and land them; bring the empty boat home
+//  11. warriors and firewarriors are idle: send them at the enemy shaman —
 //      those at home once there are `muster` of them, those already out at
 //      once — attack-moving, so they take on whoever they meet on the way
+//
+// A crossing is wanted only when no strait is within Land Bridge's range of
+// the tribe's land (or the tribe does not bridge) and the sea joins the two
+// coasts. On a world a bridge can span, a ferrying tribe plays as it did.
 //
 // How it weighs all that is a personality (AiPersonality): how often it
 // thinks, how many huts it wants, how far it looks, how big a crowd a spell
@@ -105,6 +114,9 @@ struct AiPersonality {
   std::int32_t escort = 2;
   // Whether the idle fighters at home go after enemies inside the village.
   bool defend = false;
+  // Whether it builds a boat yard and ferries its fighters across water no
+  // bridge spans.
+  bool ferry = true;
 };
 
 // The personality as the AI uses it: each field clamped to a sensible range.
@@ -136,6 +148,12 @@ enum class AiAction : std::int32_t {
   kDefend = 10,
   // Preachers (and their escort) were sent to convert.
   kPreach = 11,
+  // A brave was sent into the boat yard to build and launch a boat.
+  kLaunch = 12,
+  // Fighters were sent aboard a boat.
+  kBoard = 13,
+  // A boat was sent across with its party, or home empty.
+  kSail = 14,
 };
 
 class TribeAi {
@@ -154,6 +172,8 @@ class TribeAi {
     shamans_ = shamans;
     stores_ = stores;
   }
+  // Not owned. Without boats, no tribe ferries.
+  void set_boats(BoatSet* boats) { boats_ = boats; }
 
   // Hands `tribe` to the AI. Home — where it builds and forages round — is
   // the tribe's first hut, or where its shaman stands if it has none. False,
@@ -217,6 +237,17 @@ class TribeAi {
   bool try_defend(std::int32_t tribe, const Mind& mind);
   bool try_preach(std::int32_t tribe, const Mind& mind);
   bool try_attack(std::int32_t tribe, const Mind& mind);
+
+  // Whether `tribe` wants a boat to reach the enemy, worked out afresh each
+  // think into crossing_: no way on foot from home, no strait a bridge
+  // spans (for a tribe that bridges), and a way by sea between the coasts.
+  void plan_crossing(std::int32_t tribe, const Mind& mind);
+  // The boat yard try_launch would send a brave into now, or -1.
+  std::int32_t boatwright(std::int32_t tribe) const;
+  bool try_launch(std::int32_t tribe);
+  AiAction try_ferry(std::int32_t tribe, const Mind& mind);
+  // Boats of `tribe` afloat, not beached.
+  std::int32_t fleet(std::int32_t tribe) const;
   // Followers of `tribe` with `role` now, and on their way out of a hut that
   // trains them.
   std::int32_t strength(std::int32_t tribe, Role role) const;
@@ -252,8 +283,30 @@ class TribeAi {
   TreeSet* trees_ = nullptr;
   Shamans* shamans_ = nullptr;
   Stockpile* stores_ = nullptr;
+  BoatSet* boats_ = nullptr;
   std::array<Mind, kMaxTribes> minds_{};
   std::array<AiPersonality, kMaxTribes> personalities_{};
+
+  // What plan_crossing found this think. Scratch: rebuilt at the top of
+  // every think that reads it, so never carried from one think to the next.
+  struct Crossing {
+    bool wanted = false;
+    // The enemy-side dockside node to land on: the one nearest the enemy
+    // shaman that the sea from home reaches.
+    std::int32_t landing = -1;
+    // The home-side dockside node nearest home, where an empty boat returns.
+    std::int32_t home_dock = -1;
+  };
+  Crossing crossing_;
+  // The tribe's own landmass, from home, as plan_crossing found it.
+  std::vector<std::uint32_t> home_stamp_;
+  std::uint32_t home_generation_ = 0;
+  bool at_home(std::int32_t node) const {
+    return node >= 0 && home_stamp_[static_cast<std::size_t>(node)] == home_generation_;
+  }
+  // The sea reached from home's coast.
+  std::vector<std::uint32_t> sea_stamp_;
+  std::uint32_t sea_generation_ = 0;
 
   // Scratch kept allocated between thinks.
   std::vector<std::uint32_t> reach_stamp_;

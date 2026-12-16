@@ -38,5 +38,13 @@ export function soundForEvent(event: GameEvent): SoundRequest | null {
       return event.tower
         ? { sound: 'bolt', at: event.origin, options: { pitch: 0.75 } }
         : { sound: 'bolt', at: event.origin }
+    case 'boat':
+      // A horn as one sets out; water for the rest — a launch, a party
+      // landed, and, lower and louder, one going down.
+      return event.what === 'sailed'
+        ? { sound: 'horn', at: event.position }
+        : event.what === 'sunk'
+          ? { sound: 'splash', at: event.position, options: { pitch: 0.7, gain: 1.5 } }
+          : { sound: 'splash', at: event.position }
   }
 }

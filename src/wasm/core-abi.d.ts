@@ -263,6 +263,13 @@ export type CoreExports = {
   /** The tree a follower has been sent to chop, or -1 (also for a bad id). */
   _core_follower_tree: (id: number) => number
   /**
+   * The boat a follower is walking to board or has just stepped off, or -1
+   * (also for a bad id); and which: 0 neither, 1 embarking, 2 disembarking.
+   * Mirrors inkulous::Passage.
+   */
+  _core_follower_boat: (id: number) => number
+  _core_follower_passage: (id: number) => number
+  /**
    * A follower's role: 0 brave, 1 warrior, 2 preacher, 3 firewarrior; -1 for a
    * bad id. Mirrors inkulous::Role, and rides in the instance flags from bit 3
    * up.
@@ -310,7 +317,8 @@ export type CoreExports = {
    * Whether `tribe` could build a hut of `kind` on the node nearest the
    * direction: 0 yes, otherwise the reason — 1 no grid (or an unknown kind),
    * 2 water, 3 uneven, 4 the footprint overlaps or touches another hut's, 5
-   * the hut ceiling is reached, 6 the tribe is short of the wood. A negative
+   * the hut ceiling is reached, 6 the tribe is short of the wood, 7 a boat
+   * yard with no sailable water within reach of its pad. A negative
    * tribe asks about the ground alone. Mirrors inkulous::HutSite.
    */
   _core_hut_site: (x: number, y: number, z: number, kind: number, tribe: number) => number
@@ -398,6 +406,71 @@ export type CoreExports = {
   _core_hut_trainee_cost: (kind: number) => number
   _core_hut_train_seconds: (kind: number) => number
   _core_tower_reach: () => number
+  /**
+   * Puts a boat of `tribe` on the sailable node nearest the direction. Returns
+   * its id, or -1 with no grid, no sea nearby, a bad tribe or no room. For
+   * tests, scenarios and the editor; a boat yard is the way in play.
+   */
+  _core_boat_spawn: (x: number, y: number, z: number, tribe: number) => number
+  _core_boat_count: () => number
+  _core_boats_clear: () => void
+  /**
+   * Packed render instances: core_boat_instance_floats() floats each, in id
+   * order — position(3) at sea level, heading(3), tribe, state, then the
+   * position(3) and heading(3) it had as the last step began, passengers
+   * aboard and health as 0..1 of a new boat's. Draw it between the two poses by
+   * core_step_alpha(), as followers. Re-read the pointer per frame.
+   */
+  _core_boat_instances: () => Ptr
+  _core_boat_instance_floats: () => number
+  /**
+   * -1 for a bad id. State: 0 moored, 1 sailing, 2 sailing to land a party, 3
+   * beached (mirrors inkulous::BoatState).
+   */
+  _core_boat_tribe: (id: number) => number
+  _core_boat_state: (id: number) => number
+  _core_boat_passengers: (id: number) => number
+  /** Followers walking to board boat `id`. */
+  _core_boat_incoming: (id: number) => number
+  /**
+   * The dockside nav node boat `id` lies alongside, or -1 when it lies out at
+   * sea, is under way or beached: only then can anyone board.
+   */
+  _core_boat_dock: (id: number) => number
+  /**
+   * Health left, 0 for a bad id; and a setter for tests, clamped. At 0 it
+   * sinks on the next step with everyone aboard.
+   */
+  _core_boat_health: (id: number) => number
+  _core_boat_set_health: (id: number, health: number) => void
+  /**
+   * Sends the selected followers of boat `id`'s tribe, the shaman aside, to
+   * board it, as many as it has room for. Returns how many went.
+   */
+  _core_boat_order_board: (id: number) => number
+  /**
+   * Sends boat `id` to the point under the direction: across the sea, or, when
+   * the point is on land, to the water off the coast nearest it, to put its
+   * passengers ashore there and walk them on to the point. Returns 1, or 0
+   * when there is no way by sea or the boat cannot go.
+   */
+  _core_boat_order_sail: (id: number, x: number, y: number, z: number) => number
+  /**
+   * Copies the waypoints boat `id` has still to reach into the route buffer
+   * (see core_route_points) and returns how many; -1 for a bad id.
+   */
+  _core_boat_route: (id: number) => number
+  /**
+   * Fixed rules: people a boat carries, its health new, the wood and seconds
+   * one takes a yard, its speed in world units per second, and how close a
+   * dock must lie for boarding and landing, in world units.
+   */
+  _core_boat_capacity: () => number
+  _core_boat_max_health: () => number
+  _core_boat_cost: () => number
+  _core_boat_build_seconds: () => number
+  _core_boat_speed: () => number
+  _core_boat_dock_reach: () => number
   /**
    * Wood `tribe` holds, 0 for a bad tribe; and a setter for tests and
    * scenario setup, clamped at 0.
@@ -577,8 +650,9 @@ export type CoreExports = {
    * shaman to the shore to bridge from, 3 built a hut, 4 flattened a pad, 5
    * sent braves to chop, 6 sent a brave to train, 7 sent warriors to attack, 8
    * sent braves home to breed, 9 manned a guard tower, 10 turned out to
-   * defend the village, 11 sent preachers to convert (mirrors
-   * inkulous::AiAction) — how many thinks did something, and how many there
+   * defend the village, 11 sent preachers to convert, 12 sent a brave into a
+   * boat yard to launch a boat, 13 sent fighters aboard a boat, 14 set a boat
+   * sailing (mirrors inkulous::AiAction) — how many thinks did something, and how many there
    * have been.
    */
   _core_ai_last_action: (tribe: number) => number
@@ -592,8 +666,9 @@ export type CoreExports = {
    * never), idle warriors it gathers at home before marching, braves it keeps
    * housed to breed, whether it bridges (0 or 1), the preachers and
    * firewarriors it keeps and the guard towers it builds (0 none), the escort
-   * of fighters each band of preachers takes, and whether it defends the
-   * village (0 or 1). Each is clamped. Kept across core_ai_enable;
+   * of fighters each band of preachers takes, whether it defends the
+   * village (0 or 1), and whether it ferries a party across a sea no bridge
+   * spans by boat (0 or 1). Each is clamped. Kept across core_ai_enable;
    * core_world_clear puts the defaults back. Returns 1, or 0 for a bad tribe.
    */
   _core_ai_configure: (
@@ -611,10 +686,11 @@ export type CoreExports = {
     towers: number,
     escort: number,
     defend: number,
+    ferry: number,
   ) => number
   /**
    * One weight as the AI holds it, in the order core_ai_configure takes them
-   * (0 think_seconds .. 7 bridges .. 12 defend); 0 for a bad tribe or field.
+   * (0 think_seconds .. 7 bridges .. 12 defend, 13 ferry); 0 for a bad tribe or field.
    */
   _core_ai_personality: (tribe: number, field: number) => number
 }

@@ -2,6 +2,7 @@
 // cpp/include/1inkulous/followers.hpp
 // cpp/include/1inkulous/huts.hpp
 // cpp/include/1inkulous/trees.hpp
+// cpp/include/1inkulous/boats.hpp
 // cpp/include/1inkulous/tribes.hpp
 // cpp/include/1inkulous/events.hpp
 // Change the constexpr and run `npm run gen:abi`; `npm run test:abi` fails
@@ -21,6 +22,11 @@ export const MAX_HUT_INSTANCES = MAX_HUTS
 export const MAX_TREES = 512
 /** The same ceiling as MAX_TREES: the renderer sizes its instance buffer from it. */
 export const MAX_TREE_INSTANCES = MAX_TREES
+
+/** kMaxBoats in cpp/include/1inkulous/boats.hpp. */
+export const MAX_BOATS = 32
+/** The same ceiling as MAX_BOATS: the renderer sizes its instance buffer from it. */
+export const MAX_BOAT_INSTANCES = MAX_BOATS
 
 /** kMaxTribes in cpp/include/1inkulous/tribes.hpp. */
 export const MAX_TRIBES = 4

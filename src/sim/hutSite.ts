@@ -11,6 +11,8 @@ export const HutSite = {
   occupied: 4,
   full: 5,
   noWood: 6,
+  /** A boat yard with no sailable water within reach of its pad. */
+  noShore: 7,
 } as const
 export type HutSite = (typeof HutSite)[keyof typeof HutSite]
 

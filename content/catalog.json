@@ -121,6 +121,7 @@
       "traineeWood": 0,
       "trainSeconds": 0,
       "garrison": false,
+      "launches": false,
       "footprint": 0.05,
       "note": "Houses up to three and breeds."
     },
@@ -133,6 +134,7 @@
       "traineeWood": 5,
       "trainSeconds": 8,
       "garrison": false,
+      "launches": false,
       "footprint": 0.05,
       "note": "Turns one brave and some wood into a warrior."
     },
@@ -145,6 +147,7 @@
       "traineeWood": 8,
       "trainSeconds": 10,
       "garrison": false,
+      "launches": false,
       "footprint": 0.05,
       "note": "Dearer, and slower to make a preacher."
     },
@@ -157,6 +160,7 @@
       "traineeWood": 10,
       "trainSeconds": 10,
       "garrison": false,
+      "launches": false,
       "footprint": 0.05,
       "note": "Turns one brave and some wood into a firewarrior."
     },
@@ -169,9 +173,36 @@
       "traineeWood": 0,
       "trainSeconds": 0,
       "garrison": true,
+      "launches": false,
       "footprint": 0.05,
       "note": "Holds one warrior or firewarrior, who shoots from it."
+    },
+    {
+      "id": "boatYard",
+      "text": "boat yard",
+      "capacity": 1,
+      "wood": 15,
+      "trains": "brave",
+      "traineeWood": 0,
+      "trainSeconds": 0,
+      "garrison": false,
+      "launches": true,
+      "footprint": 0.05,
+      "note": "Stands on a shore pad. A brave sent in builds a boat for the wood the boat row asks and launches it into the water beside the yard, then walks back out."
     }
   ],
-  "personalities": ["steady", "gentle", "builder", "raider", "warlord"]
+  "vehicles": [
+    {
+      "id": "boat",
+      "name": "boat",
+      "plural": "boats",
+      "capacity": 6,
+      "speed": 1.5,
+      "health": 40,
+      "wood": 12,
+      "buildSeconds": 10,
+      "note": "Carries a muster across water no bridge spans. Half again a brave's pace afloat; two lightning strikes sink it, and everyone aboard with it."
+    }
+  ],
+  "personalities": ["steady", "gentle", "builder", "raider", "warlord", "admiral"]
 }

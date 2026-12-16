@@ -339,6 +339,7 @@ async function main() {
       hud.setHuts(game.huts)
       hud.setShaman(game.shaman)
       hud.setTrees(game.trees)
+      hud.setBoats(game.boats)
       hud.setSelectionBand(game.followers.selectionBand)
       hud.setMatch(game.match)
       hud.setWorld({

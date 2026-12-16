@@ -477,4 +477,117 @@ async function islandMatch() {
   check('match: and it garrisons and defends at home', actions.has(AiAction.garrison) && actions.has(AiAction.defend))
 }
 
+// --- boats: The Wide Water, an ocean no bridge spans --------------------------
+
+{
+  // How far the nearest dry ground of two villages' landmasses lies apart,
+  // over the nav graph the core holds: wider than a Land Bridge reaches, or
+  // the world teaches bridges, not boats.
+  const sim = await createSimulation()
+  const world = buildWorld(sim, shippedWorld('wide-water'), { allAi: true })
+  const m = sim.module
+  const n = m._core_nav_node_count()
+  const heights = sim.navHeights()
+  const dirs = new Float32Array(m.HEAPF32.buffer, m._core_nav_directions(), n * 3).slice()
+  const offsets = new Int32Array(m.HEAP32.buffer, m._core_nav_neighbor_offsets(), n + 1).slice()
+  const links = new Int32Array(m.HEAP32.buffer, m._core_nav_neighbors(), offsets[n]!).slice()
+  const node = (v: Vec3) => {
+    let best = 0
+    for (let i = 1; i < n; i += 1) {
+      if (dirs[i * 3]! * v[0] + dirs[i * 3 + 1]! * v[1] + dirs[i * 3 + 2]! * v[2] >
+          dirs[best * 3]! * v[0] + dirs[best * 3 + 1]! * v[1] + dirs[best * 3 + 2]! * v[2]) best = i
+    }
+    return best
+  }
+  const land = (start: number) => {
+    const seen = new Set([start])
+    const queue = [start]
+    for (let head = 0; head < queue.length; head += 1) {
+      const at = queue[head]!
+      for (let link = offsets[at]!; link < offsets[at + 1]!; link += 1) {
+        const next = links[link]!
+        if (!seen.has(next) && heights[next]! > 1e-6) {
+          seen.add(next)
+          queue.push(next)
+        }
+      }
+    }
+    return queue
+  }
+  const homes = world.tribes.map((tribe) => tribe.home!)
+  const ours = land(node(homes[0]!))
+  const theirs = new Set(land(node(homes[1]!)))
+  let gap = Math.PI
+  for (let other = 0; other < n; other += 1) {
+    if (heights[other]! <= 1e-6 || ours.includes(other)) continue
+    for (const mine of ours) {
+      const cosine = dirs[mine * 3]! * dirs[other * 3]! + dirs[mine * 3 + 1]! * dirs[other * 3 + 1]! +
+        dirs[mine * 3 + 2]! * dirs[other * 3 + 2]!
+      gap = Math.min(gap, Math.acos(Math.max(-1, Math.min(1, cosine))))
+    }
+  }
+  const bridge = sim.spellRules[Spell.landBridge]!.range / RADIUS
+  check('wide-water: the two villages stand on landmasses of their own',
+    !theirs.has(ours[0]!) && ours.length > 100 && theirs.size > 100, `${ours.length} and ${theirs.size} nodes`)
+  check('wide-water: and no other land lies within a Land Bridge of the player\'s',
+    gap > bridge * 1.5, `${gap.toFixed(3)} rad of water against a bridge's ${bridge.toFixed(3)}`)
+}
+
+/**
+ * The Wide Water with both tribes on the AI, as `a` and `b` (ferry off where
+ * the name ends in "-"), for up to `minutes`: who won (-1 nobody) and what
+ * the boats did.
+ */
+async function wideWater(a: string, b: string, minutes = 20) {
+  const weights = (name: string) => name.endsWith('-')
+    ? { ...PERSONALITIES[name.slice(0, -1) as keyof typeof PERSONALITIES], ferry: false }
+    : PERSONALITIES[name as keyof typeof PERSONALITIES]
+  const sim = await createSimulation()
+  const world = buildWorld(sim, shippedWorld('wide-water'), { allAi: true })
+  for (const tribe of world.tribes) {
+    sim.enableAi(tribe.tribe)
+    sim.configureAi(tribe.tribe, weights(tribe.tribe === 0 ? a : b))
+  }
+  const gone = (tribe: number) => sim.shamanFallen(tribe) && sim.shamanReturnSteps(tribe) < 0
+  const boats = { launched: [0, 0], sailed: [0, 0], landed: [0, 0] }
+  const actions = [new Set<AiAction>(), new Set<AiAction>()]
+  for (let step = 0; step < 20 * 60 * minutes && !gone(0) && !gone(1); step += 1) {
+    sim.runSteps(1)
+    for (const event of sim.stepEvents) {
+      if (event.type === 'boatLaunched') boats.launched[event.tribe]! += 1
+      else if (event.type === 'boatSailed') boats.sailed[event.tribe]! += 1
+      else if (event.type === 'boatLanded') boats.landed[event.tribe]! += 1
+    }
+    for (const tribe of [0, 1]) actions[tribe]!.add(sim.aiLastAction(tribe))
+  }
+  const winner = gone(1) ? 0 : gone(0) ? 1 : -1
+  const yards = [0, 1].map((tribe) =>
+    Array.from({ length: sim.hutCount }, (_, id) => id).filter((id) =>
+      sim.hutTribe(id) === tribe && sim.hutKind(id) === HutKind.boatYard).length)
+  const at = `${(sim.stepCount / 20).toFixed(0)}s`
+  return { winner, boats, actions, yards, at, text: `${a} vs ${b}: ${winner < 0 ? 'nobody' : `tribe ${winner}`} by ${at}, boats ${JSON.stringify(boats)}` }
+}
+
+{
+  // A ferrying AI against one that never ferries, each way round: the one
+  // that builds a yard and sails across wins.
+  for (const [a, b, ferrier] of [['admiral', 'gentle', 0], ['gentle', 'admiral', 1], ['steady', 'steady-', 0]] as const) {
+    const played = await wideWater(a, b)
+    const other = 1 - ferrier
+    check(`wide-water: ${a} ferries over and beats ${b}`, played.winner === ferrier &&
+      played.yards[ferrier]! > 0 && played.boats.launched[ferrier]! > 0 && played.boats.landed[ferrier]! > 0 &&
+      played.actions[ferrier]!.has(AiAction.board) && played.actions[ferrier]!.has(AiAction.sail), played.text)
+    check(`wide-water: while ${b} builds no yard and launches nothing`,
+      played.yards[other] === 0 && played.boats.launched[other] === 0, played.text)
+  }
+  // Both ferrying: somebody lands and somebody wins.
+  const both = await wideWater('steady', 'steady')
+  check('wide-water: two ferrying AIs, and one of them wins by boat', both.winner >= 0 &&
+    both.boats.landed[both.winner]! > 0, both.text)
+  // Neither: the sea holds, and nobody wins in twenty minutes.
+  const neither = await wideWater('steady-', 'steady-')
+  check('wide-water: with boats off on both sides, the sea holds and nobody wins', neither.winner === -1 &&
+    neither.boats.launched[0] === 0 && neither.boats.launched[1] === 0, neither.text)
+}
+
 finish('AI')

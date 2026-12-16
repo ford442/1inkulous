@@ -6,6 +6,7 @@
       { "id": "ember-shoal", "teaches": "Wood, huts and warriors" },
       { "id": "temple-reach", "teaches": "Preachers: win the enemy over instead of cutting them down" },
       { "id": "the-narrows", "teaches": "Land Bridge: carry the fight over water" },
+      { "id": "wide-water", "teaches": "Boats: build a yard and ferry warriors over a sea no bridge spans" },
       { "id": "saltmarsh", "teaches": "Spells that unlock as your tribe grows" },
       { "id": "three-fires", "teaches": "Three tribes, every spell" }
     ]

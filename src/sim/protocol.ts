@@ -1,4 +1,5 @@
 import {
+  MAX_BOATS,
   MAX_FOLLOWERS,
   MAX_HUTS,
   MAX_STEP_EVENTS,
@@ -51,6 +52,10 @@ export const COMMAND_OPS = [
   'spawnTrees',
   'orderChop',
   'plantTree',
+  'spawnBoat',
+  'setBoatHealth',
+  'orderBoardBoat',
+  'orderSailBoat',
   'spawnShaman',
   'setReincarnationSteps',
   'setMana',
@@ -137,6 +142,7 @@ export type FromHost =
 // --- snapshot layout --------------------------------------------------------
 
 export {
+  MAX_BOATS,
   MAX_FOLLOWERS,
   MAX_HUTS,
   MAX_STEP_EVENTS,
@@ -149,6 +155,7 @@ export const EVENT_FLOATS = STEP_EVENT_FLOATS
 /** In the core's EventType order, from 1. */
 export const EVENT_TYPES: readonly SimEventType[] = [
   'death', 'birth', 'treeFelled', 'spellLanded', 'hutPlaced', 'warriorTrained', 'converted', 'bolt',
+  'boatLaunched', 'boatSailed', 'boatLanded', 'boatSunk',
 ]
 
 /** Decode the packed core ABI or a snapshot copy, without retaining its backing memory. */
@@ -214,7 +221,8 @@ export const H = {
   checkpointStep: 19,
   checkpointHash: 20,
   eventCount: 21,
-  tribes: 22,
+  boatCount: 22,
+  tribes: 23,
 } as const
 
 /** Per-tribe fields, offsets inside one tribe's block. */
@@ -254,11 +262,13 @@ export type SnapshotLayout = {
   readonly followerFloats: number
   readonly hutFloats: number
   readonly treeFloats: number
+  readonly boatFloats: number
   readonly headerCount: number
   /** Float32 element offsets into the slot. */
   readonly followers: number
   readonly huts: number
   readonly trees: number
+  readonly boats: number
   readonly heights: number
   readonly hutMeta: number
   readonly events: number
@@ -270,6 +280,7 @@ export function snapshotLayout(
   followerFloats: number,
   hutFloats: number,
   treeFloats: number,
+  boatFloats: number,
 ): SnapshotLayout {
   const headerCount = H.tribes + MAX_TRIBES * T.size
   let at = (headerCount * 8) / 4
@@ -281,6 +292,7 @@ export function snapshotLayout(
   const followers = take(MAX_FOLLOWERS * followerFloats)
   const huts = take(MAX_HUTS * hutFloats)
   const trees = take(MAX_TREES * treeFloats)
+  const boats = take(MAX_BOATS * boatFloats)
   const heights = take(nodeCount)
   const hutMeta = take(MAX_HUTS * HUT_META.size)
   const events = take(MAX_STEP_EVENTS * EVENT_FLOATS)
@@ -289,10 +301,12 @@ export function snapshotLayout(
     followerFloats,
     hutFloats,
     treeFloats,
+    boatFloats,
     headerCount,
     followers,
     huts,
     trees,
+    boats,
     heights,
     hutMeta,
     events,
@@ -384,6 +398,7 @@ export type DigestSource = Pick<
   | 'followerInstances'
   | 'hutInstances'
   | 'treeInstances'
+  | 'boatInstances'
   | 'navHeights'
   | 'stepCount'
   | 'selectedFollowerCount'
@@ -395,7 +410,7 @@ export type DigestSource = Pick<
 
 /**
  * A hash of everything a replay has to reproduce: who stands where, the huts,
- * the trees, the ground and every tribe's stock. Equal on both sides of the
+ * the trees, the boats, the ground and every tribe's stock. Equal on both sides of the
  * channel, or the worker did not rebuild the same world.
  */
 export function stateDigest(simulation: DigestSource): number {
@@ -412,6 +427,8 @@ export function stateDigest(simulation: DigestSource): number {
   mixFloats(simulation.followerInstances())
   mixFloats(simulation.hutInstances())
   mixFloats(simulation.treeInstances())
+  // Nothing while no boat floats, so a world without one digests as before.
+  mixFloats(simulation.boatInstances())
   mixFloats(simulation.navHeights())
   mix(simulation.stepCount)
   mix(simulation.selectedFollowerCount)

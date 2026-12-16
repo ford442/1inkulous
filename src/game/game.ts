@@ -3,7 +3,7 @@ import type { SimEvent, Simulation } from '../sim/simulation'
 import { createBoats, type Boats } from './boats'
 import { createCamera, type Camera } from './camera'
 import { createFollowers, type Followers } from './followers'
-import { createGameEvents, type GameEvent } from './gameEvents'
+import { createGameEvents, EFFECT_EVENTS, type GameEvent } from './gameEvents'
 import { createHuts, type Huts } from './huts'
 import type { Planet } from './planet'
 import { buildWorld, rebuildWorld, type BuildMode, type World } from '../world/build'
@@ -59,6 +59,10 @@ export type Game = {
    * deaths since the last call, for the renderer to draw: on the particle
    * system, and as the ghost of someone falling over. A drain of its own, as
    * above.
+   * What the renderer draws on the particle system — bolts fired, followers
+   * converted, boats launched, landing or sinking, trees felled, huts raised,
+   * births, deaths and warriors trained (`EFFECT_EVENTS`) — since the last
+   * call. A drain of its own, as above.
    */
   takeEffects: () => GameEvent[]
   /**

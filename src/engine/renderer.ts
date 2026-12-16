@@ -16,6 +16,16 @@ import {
 } from '../wasm/core-limits'
 import { SpellResult } from '../sim/spell'
 import { CANVAS_ASPECT, drawingBufferSize, effectivePixelRatio } from '../viewport'
+import { followerMeshFromVat, VAT_TABLE_FLOATS, vatTable, type FollowerVat } from '../assets/vat'
+import {
+  anonymousPose,
+  findDead,
+  ghostInstance as writeGhost,
+  GHOST_SECONDS,
+  markActivity,
+  MAX_GHOSTS,
+  type Ghost,
+} from './activity'
 import { createGpuTimer, type GpuTimings } from './gpuTimer'
 import {
   createInstancedMesh,
@@ -141,6 +151,20 @@ export type RendererOptions = {
    * cares where it came from; the simulation never does.
    */
   followerMesh?: FollowerMesh
+  /**
+   * A baked vertex-animation texture for the follower (src/assets/vat.ts). With
+   * it the follower is drawn animated — walking, chopping, fighting, praying,
+   * and falling over when it dies — and `followerMesh` is ignored in favour of
+   * the one the texture carries. Without it, the follower is a still pawn.
+   * Cosmetic: nothing in the simulation or the instance buffer knows.
+   */
+  followerVat?: FollowerVat
+  /**
+   * The clock the frame is timed by, in milliseconds. Defaults to
+   * `performance.now`; the headless check passes its own to draw the same
+   * pose at two times and compare.
+   */
+  clock?: () => number
 }
 
 export type Renderer = {
@@ -276,13 +300,59 @@ export async function createRenderer(
     { shaderLocation: 2, offset: 24, format: 'float32' },
   ]
 
-  const followerMesh =
-    options.followerMesh ??
-    createFollowerMesh({
-      height: planet.radius * FOLLOWER_HEIGHT_FRACTION,
-      radius: planet.radius * FOLLOWER_RADIUS_FRACTION,
-    })
+  const followerHeight = planet.radius * FOLLOWER_HEIGHT_FRACTION
+  const followerRadius = planet.radius * FOLLOWER_RADIUS_FRACTION
+  const vat = options.followerVat ?? null
+  const followerMesh = vat
+    ? followerMeshFromVat(vat, { height: followerHeight, radius: followerRadius })
+    : (options.followerMesh ?? createFollowerMesh({ height: followerHeight, radius: followerRadius }))
+
+  // The vertex-animation texture and its clip table, at @group(1) of the
+  // follower's pipelines, scene and shadow alike.
+  const vatResources = vat
+    ? (() => {
+        const texture = device.createTexture({
+          label: 'follower-vat',
+          size: { width: vat.meta.texture.width, height: vat.meta.texture.height },
+          format: 'rgba16float',
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+        })
+        device.queue.writeTexture(
+          { texture },
+          vat.texels,
+          { bytesPerRow: vat.meta.texture.width * 8 },
+          { width: vat.meta.texture.width, height: vat.meta.texture.height },
+        )
+        const table = device.createBuffer({
+          label: 'follower-vat-clips',
+          size: VAT_TABLE_FLOATS * 4,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        })
+        device.queue.writeBuffer(table, 0, vatTable(vat, followerHeight))
+        return { texture, table }
+      })()
+    : null
+
   const followers = createInstancedMesh(factory, {
+    ...(vatResources
+      ? {
+          defines: { FOLLOWER_VAT: true },
+          material: {
+            entries: [
+              { binding: 0, visibility: GPUShaderStage.VERTEX, texture: { sampleType: 'unfilterable-float' as const } },
+              { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' as const, minBindingSize: VAT_TABLE_FLOATS * 4 } },
+            ],
+            bindGroup: (layout: GPUBindGroupLayout) =>
+              device.createBindGroup({
+                layout,
+                entries: [
+                  { binding: 0, resource: vatResources.texture.createView() },
+                  { binding: 1, resource: { buffer: vatResources.table } },
+                ],
+              }),
+          },
+        }
+      : {}),
     label: 'followers',
     code: followerShader,
     mesh: followerMesh,
@@ -375,6 +445,22 @@ export async function createRenderer(
     ],
     maxInstances: MAX_BOAT_INSTANCES,
   })
+  // Animation bookkeeping, only with a vertex-animation texture: the follower
+  // instances copied with their activity marked (two, so last frame's is still
+  // there to find the dead in), and the ghosts of those who just died.
+  const activityBuffers = vat
+    ? [
+        new Float32Array(MAX_FOLLOWER_INSTANCES * game.followers.instanceFloats),
+        new Float32Array(MAX_FOLLOWER_INSTANCES * game.followers.instanceFloats),
+      ]
+    : []
+  let activityTurn = 0
+  let latestActivity = 0
+  const activityCounts = [0, 0]
+  let ghosts: Ghost[] = []
+  const ghostScratch = new Float32Array(vat ? MAX_GHOSTS * game.followers.instanceFloats : 0)
+  // How far from where the core says someone fell their last pose may be, in world units.
+  const followerRadiusSearch = planet.radius * 0.05
   // A wake puff behind each boat under way, this often.
   let wakeSeconds = 0
 
@@ -516,7 +602,8 @@ export async function createRenderer(
 
   const projection = new Float32Array(16)
   const lightViewProj = new Float32Array(16)
-  const startedAt = performance.now()
+  const clock = options.clock ?? (() => performance.now())
+  const startedAt = clock()
   let lastFrameAt = startedAt
 
   const timed = (name: (typeof TIMED_PASSES)[number]) => {
@@ -547,7 +634,7 @@ export async function createRenderer(
 
     render(currentGame: Game) {
       sizeDrawingBuffer()
-      const now = performance.now()
+      const now = clock()
       const dt = Math.min((now - lastFrameAt) / 1000, 0.1)
       lastFrameAt = now
       const { camera, sun, sculptor, huts: hutState, shaman } = currentGame
@@ -644,12 +731,44 @@ export async function createRenderer(
       // One copy each per frame out of WASM linear memory. The views are
       // re-read each time: the core's buffers move when they grow, and growing
       // linear memory replaces the typed-array views over it.
-      const followerData = currentGame.followers.instances()
-      const followerCount = Math.min(
-        followerData.length / currentGame.followers.instanceFloats,
-        MAX_FOLLOWER_INSTANCES,
-      )
+      const followerStride = currentGame.followers.instanceFloats
+      const treeData = currentGame.trees.instances()
+      const rawFollowers = currentGame.followers.instances()
+      const followerCount = Math.min(rawFollowers.length / followerStride, MAX_FOLLOWER_INSTANCES)
+      let followerData = rawFollowers
+      if (vat) {
+        // A copy with who is chopping or fighting marked in bits the core never
+        // sets, for the animation to read. The core's own buffer is untouched.
+        const marked = activityBuffers[activityTurn]!
+        markActivity(
+          rawFollowers.subarray(0, followerCount * followerStride),
+          followerStride,
+          treeData,
+          currentGame.trees.instanceFloats,
+          planet.radius,
+          marked,
+        )
+        followerData = marked
+        activityCounts[activityTurn] = followerCount
+        latestActivity = activityTurn
+        activityTurn = 1 - activityTurn
+      }
       followers.write(followerData, followerCount)
+      let ghostCount = 0
+      if (vat) {
+        for (const ghost of ghosts) {
+          ghost.age += dt
+        }
+        ghosts = ghosts.filter((ghost) => ghost.age < GHOST_SECONDS)
+        ghostCount = Math.min(ghosts.length, MAX_FOLLOWER_INSTANCES - followerCount)
+        for (let g = 0; g < ghostCount; g += 1) {
+          writeGhost(ghosts[g]!, followerStride, ghostScratch, g)
+        }
+        if (ghostCount > 0) {
+          followers.write(ghostScratch, ghostCount, followerCount)
+        }
+      }
+      const drawnFollowers = followerCount + ghostCount
       const hutData = hutState.instances()
       const hutCount = Math.min(hutData.length / hutState.instanceFloats, MAX_HUT_INSTANCES)
       huts.write(hutData, hutCount)
@@ -657,7 +776,6 @@ export async function createRenderer(
       if (ghostInstance) {
         huts.write(ghostInstance, 1, hutCount)
       }
-      const treeData = currentGame.trees.instances()
       const treeCount = Math.min(treeData.length / currentGame.trees.instanceFloats, MAX_TREE_INSTANCES)
       trees.write(treeData, treeCount)
       const boatData = currentGame.boats.instances()
@@ -693,6 +811,26 @@ export async function createRenderer(
       // Everything else the world did, where the core said, on the ground as
       // it is now: bolts, conversions, boats, trees, huts, births, deaths.
       for (const effect of currentGame.takeEffects()) {
+        if (effect.type === 'death') {
+          // Someone fell since last frame: a ghost falls over where they stood.
+          // They are already out of this frame's instances, but not out of the
+          // last frame's, which is where their heading and role are found.
+          if (vat && effect.position && ghosts.length < MAX_GHOSTS) {
+            const older = 1 - latestActivity
+            const pose =
+              findDead(activityBuffers[older]!, activityCounts[older]!, followerStride, effect.position, effect.tribe, followerRadiusSearch) ??
+              anonymousPose(effect.position, effect.tribe, followerStride)
+            ghosts.push({ instance: pose, age: 0 })
+          }
+        } else if (effect.type === 'bolt') {
+          const from = planet.surfacePointAt(effect.origin)
+          const to = planet.surfacePointAt(effect.position)
+          particles.emit(burstsForBolt(effect, from, to, planet.radius))
+        } else if (effect.type === 'converted') {
+          particles.emit(burstsForConversion(planet.surfacePointAt(effect.position), planet.radius))
+        } else if (effect.type === 'boat' && effect.what !== 'sailed') {
+          particles.emit(burstsForSplash(planet.surfacePointAt(effect.position), planet.radius, effect.what === 'sunk'))
+        }
         const at = effect.position ? planet.surfacePointAt(effect.position) : null
         const origin = effect.type === 'bolt' ? planet.surfacePointAt(effect.origin) : null
         particles.emit(burstsForEvent(effect, { at, origin }, planet.radius))
@@ -730,7 +868,7 @@ export async function createRenderer(
       })
       shadowPass.setBindGroup(0, shadowFrameGroup)
       drawPlanetMesh(shadowPass, planetMaterial.shadowPipeline!)
-      followers.draw(shadowPass, followerCount, { shadow: true })
+      followers.draw(shadowPass, drawnFollowers, { shadow: true })
       trees.draw(shadowPass, treeCount, { shadow: true })
       huts.draw(shadowPass, hutCount, { shadow: true })
       boats.draw(shadowPass, boatCount, { shadow: true })
@@ -760,7 +898,7 @@ export async function createRenderer(
       scene.setBindGroup(0, sceneFrameGroup)
       // Opaque first, then everything that blends over it, back to front.
       drawPlanetMesh(scene, planetMaterial.pipeline)
-      followers.draw(scene, followerCount)
+      followers.draw(scene, drawnFollowers)
       trees.draw(scene, treeCount)
       huts.draw(scene, hutCount)
       boats.draw(scene, boatCount)

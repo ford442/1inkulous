@@ -1,0 +1,82 @@
+{
+ "format": "follower-vat",
+ "version": 1,
+ "vertexCount": 630,
+ "frames": 42,
+ "clips": [
+  {
+   "name": "idle",
+   "start": 0,
+   "frames": 6,
+   "fps": 2.5,
+   "loop": true
+  },
+  {
+   "name": "walk",
+   "start": 6,
+   "frames": 8,
+   "fps": 10,
+   "loop": true
+  },
+  {
+   "name": "chop",
+   "start": 14,
+   "frames": 8,
+   "fps": 8.8889,
+   "loop": true
+  },
+  {
+   "name": "pray",
+   "start": 22,
+   "frames": 6,
+   "fps": 2.5,
+   "loop": true
+  },
+  {
+   "name": "fight",
+   "start": 28,
+   "frames": 8,
+   "fps": 11.4286,
+   "loop": true
+  },
+  {
+   "name": "death",
+   "start": 36,
+   "frames": 6,
+   "fps": 4.5455,
+   "loop": false
+  }
+ ],
+ "bounds": {
+  "min": [
+   -0.4789,
+   -0.2487,
+   -0.7014
+  ],
+  "max": [
+   0.4544,
+   1.0177,
+   0.4969
+  ]
+ },
+ "parts": [
+  [
+   0,
+   528
+  ],
+  [
+   2,
+   48
+  ],
+  [
+   3,
+   54
+  ]
+ ],
+ "texture": {
+  "width": 630,
+  "height": 84,
+  "format": "rgba16float",
+  "byteLength": 423360
+ }
+}

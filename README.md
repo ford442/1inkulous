@@ -97,12 +97,15 @@ CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
 | `npm run test:shaders` | Compile every composed shader in headless WebGPU, including the f16 variant when available; requires Playwright's Chromium (`npx playwright install chromium`) |
 | `npm run test:assets` | The asset path with no browser: the glTF reader on plain, quantised and meshopt-compressed files (one of them the real optimiser's output), node transforms, every refusal; a model made into a follower, and the procedural pawn written out and read back as itself; the manager's progress, caching, optional versus required, cancelling and index; the loading bar's numbers |
 | `npm run test:audio` | Sound with no speaker: settings and `localStorage` (hostile storage included), the listener's geometry, the events the world raises (chops, huts, casts, deaths) and which sound each makes, and the engine driven against a stand-in `AudioContext` that refuses what the real one refuses — mute and volume restored on load, voices capped, samples over synthesis |
+| `npm run test:animation` | The follower's animation without a GPU: the rig and its six clips through the glTF reader, skinning (bind pose reproduces the mesh, a looped clip ends where it begins), the baked texture against the skeleton to half precision, the shipped `public/models` against the repository's own rig, the file's validation, chop/fight marking and death ghosts, and that nothing in `src/sim` or `src/game` knows about any of it |
 | `npm run test:events` | The sound events against the real game, with the core in-process and behind a worker: a follower killed, a tree planted and chopped down (six blows, one felling), a hut raised, a Blast cast, a preacher converting an enemy brave, a firewarrior's bolt — each reported once, where it happened, and the opening seconds quiet. The worker run is what proves the events survive the snapshot proxy |
 | `npm run test:bundle` | The bundle-size report: files sorted into categories, sizes measured, budgets enforced with an exit code, and that CI runs it |
 | `npm run check:webgpu` | The real game drawn in headless Chromium on a software GPU: every shader compiles, no validation errors, GPU normals match the CPU's, particles and timings work, with and without optional features; a loaded glTF replaces the followers on screen; every synthesised sound renders offline; the audio engine, HUD and `localStorage` work in the browser's own. Needs the core built and Playwright; not part of `npm test` (see [Headless WebGPU check](#headless-webgpu-check)) |
 | `npm run check:engines` | The opening replay on every engine: Node, then Chromium (V8), Firefox (SpiderMonkey) and WebKit (JavaScriptCore) through Playwright, each held to Node's state hash at every checkpoint and to the recorded final hash. Needs `npx playwright install --with-deps chromium firefox webkit`; CI runs it in a job of its own, not in `npm test` (see [Multiplayer](#multiplayer)) |
 | `npm run signal` | The signalling relay for multiplayer, `server/signal.mjs`, on port 8787 (`--port`, or `PORT`) |
 | `npm run report:bundle` | What `dist/` weighs, by category and file, raw/gzip/brotli, against `bundle-budget.json` — after `npm run build`. CI runs it and puts the table in the job summary |
+| `npm run assets:rig` | Writes the repository's rigged, animated follower (`scripts/follower-rig.ts`) out as a `.glb` |
+| `npm run assets:vat` | Bakes a rigged model's clips into `public/models/follower.vat.json` and `.bin`, the vertex-animation texture the follower shader plays |
 | `npm run assets:follower` | Writes the procedural follower out as `assets/models/follower.glb`, a working example of the model conventions |
 | `npm run assets:optimize` | `assets/models/*.glb` → `public/models/`, welded, quantised and meshopt-compressed by glTF Transform |
 | `npm run clean:wasm` | Removes the CMake build directories and generated artifacts |
@@ -420,8 +423,11 @@ today, and `test:assets` fails if one is not, or if a file lands in
 `src/assets/gltf.ts` reads glTF 2.0 — a `.glb`, or a `.gltf` with embedded
 buffers — for **geometry and materials only**: positions, normals, indices with
 every node transform applied (mirroring fixes the winding), and each
-primitive's material name and base colour. Textures, skins, animation and morph
-targets are skipped; anything that would change the geometry and cannot be
+primitive's material name and base colour. It also reads one skin (joints,
+inverse bind matrices, per-vertex joints and weights) and the animations that
+move its joints — translation, rotation and scale channels, linear or step —
+which the baker below uses; the game draws a loaded static mesh as it always
+did. Textures and morph targets are skipped; anything that would change the geometry and cannot be
 honoured (Draco, GPU instancing) is refused by name rather than drawn wrong. It
 reads what the optimiser writes: `KHR_mesh_quantization`, and
 `EXT_meshopt_compression` through [meshoptimizer](https://github.com/zeux/meshoptimizer)'s
@@ -462,6 +468,45 @@ body. `scripts/fixtures/follower.optimized.glb` is that output, kept as a
 fixture: `test:assets` holds every triangle of the procedural pawn to a twin in
 it, in the right part, to the precision 16-bit positions and 8-bit normals
 allow.
+
+**Animation.** Followers are animated by *vertex-animation textures* (VAT), a
+purely visual layer: the instance buffer is still fourteen floats, no
+animation state enters the core, the state hash or a replay, and the flags the
+core already writes choose the clip.
+
+- **The texture.** `npm run assets:vat` bakes a skinned glTF clip by clip into
+  `public/models/follower.vat.json` (clips, frame counts, rates, bounds) and
+  `follower.vat.bin`: an `rgba16float` texture one texel per vertex wide and two
+  rows per frame tall — positions, then normals — in follower heights, feet on
+  y = 0. The vertices are the triangles unrolled in draw order, so the vertex
+  shader reads its own texel with `textureLoad` and `vertex_index`; there is no
+  sampler and no optional feature. With no file argument the baker uses the
+  repository's own rig (`scripts/follower-rig.ts`: eleven joints, a lathe
+  torso, band, club, and the six clips written as glTF keyframes), so all of it
+  is original art; `npm run assets:rig` writes that rig out as a `.glb`, and
+  `npm run assets:vat -- rig.glb outDir` bakes any rigged model that has clips
+  named `idle`, `walk`, `chop`, `pray`, `fight` and `death`. `test:animation`
+  proves the file holds what the skeleton says at each frame (to half
+  precision) and that `public/models` is what the repository's rig bakes to.
+  The texture is **423 kB** (630 vertices × 42 frames), 21% of the 2 MB media
+  budget.
+- **Which clip.** `follower.wgsl` (the `FOLLOWER_VAT` variant) picks it from the
+  instance flags: walking → walk, casting (a shaman, a preacher channelling) →
+  pray, else idle. Chopping and fighting are not in the core's flags, so
+  `src/engine/activity.ts` marks them on a copy of the instance data each frame
+  with a spatial hash — a stationary brave beside a tree being felled chops, a
+  stationary warrior with an enemy in reach fights — in bits above anything the
+  core sets. The phase is the render clock plus a hash of the instance, so a
+  crowd does not march in step; two frames are blended.
+- **Death.** The dead follower is gone from the next snapshot, so the renderer
+  turns the `death` event into a short-lived *ghost*: one more instance after
+  the live ones, at the dead follower's last pose (found in the previous
+  frame's buffer, else a stand-in), whose age is carried in its flags so the
+  shader plays the one-shot death clip from the start and the ghost is dropped
+  when it ends (1.2 s).
+- **Without it.** If the two files are missing or do not parse, the renderer
+  keeps the static follower (a warning says why); `createRenderer({ clock })`
+  exists so a check can fix the render clock.
 
 ### Sound
 
@@ -551,9 +596,12 @@ to 15.5 kB: every command, single player's too, now goes through a session,
 the binary codec and the authority table on the worker) and `lazy` to 18 000
 (10.9 to 16.9 kB: the lobby, WebRTC and the relay's client, a chunk of their
 own that only `?host` and `?join` load, so `entry` stayed within its budget at
-83.0 kB).
-At the time of writing: entry 83.0 kB, worker 15.5 kB, wasm 78.4 kB, lazy
-16.9 kB, all gzipped.
+83.0 kB); animated followers raised `entry` to 94 000 (83.0 to 87.8 kB: the
+glTF reader's skins and clips, the vertex-animation texture's parser and mesh,
+the clip picker and the activity marker, and the animated vertex shader) and
+put 423 kB of baked texture in `media`, which is 21% of its 2 MB.
+At the time of writing: entry 87.8 kB, worker 15.5 kB, wasm 78.5 kB, lazy
+16.9 kB, all gzipped; media 417.5 kB.
 
 ### Licences
 
@@ -563,12 +611,10 @@ if a file in `public/models` or `public/audio` is not named there.
 
 ### Not done yet
 
-- **Animation.** Followers stand still: a loaded model is a static mesh. The
-  proposal's two routes are GPU skinning (a joint-matrix storage buffer) and
-  baked vertex-animation textures; for hundreds of instanced units the latter
-  is likely the better fit, and would need a clip and a time per follower in
-  the core's instance buffer and a texture sampled in `follower.wgsl`. Neither
-  exists; the loader reads no skins or animations.
+- **Animation.** Followers play idle, walk, chop, pray, fight and die from
+  baked vertex-animation textures (see [Models](#models)). Not done: blending
+  *between* clips (a clip changes at a frame boundary), GPU skeletal animation,
+  and animation for huts, trees and boats.
 - **Textures.** The loader skips them, and the planet shader takes none: no
   KTX2/Basis transcoder is shipped, and terrain splat layers by height and
   slope are not built.
@@ -957,7 +1003,8 @@ and reading the ground under each follower, both linear in the population.
 - Followers are placeholder pawns in the placeholder tribe colours (blue,
   red, yellow, green); unique art comes later — a loaded glTF can already take
   the pawn's place without touching the simulation (see [Assets and
-  audio](#assets-and-audio)), though it stands still: no animation yet. A match
+  audio](#assets-and-audio)), though a loaded model is a static mesh; the pawn is
+  animated by its baked texture. A match
   uses blue and red (see [The match](#the-match)).
 
 ## Huts
@@ -1121,7 +1168,8 @@ and then the same orders through the game modules with synthetic clicks.
 - A brave fells one tree and stops; nobody looks for the next one, and the
   wood arrives without being carried home.
 - No spies, super-warriors, boats or balloons; no vault of knowledge.
-- No chopping or striking animation: a timer, a lean, and a removed
+- Chopping and striking are animated by the follower's baked clips, chosen from
+  where the follower stands; the game itself is still a timer and a removed
   instance.
 
 ## Fighting

@@ -82,7 +82,7 @@ export type MaterialOptions = {
   /**
    * `#ifdef` names to switch on for this material's shader, on top of the
    * device's: how one `.wgsl` file is two pipelines (the follower's static and
-   * vertex-animated forms).
+   * vertex-animated forms, or the planet's procedural and textured forms).
    */
   defines?: WgslDefines
 }

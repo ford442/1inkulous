@@ -1,6 +1,7 @@
 import './style.css'
 import { fetchAssetIndex } from './assets/index'
 import { createGameAssets } from './assets/manager'
+import { TERRAIN_TEXTURE_KEYS } from './assets/manifest'
 import { followerMeshFromAssets, followerVatFromAssets } from './assets/models'
 import { createAudioEngine } from './audio/engine'
 import { soundForEvent } from './audio/events'
@@ -298,6 +299,25 @@ async function main() {
   void assets.loadGroup('deferred').catch((error: unknown) => {
     console.warn('[assets] background assets did not all load', error)
   })
+  // The planet is drawn at once in its procedural colours and swaps to the
+  // terrain textures when all four have loaded and been transcoded. `?terrain=
+  // procedural` keeps the colours, for comparing.
+  if (params.get('terrain') !== 'procedural') {
+    void Promise.all(TERRAIN_TEXTURE_KEYS.map((key) => assets.load(key)))
+      .then(async (files) => {
+        if (files.some((file) => file === null)) {
+          return
+        }
+        const report = await renderer.loadTerrainTextures(files as ArrayBuffer[])
+        if (report) {
+          console.debug(
+            `[terrain] ${report.layers} ${report.width}x${report.height} layers (${report.encoding}) as ${report.format}, ` +
+              `${(report.gpuBytes / 1024).toFixed(0)} KiB on the GPU, ready in ${report.ms.toFixed(0)} ms`,
+          )
+        }
+      })
+      .catch((error: unknown) => console.warn('[terrain] textures did not load', error))
+  }
   hud.setStatus(`${renderer.statusMessage} · core ${simulation.version}`)
 
   // One way out of the frame loop, whatever the reason: the loop stops, the

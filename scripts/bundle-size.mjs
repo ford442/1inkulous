@@ -16,8 +16,8 @@
 //   worker  the simulation worker's script
 //   wasm    the simulation core
 //   lazy    other scripts, fetched when first needed (the meshopt decoder,
-//           the world editor)
-//   media   public/models, public/audio and public/worlds: the art, the
+//           the world editor, the Basis texture transcoder and its wasm)
+//   media   public/models, public/audio, public/textures and public/worlds: the art, the
 //           sound and the world files, fetched as a visit needs them
 //   other   icons and the rest
 //
@@ -77,10 +77,18 @@ export function entryFiles(indexHtml) {
   return found
 }
 
+/** The lazy Basis Universal transcoder: its script wrapper and its wasm. */
+const TRANSCODER = /^assets\/(?:basis_transcoder|basis)[^/]*\.(?:js|wasm)$/
+
 /** Which category a built file belongs to. */
 export function categorize(path, entries) {
   if (path === 'index.html' || entries.has(path)) {
     return 'entry'
+  }
+  // The Basis transcoder is a wasm module, but it is not the simulation core: it
+  // is fetched the first time a KTX2 texture needs it, so it is `lazy`.
+  if (TRANSCODER.test(path)) {
+    return 'lazy'
   }
   if (path.endsWith('.wasm')) {
     return 'wasm'
@@ -93,7 +101,7 @@ export function categorize(path, entries) {
     // anyone waits on, but it is a file: count it with what loads at once.
     return /^assets\/__vite-browser-external/.test(path) ? 'entry' : 'lazy'
   }
-  if (/^(models|audio|worlds)\//.test(path)) {
+  if (/^(models|audio|textures|worlds)\//.test(path)) {
     return 'media'
   }
   return 'other'

@@ -26,6 +26,10 @@ async function run() {
     for (const enabled of f16 ? [false, true] : [false]) {
       await compile(`${path}${enabled ? ' with f16' : ''}`, specializeWgsl(code, { SHADER_F16: enabled }))
     }
+    // The planet has a second variant, with the terrain textures.
+    if (path.endsWith('/planet.wgsl')) {
+      await compile(`${path} with TERRAIN_TEXTURES`, specializeWgsl(code, { TERRAIN_TEXTURES: true }))
+    }
     // The follower is also a second pipeline: the vertex-animated one.
     if (path.endsWith('/follower.wgsl')) {
       await compile(`${path} with FOLLOWER_VAT`, specializeWgsl(code, { SHADER_F16: false, FOLLOWER_VAT: true }))

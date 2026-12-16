@@ -20,7 +20,7 @@ import type { GltfModel } from './gltf'
  * loading bar move before a response says how long it is.
  */
 
-export type AssetKind = 'model' | 'audio' | 'binary'
+export type AssetKind = 'model' | 'audio' | 'binary' | 'texture'
 export type AssetGroup = 'boot' | 'deferred'
 
 export type AssetSpec = {
@@ -42,6 +42,12 @@ export type AssetKindValue = {
   /** The encoded file. Decoding sound needs an AudioContext, so it waits for one. */
   audio: ArrayBuffer
   binary: ArrayBuffer
+  /**
+   * A `.ktx2` file as it came: Basis Universal data (ETC1S or UASTC). Turning it
+   * into what the GPU reads needs the device's features, so it waits for the
+   * renderer (`renderer.loadTerrainTextures`), as sound waits for an AudioContext.
+   */
+  texture: ArrayBuffer
 }
 
 export const MANIFEST = {
@@ -77,9 +83,27 @@ export const MANIFEST = {
   'audio.splash': { kind: 'audio', url: 'audio/splash.ogg', optional: true, group: 'deferred' },
   'audio.horn': { kind: 'audio', url: 'audio/horn.ogg', optional: true, group: 'deferred' },
 
+  // The terrain's four tiles, in the order the planet shader layers them:
+  // low to high. Each replaces the procedural colour of its band; with any
+  // missing, the planet keeps its procedural colours. They are lazy: the
+  // planet is drawn at once and swaps in its textures when they have loaded.
+  // See src/engine/terrainTextures.ts and `npm run assets:textures`.
+  'texture.terrain.sand': { kind: 'texture', url: 'textures/sand.ktx2', optional: true, group: 'deferred' },
+  'texture.terrain.grass': { kind: 'texture', url: 'textures/grass.ktx2', optional: true, group: 'deferred' },
+  'texture.terrain.rock': { kind: 'texture', url: 'textures/rock.ktx2', optional: true, group: 'deferred' },
+  'texture.terrain.snow': { kind: 'texture', url: 'textures/snow.ktx2', optional: true, group: 'deferred' },
+
   // A looping bed on the music bus. There is no synthesised stand-in: without
   // the file the music bus is simply quiet.
   'audio.music': { kind: 'audio', url: 'audio/music.ogg', optional: true, group: 'deferred' },
 } as const satisfies AssetManifest
 
 export type AssetKey = keyof typeof MANIFEST
+
+/** The terrain's layers, low to high: the keys above, in the planet shader's layer order. */
+export const TERRAIN_TEXTURE_KEYS = [
+  'texture.terrain.sand',
+  'texture.terrain.grass',
+  'texture.terrain.rock',
+  'texture.terrain.snow',
+] as const satisfies readonly AssetKey[]

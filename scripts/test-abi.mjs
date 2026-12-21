@@ -11,16 +11,22 @@
 //     src/sim/catalog.gen.ts) are exactly what content/catalog.json produces,
 //     and no header or module declares the spells, roles or hut kinds again;
 //   - every `core_*` function the header declares is defined and exported in
-//     core_abi.cpp, and every export is declared, so a typed member is not a
+//     core_abi.cpp or a core_abi_*.cpp beside it, and every export is declared, so a typed member is not a
 //     promise the built module cannot keep.
 //
 // Run: npm run test:abi
 
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { GENERATED, HEADER, LIMITS, parseCeilings, parseHeader, read, render, renderLimits } from './abi-header.mjs'
 import { CATALOG, outputs as catalogOutputs } from './catalog.mjs'
 
-const SHIMS = 'cpp/src/core_abi.cpp'
+const SHIM_DIR = 'cpp/src'
+// core_abi.cpp and the per-domain core_abi_*.cpp beside it.
+const SHIM_FILES = readdirSync(new URL(`../${SHIM_DIR}/`, import.meta.url))
+  .filter((name) => /^core_abi(_\w+)?\.cpp$/.test(name))
+  .sort()
+  .map((name) => `${SHIM_DIR}/${name}`)
+const SHIMS = `${SHIM_DIR}/core_abi*.cpp`
 
 /** Source with comments removed, so a function named in prose is not a definition. */
 const withoutComments = (source) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
@@ -28,8 +34,10 @@ const withoutComments = (source) => source.replace(/\/\*[\s\S]*?\*\//g, '').repl
 /** Names defined with INKULOUS_EXPORT in the shims — what the module really exports. */
 function exportedNames() {
   const names = new Set()
-  for (const [, name] of withoutComments(read(SHIMS)).matchAll(/INKULOUS_EXPORT\b[^;{(]*?\b(core_\w+)\s*\(/g)) {
-    names.add(name)
+  for (const file of SHIM_FILES) {
+    for (const [, name] of withoutComments(read(file)).matchAll(/INKULOUS_EXPORT\b[^;{(]*?\b(core_\w+)\s*\(/g)) {
+      names.add(name)
+    }
   }
   return names
 }

@@ -37,6 +37,10 @@ option(CORE_CLANG_TIDY "Run clang-tidy on the core while compiling it" OFF)
 set(CORE_SOURCES
   src/core.cpp
   src/core_abi.cpp
+  src/core_abi_followers.cpp
+  src/core_abi_huts.cpp
+  src/core_abi_shaman.cpp
+  src/core_abi_world.cpp
   src/followers.cpp
   src/follower_combat.cpp
   src/follower_engage.cpp
@@ -52,6 +56,9 @@ set(CORE_SOURCES
   src/terrain.cpp
   src/trees.cpp
   src/tribe_ai.cpp
+  src/tribe_ai_economy.cpp
+  src/tribe_ai_military.cpp
+  src/tribe_ai_naval.cpp
   src/worldgen.cpp
 )
 

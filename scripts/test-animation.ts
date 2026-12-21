@@ -38,6 +38,7 @@ import { FOLLOWER_PART_BAND, FOLLOWER_PART_CLUB } from '../src/engine/mesh/follo
 import { bakeVat, VAT_BIN, VAT_FRAMES, VAT_JSON } from './bake-vat.ts'
 import { RIG_CLIPS, RIG_JOINT_COUNT, riggedFollowerGlb } from './follower-rig.ts'
 import { check, finish } from './lib/check.ts'
+import { rendererSource } from './app-sources.ts'
 
 // --- half precision ------------------------------------------------------------------------
 
@@ -299,7 +300,7 @@ check('the body is one height tall, standing on the ground', Math.abs(meta.bound
 {
   const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
   const shader = read('src/engine/shaders/follower.wgsl')
-  const renderer = read('src/engine/renderer.ts')
+  const renderer = rendererSource()
   check('the animated path is a separate pipeline behind FOLLOWER_VAT, so the static one is unchanged', /#ifdef FOLLOWER_VAT[\s\S]*textureLoad[\s\S]*#endif/.test(shader) && renderer.includes('FOLLOWER_VAT: true'))
   check('the vertex stage reads the texture by vertex_index with textureLoad (no sampler, no filtering feature)', /textureLoad\(vatTexture/.test(shader) && /@builtin\(vertex_index\)/.test(shader))
   check('the clip is picked from the flags the core already writes, and the clock is the renderer\'s', /FLAG_WALKING/.test(shader) && /FLAG_CASTING/.test(shader) && /frame\.sunColor\.w/.test(shader))

@@ -69,6 +69,7 @@ import {
 } from '../src/viewport.ts'
 import { nth } from './lib/nth.ts'
 import { check, finish } from './lib/check.ts'
+import { rendererSource } from './app-sources.ts'
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const withoutComments = (source: string) =>
@@ -654,7 +655,7 @@ check('water leaves positive terrain dry',
 
 // --- the renderer's source, for what only shows on screen ------------------------
 
-const renderer = read('src/engine/renderer.ts')
+const renderer = rendererSource()
 const materials = read('src/engine/materials.ts')
 const context = read('src/engine/webgpu.ts')
 

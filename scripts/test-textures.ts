@@ -21,6 +21,7 @@ import { scanAssets } from './assets-index.mjs'
 import { drawTile, TERRAIN_LAYERS, TILE_SIZE } from './terrain-art.mjs'
 import { textureArgs, TEXTURE_MODES, GLTF_TRANSFORM_VERSION } from './optimize-models.mjs'
 import { check, finish } from './lib/check.ts'
+import { rendererSource } from './app-sources.ts'
 
 // The transcoder is an Emscripten module that, under Node, asks for `require`.
 ;(globalThis as { require?: NodeRequire; __dirname?: string }).require = createRequire(import.meta.url)
@@ -205,9 +206,9 @@ const decoded = new Map<TextureFamily, TranscodedTexture[]>()
     if (/^src\/assets\/(basis|basisLoader)\.ts$/.test(file)) return false
     return /^\s*import\s+(?!type\b)[^;'"]*from\s+['"][^'"]*\/(basis|basisLoader)['"]/m.test(readFileSync(new URL(file, root), 'utf8'))
   })
-  const renderer = readFileSync(new URL('src/engine/renderer.ts', root), 'utf8')
+  const renderer = rendererSource()
   check('the transcoder is only imported dynamically (a lazy chunk), never by the entry\'s own imports',
-    staticImports.length === 0 && /await import\('\.\.\/assets\/basisLoader'\)/.test(renderer), staticImports.join(', '))
+    staticImports.length === 0 && /await import\('(\.\.\/)+assets\/basisLoader'\)/.test(renderer), staticImports.join(', '))
 
   const entries = new Set(['assets/index-AAAA.js'])
   check('the bundle report counts the transcoder\'s wasm and script as lazy, not wasm or entry',

@@ -27,6 +27,7 @@ import { createSimulation, HutKind } from '../src/sim/simulation.ts'
 import { stepAlphaAt } from '../src/sim/workerClient.ts'
 import { nth, triple } from './lib/nth.ts'
 import { check, finish } from './lib/check.ts'
+import { rendererSource } from './app-sources.ts'
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const normalize = (v: ArrayLike<number>): Vec3 => {
@@ -220,9 +221,9 @@ check('drawn where the step left it, it would stutter: still most frames, then a
     /interpolatePosition\(previousPosition, currentPosition, alpha\)/.test(boatShader) &&
     /interpolateHeading\(previousHeading, currentHeading, alpha\)/.test(boatShader))
 
-  const renderer = read('src/engine/renderer.ts')
+  const renderer = rendererSource()
   check('the renderer hands the shader the alpha every frame',
-    /frameData\.set\(\[eye\[0\], eye\[1\], eye\[2\], currentGame\.followers\.stepAlpha\], FRAME\.cameraPos\)/.test(renderer))
+    /frameData\.set\(\[eye\[0\], eye\[1\], eye\[2\], game\.followers\.stepAlpha\], FRAME\.cameraPos\)/.test(renderer))
   check('and the previous pose at the core\'s offset',
     /shaderLocation: 7, offset: FOLLOWER_PREVIOUS_OFFSET \* 4/.test(renderer) &&
     /shaderLocation: 8, offset: FOLLOWER_PREVIOUS_OFFSET \* 4 \+ 12/.test(renderer))

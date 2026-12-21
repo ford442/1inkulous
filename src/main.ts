@@ -1,15 +1,13 @@
 import './style.css'
 import { fetchAssetIndex } from './assets/index'
 import { createGameAssets } from './assets/manager'
-import { TERRAIN_TEXTURE_KEYS } from './assets/manifest'
-import { followerMeshFromAssets, followerVatFromAssets } from './assets/models'
 import { createAudioEngine } from './audio/engine'
 import { soundForEvent } from './audio/events'
 import { SOUND_SAMPLE_KEYS } from './audio/sounds'
 import { listenerPoseFromView } from './audio/spatial'
-import { createRenderer } from './engine/renderer'
-import { deviceLossMessage, WebGpuUnavailableError, withheldFeatures } from './engine/webgpu'
-import { FOLLOWER_HEIGHT_FRACTION, FOLLOWER_RADIUS_FRACTION } from './game/followers'
+import { bootRenderer, loadTerrainTextures, moveCoreToWorker } from './app/boot'
+import { parseFlags, worldQuery, type Flags } from './app/flags'
+import { deviceLossMessage, WebGpuUnavailableError } from './engine/webgpu'
 import { createGame, type Game } from './game/game'
 import { createHud, matchBanner, showFatal, type Hud } from './ui/hud'
 import { createStartupProgress } from './ui/loading'
@@ -19,7 +17,6 @@ import { createInput } from './input/input'
 import { createSimulationHandle, type SimulationHandle } from './sim/handle'
 import { encodeReplay } from './sim/replay'
 import { createSimulation, type SimulationClient } from './sim/simulation'
-import type { WorkerSimulation } from './sim/workerClient'
 import {
   fetchCatalog,
   fetchWorld,
@@ -57,21 +54,18 @@ type WorldChoice = {
  * a world drawn from a seed, `?world=<id>` a shipped world, and with none of
  * them the campaign's next world.
  */
-async function chooseWorld(params: URLSearchParams, catalog: Catalog | null, progress: Progress): Promise<WorldChoice> {
-  if (params.has('draft')) {
+async function chooseWorld(flags: Flags, catalog: Catalog | null, progress: Progress): Promise<WorldChoice> {
+  if (flags.draft) {
     const draft = loadDraft()
     if (draft) {
       return { scenario: draft, ref: null, campaignId: null, fromEditor: true }
     }
     console.warn('[world] no draft from the editor in this tab; playing the campaign instead')
   }
-  const random = params.get('random')
-  if (random !== null) {
-    const seed = Number(random)
-    const drawn = Number.isInteger(seed) ? seed : 1
-    return { scenario: skirmishWorld(drawn), ref: { random: drawn }, campaignId: null, fromEditor: false }
+  if (flags.random !== null) {
+    return { scenario: skirmishWorld(flags.random), ref: { random: flags.random }, campaignId: null, fromEditor: false }
   }
-  const id = params.get('world') ?? (catalog ? nextWorld(catalog, progress) : null)
+  const id = flags.world ?? (catalog ? nextWorld(catalog, progress) : null)
   if (id === null) {
     throw new Error('There is no world to play: worlds/index.json could not be read.')
   }
@@ -90,12 +84,12 @@ function loadWorld(ref: WorldRef): Promise<Scenario> {
  * there is no lobby, or the player walked out of it to play alone.
  */
 async function lobbyFor(
-  params: URLSearchParams,
+  flags: Flags,
   core: string,
   offer: () => Promise<{ world: WorldRef; scenario: Scenario; seed: number }>,
 ): Promise<AgreedMatch | null> {
-  const hosting = params.has('host')
-  if (!hosting && !params.has('join')) {
+  const hosting = flags.host
+  if (!hosting && !flags.join) {
     return null
   }
   // Loaded only here: single player never downloads the lobby or WebRTC.
@@ -104,11 +98,11 @@ async function lobbyFor(
     core,
     load: loadWorld,
     offer: hosting ? await offer() : null,
-    code: hosting ? null : params.get('join') || null,
+    code: hosting ? null : (flags.join?.code ?? null),
   })
   if (!agreed) {
     // Alone, then: the same world without the lobby, or the campaign.
-    const rest = Object.fromEntries([...params].filter(([key]) => key !== 'host' && key !== 'join'))
+    const rest = Object.fromEntries([...new URLSearchParams(location.search)].filter(([key]) => key !== 'host' && key !== 'join'))
     goTo(rest)
     await new Promise(() => {})
   }
@@ -117,15 +111,7 @@ async function lobbyFor(
 
 /** Goes to another world: a navigation, because a page builds one world. */
 function goTo(query: Record<string, string>) {
-  const params = new URLSearchParams(query)
-  // Kept across worlds: how the page is being run, not what it plays.
-  for (const keep of ['core', 'features', 'normals']) {
-    const value = new URLSearchParams(location.search).get(keep)
-    if (value !== null) {
-      params.set(keep, value)
-    }
-  }
-  location.search = params.toString()
+  location.search = worldQuery(query, location.search)
 }
 
 async function main() {
@@ -165,17 +151,17 @@ async function main() {
   startup.stage(1, 'Building the world')
 
   // The world: a scenario file, from the campaign, the URL or the editor.
-  const params = new URLSearchParams(location.search)
+  const flags = parseFlags(location.search)
   const catalog = await fetchCatalog().catch((error: unknown) => {
     console.warn('[world] the world catalogue would not load', error)
     return null
   })
   let progress: Progress = catalog ? loadProgress(catalog) : { won: [] }
   // `?seed=` replays a match's start; with its replay, the whole of it.
-  const seed = matchSeedFromUrl()
+  const seed = flags.seed
   // A match between people first agrees on its world in the lobby.
-  const multiplayer = await lobbyFor(params, simulation.version, async () => {
-    const offered = await chooseWorld(params, catalog, progress)
+  const multiplayer = await lobbyFor(flags, simulation.version, async () => {
+    const offered = await chooseWorld(flags, catalog, progress)
     if (!offered.ref) {
       throw new Error('The editor\'s draft cannot be played with others: save it as a world first.')
     }
@@ -183,8 +169,8 @@ async function main() {
   })
   const choice: WorldChoice = multiplayer
     ? { scenario: multiplayer.scenario, ref: multiplayer.plan.world, campaignId: null, fromEditor: false }
-    : await chooseWorld(params, catalog, progress)
-  const editing = !multiplayer && params.has('editor')
+    : await chooseWorld(flags, catalog, progress)
+  const editing = !multiplayer && flags.editor
   const scenario = multiplayer
     ? { ...choice.scenario, seed: multiplayer.plan.seed }
     : seed === null ? choice.scenario : { ...choice.scenario, seed }
@@ -199,7 +185,7 @@ async function main() {
   exposeReplay(handle)
   // The editor keeps the core here: it reads the world back synchronously,
   // and nothing runs on the clock while a world is being made.
-  const worker = editing ? null : await moveCoreToWorker(handle, multiplayer)
+  const worker = editing ? null : await moveCoreToWorker(handle, multiplayer, flags)
   const live: SimulationClient = handle.current
   hud.setStatus(
     worker
@@ -224,27 +210,7 @@ async function main() {
   stopWatching()
 
   startup.stage(3, 'Starting the renderer')
-  // A loaded follower model, if there is one and it is usable; the renderer
-  // draws the procedural pawn otherwise. Nothing in the simulation or the game
-  // modules knows the difference.
-  const followerMesh = followerMeshFromAssets(assets, {
-    height: game.planet.radius * FOLLOWER_HEIGHT_FRACTION,
-    radius: game.planet.radius * FOLLOWER_RADIUS_FRACTION,
-  })
-
-  // Its baked animation, if that is there too: then it walks. The texture
-  // carries its own mesh, which the renderer draws instead.
-  const followerVat = followerVatFromAssets(assets)
-
-  // `?features=none` (or `-timestamp-query,-shader-f16`) runs the paths an
-  // adapter without them would take; `?normals=cpu` keeps sculpted normals on
-  // the CPU, for comparing the two.
-  const renderer = await createRenderer(canvas, game, {
-    withholdFeatures: withheldFeatures(params.get('features')),
-    gpuNormals: params.get('normals') !== 'cpu',
-    ...(followerMesh ? { followerMesh } : {}),
-    ...(followerVat ? { followerVat } : {}),
-  })
+  const renderer = await bootRenderer(canvas, game, assets, flags)
   startup.finish()
 
   // The editor, loaded only when it is asked for: a play-through never
@@ -299,25 +265,7 @@ async function main() {
   void assets.loadGroup('deferred').catch((error: unknown) => {
     console.warn('[assets] background assets did not all load', error)
   })
-  // The planet is drawn at once in its procedural colours and swaps to the
-  // terrain textures when all four have loaded and been transcoded. `?terrain=
-  // procedural` keeps the colours, for comparing.
-  if (params.get('terrain') !== 'procedural') {
-    void Promise.all(TERRAIN_TEXTURE_KEYS.map((key) => assets.load(key)))
-      .then(async (files) => {
-        if (files.some((file) => file === null)) {
-          return
-        }
-        const report = await renderer.loadTerrainTextures(files as ArrayBuffer[])
-        if (report) {
-          console.debug(
-            `[terrain] ${report.layers} ${report.width}x${report.height} layers (${report.encoding}) as ${report.format}, ` +
-              `${(report.gpuBytes / 1024).toFixed(0)} KiB on the GPU, ready in ${report.ms.toFixed(0)} ms`,
-          )
-        }
-      })
-      .catch((error: unknown) => console.warn('[terrain] textures did not load', error))
-  }
+  loadTerrainTextures(renderer, assets, flags)
   hud.setStatus(`${renderer.statusMessage} · core ${simulation.version}`)
 
   // One way out of the frame loop, whatever the reason: the loop stops, the
@@ -466,13 +414,6 @@ async function main() {
   frameHandle = requestAnimationFrame(frame)
 }
 
-/** `?seed=`, overriding the world's own match seed; null when not given. */
-function matchSeedFromUrl(): number | null {
-  const param = new URLSearchParams(location.search).get('seed')
-  const seed = param === null ? NaN : Number(param)
-  return Number.isInteger(seed) ? seed >>> 0 : null
-}
-
 function chapterOf(catalog: Catalog, id: string): string | null {
   const at = catalog.campaign.worlds.findIndex((world) => world.id === id)
   return at < 0 ? null : `${catalog.campaign.name} ${at + 1}/${catalog.campaign.worlds.length}`
@@ -586,46 +527,6 @@ async function saveReplay(handle: SimulationHandle) {
   // Not straight away: some browsers drop a download whose URL is revoked under it.
   setTimeout(() => URL.revokeObjectURL(link.href), 10_000)
   return { seed: replay.seed, step: replay.final.step, hash: replay.final.hash.toString(16) }
-}
-
-/**
- * Hands the core to a worker, unless `?core=main` asks to keep it here or the
- * worker cannot start; either way the game plays on. Snapshots are shared
- * memory when the page is cross-origin isolated, posted copies otherwise.
- */
-async function moveCoreToWorker(
-  handle: SimulationHandle,
-  match: AgreedMatch | null,
-): Promise<WorkerSimulation | null> {
-  if (!match && new URLSearchParams(location.search).get('core') === 'main') {
-    return null
-  }
-  let thread: Worker | null = null
-  try {
-    thread = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' })
-    const shared = globalThis.crossOriginIsolated === true
-    // A match's clock is every page's: it runs on the worker, and a hidden
-    // tab keeps it going rather than holding everyone up.
-    const worker = match
-      ? await handle.moveToWorker(thread, { shared, lockstep: { self: match.self, seats: match.seats } }, match.net)
-      : await handle.moveToWorker(thread, { shared })
-    if (!match) {
-      document.addEventListener('visibilitychange', () =>
-        document.hidden ? worker.pause() : worker.resume(),
-      )
-    }
-    console.info(`[core] running on a worker, ${worker.transport} snapshots`)
-    return worker
-  } catch (error) {
-    thread?.terminate()
-    if (match) {
-      throw new Error(`A match needs the core on a worker, and it would not start there: ${String(error)}`, {
-        cause: error,
-      })
-    }
-    console.warn('[core] could not move the core to a worker; it stays on the main thread', error)
-    return null
-  }
 }
 
 main().catch((error: unknown) => {

@@ -42,6 +42,7 @@ import { buildGlb, writeGlb, type GlbPart } from './glb-writer.ts'
 import { INDEXED_FOLDERS, scanAssets } from './assets-index.mjs'
 import { clampFraction, createStartupProgress, loadingPercent, loadingText, type LoadingReadout } from '../src/ui/loading.ts'
 import { check, finish } from './lib/check.ts'
+import { rendererSource, mainSource } from './app-sources.ts'
 
 async function rejects(promise: Promise<unknown>, type: abstract new (...args: never[]) => Error, match: RegExp) {
   try {
@@ -843,13 +844,13 @@ const MINI = {
 
 {
   const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
-  const renderer = read('src/engine/renderer.ts')
-  const main = read('src/main.ts')
+  const renderer = rendererSource()
+  const main = mainSource()
   check('the renderer takes a ready-made follower mesh and falls back to the procedural pawn',
     /followerMesh\?:\s*FollowerMesh/.test(renderer) && /options\.followerMesh\s*\?\?\s*createFollowerMesh/.test(renderer))
   check('the swap lives in main: the sim and the game modules never import the loader',
     /followerMeshFromAssets/.test(main) &&
-    !['src/sim', 'src/game'].some((dir) => readdirSync(new URL(`../${dir}/`, import.meta.url)).some((f) => /from '\.\.\/assets\/gltf/.test(read(`${dir}/${f}`)))))
+    !['src/sim', 'src/sim/simulation', 'src/game'].some((dir) => readdirSync(new URL(`../${dir}/`, import.meta.url)).filter((f) => f.endsWith('.ts')).some((f) => /from '(\.\.\/)+assets\/gltf/.test(read(`${dir}/${f}`)))))
 }
 
 finish('asset')

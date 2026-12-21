@@ -43,6 +43,7 @@ import { HutKind } from '../src/sim/hutSite.ts'
 import { Spell, SpellResult } from '../src/sim/spell.ts'
 import { audioLabel } from '../src/ui/hud.ts'
 import { check, finish } from './lib/check.ts'
+import { mainSource } from './app-sources.ts'
 
 const near = (a: number, b: number, tolerance = 1e-6) => Math.abs(a - b) <= tolerance
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -686,7 +687,7 @@ const ofType = (events: GameEvent[], type: GameEvent['type']) => events.filter((
 
 {
   const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
-  const main = read('src/main.ts')
+  const main = mainSource()
   const game = read('src/game/game.ts')
   const hud = read('src/ui/hud.ts')
   check('main unlocks audio on a gesture, follows the camera, and plays what the world did',

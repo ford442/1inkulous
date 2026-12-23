@@ -11,7 +11,8 @@
  *
  *   → { type: 'create' }                    ← { type: 'room', room, you, peers: [] }
  *   → { type: 'join', room }                ← { type: 'room', room, you, peers } | { type: 'error', reason }
- *   → { type: 'lock' }     (the creator: no one else may join)
+ *   → { type: 'lock', pass? }     (the creator: no one else may join…)
+ *   → { type: 'join', room, pass } (…but a player of that match coming back to it)
  *   → { type: 'signal', to, description | candidate }
  *                                           ← { type: 'signal', from, description | candidate }
  *   ← { type: 'peer', id }  someone joined  ← { type: 'gone', id }  someone left
@@ -22,6 +23,13 @@ import { WebSocket, WebSocketServer } from 'ws'
 
 /** As many as a world has tribes. */
 const ROOM_SIZE = 4
+/**
+ * A player coming back may be here before the socket of the page it left is
+ * known to be dead, so a match under way may hold that many again.
+ */
+const RETURNING_SIZE = 2 * ROOM_SIZE
+/** What a match's players show to come back: long enough not to be guessed. */
+const isPass = (value) => typeof value === 'string' && value.length >= 16 && value.length <= 64
 /** An SDP with every codec line is a few KiB; nothing here needs more. */
 const MAX_MESSAGE_BYTES = 16 * 1024
 /** No 0/O or 1/I: a code is read out loud. */
@@ -53,7 +61,7 @@ function candidate(value) {
 }
 
 export function startSignal({ port = 8787, host = undefined, log = console.log } = {}) {
-  /** code → { members: Map<id, socket>, next id, locked } */
+  /** code → { members: Map<id, socket>, next id, locked, pass } */
   const rooms = new Map()
   const server = new WebSocketServer({ port, host, maxPayload: MAX_MESSAGE_BYTES })
   const send = (socket, message) => socket.readyState === WebSocket.OPEN && socket.send(JSON.stringify(message))
@@ -87,16 +95,21 @@ export function startSignal({ port = 8787, host = undefined, log = console.log }
         message = null
       }
       if (!message || typeof message !== 'object') return send(socket, { type: 'error', reason: 'not a message' })
-      if (message.type === 'create' && !room) return enter(freshCode(), { members: new Map(), next: 0, locked: false })
+      if (message.type === 'create' && !room) return enter(freshCode(), { members: new Map(), next: 0, locked: false, pass: null })
       if (message.type === 'join' && !room) {
         const code = typeof message.room === 'string' ? message.room.trim().toUpperCase() : ''
         const entry = rooms.get(code)
         if (!entry) return send(socket, { type: 'error', reason: `there is no room ${code}` })
-        if (entry.locked) return send(socket, { type: 'error', reason: `the match in room ${code} has started` })
-        if (entry.members.size >= ROOM_SIZE) return send(socket, { type: 'error', reason: `room ${code} is full` })
+        const back = entry.locked && entry.pass !== null && message.pass === entry.pass
+        if (entry.locked && !back) return send(socket, { type: 'error', reason: `the match in room ${code} has started` })
+        if (entry.members.size >= (back ? RETURNING_SIZE : ROOM_SIZE)) return send(socket, { type: 'error', reason: `room ${code} is full` })
         return enter(code, entry)
       }
-      if (message.type === 'lock' && room && you === 0) return void (room.locked = true)
+      if (message.type === 'lock' && room && you === 0) {
+        room.locked = true
+        room.pass = isPass(message.pass) ? message.pass : null
+        return
+      }
       if (message.type === 'signal' && room) {
         const target = room.members.get(message.to)
         if (!target || message.to === you) return

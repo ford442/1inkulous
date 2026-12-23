@@ -1,29 +1,33 @@
 /* global document, indexedDB, GPUTextureUsage, HTMLCanvasElement */
 /**
- * Saving in the game itself: `npm run test:save-page`.
+ * Putting a match down and picking it up in the game itself: `npm run test:page`.
  *
  * Opens the real page in headless Chromium (on its software WebGPU adapter),
  * plays a little, and goes through the menu as a player would: saves the
  * match, closes the page, finds it under Continue and Load, and carries on.
+ * Beside it two players meet in the lobby and one of them reloads its page.
  * Fails unless the match that comes back is the one that was put down — the
  * replay it exports has every checkpoint from before the save, and plays from
  * the first step — on the worker and with the core on the page; and unless a
- * save that has been damaged is refused in the menu with the match left alone.
+ * save that has been damaged is refused in the menu with the match left alone;
+ * and unless the reloaded player is back in the match, its tribe its own again.
  *
- * What a save holds is test:save's; this is IndexedDB, the menu and the page.
+ * What a save holds is test:save's, and what the players send each other
+ * test:rejoin's and test:netplay's; this is IndexedDB, the menus and the page.
  *
  * Needs the core built (`npm run build:wasm`) and Playwright's Chromium.
  */
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { createServer } from 'vite'
+import { startSignal } from '../server/signal.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 let chromium
 try {
   ;({ chromium } = createRequire(import.meta.url)('playwright'))
 } catch {
-  console.error('test:save-page needs Playwright with Chromium.')
+  console.error('test:page needs Playwright with Chromium.')
   process.exit(2)
 }
 
@@ -35,11 +39,14 @@ const check = (label, ok, detail = '') => {
 
 const server = await createServer({ root, logLevel: 'error', server: { port: 0, host: '127.0.0.1' } })
 await server.listen()
+const signal = await startSignal({ port: 0, host: '127.0.0.1', log: () => {} })
 const base = `http://127.0.0.1:${server.httpServer.address().port}/`
 const browser = await chromium.launch({
   args: [
     '--enable-unsafe-webgpu',
     '--enable-features=Vulkan',
+    // Host candidates as plain addresses, not mDNS names a container cannot resolve.
+    '--disable-features=WebRtcHideLocalIpsWithMdns',
     '--use-angle=swiftshader',
     '--use-webgpu-adapter=swiftshader',
   ],
@@ -93,9 +100,8 @@ const matchOn = (page) =>
     return { seed, commands: commands.length, first: commands[0]?.op, checkpoints: checkpoints.map((c) => [c.step, c.hash]), final }
   })
 
-async function visit(core) {
-  const say = (label, ok, detail) => check(`core on the ${core === 'main' ? 'page' : 'worker'}: ${label}`, ok, detail)
-  const kept = core === 'main' ? '&core=main' : ''
+/** A browser of its own, with what went wrong on its pages. */
+async function player() {
   const context = await browser.newContext({ viewport: { width: 480, height: 270 } })
   await context.addInitScript(offscreen)
   const errors = []
@@ -108,6 +114,7 @@ async function visit(core) {
     await page.goto(url)
     return page
   }
+  const quiet = () => errors.filter((text) => !/favicon|404/.test(text))
   /** Until the match has run `steps`. A page still loading, or being left, has none. */
   const played = async (page, steps) => {
     for (const until = performance.now() + 60_000; performance.now() < until; ) {
@@ -126,6 +133,13 @@ async function visit(core) {
     await page.keyboard.press('p')
     await page.locator('.menu h2').waitFor({ timeout: 5000 })
   }
+  return { context, open, played, openMenu, quiet }
+}
+
+async function visit(core) {
+  const say = (label, ok, detail) => check(`core on the ${core === 'main' ? 'page' : 'worker'}: ${label}`, ok, detail)
+  const kept = core === 'main' ? '&core=main' : ''
+  const { context, open, played, openMenu, quiet } = await player()
   const status = (page) => page.locator('.menu-status')
 
   const first = await open(`${base}?world=the-narrows&seed=99${kept}`)
@@ -183,23 +197,60 @@ async function visit(core) {
   ])
   await played(second, before.final.step + 5)
   say('Load goes to the one picked', (await matchOn(second)).seed === 99)
-  const loud = errors.filter((text) => !/favicon|404/.test(text))
-  say('without an error on the way', loud.length === 0, loud.slice(0, 3).join(' | '))
+  say('without an error on the way', quiet().length === 0, quiet().slice(0, 3).join(' | '))
   await context.close()
+}
+
+async function together() {
+  const say = (label, ok, detail) => check(`between two: ${label}`, ok, detail)
+  const [one, two] = [await player(), await player()]
+  const relay = `signal=ws://127.0.0.1:${signal.port}&stun=none`
+  const host = await one.open(`${base}?host&world=three-fires&${relay}`)
+  const code = await host.locator('.lobby-code strong').textContent()
+  const guest = await two.open(`${base}?join=${code}&${relay}`)
+  await host.getByRole('button', { name: 'Start the match' }).and(host.locator(':enabled')).click()
+  await Promise.all([one.played(host, 60), two.played(guest, 60)])
+  const address = new URL(guest.url()).searchParams
+  say('a page in a match goes by the way back to it', address.get('rejoin') === code && !address.has('join') && address.get('stun') === 'none',
+    new URL(guest.url()).search)
+
+  const before = await matchOn(guest)
+  await guest.reload()
+  await two.played(guest, before.final.step + 40)
+  await host.waitForFunction(() => document.body.innerText.includes('is back, from step'), null, { timeout: 30_000 })
+  await two.played(guest, before.final.step + 160)
+  // The guest first: the host then has at least the checkpoints it has, or will within a step or two.
+  const theirs = await matchOn(guest)
+  await one.played(host, theirs.final.step)
+  const ours = await matchOn(host)
+  const hashes = new Map(ours.checkpoints)
+  const shared = theirs.checkpoints.filter(([step]) => hashes.has(step))
+  say('reloading it goes back to the match, which is the same on both', shared.length >= 2 &&
+    shared.every(([step, hash]) => hashes.get(step) === hash) && theirs.first === 'seedMatch',
+    `reloaded at step ${before.final.step}, now at ${theirs.final.step}, ${shared.length} checkpoints equal`)
+  say('without an error on the way', one.quiet().length + two.quiet().length === 0, [...one.quiet(), ...two.quiet()].slice(0, 3).join(' | '))
+
+  const stranger = await one.open(`${base}?rejoin=${code}&${relay}`)
+  await stranger.locator('.lobby-status').filter({ hasText: 'was not in the match' }).waitFor()
+  await stranger.getByRole('button', { name: 'Play alone' }).click()
+  await one.played(stranger, 5)
+  say('a tab that was not in it is told so, and can play alone', !stranger.url().includes('rejoin'), new URL(stranger.url()).search)
+  await Promise.all([one.context.close(), two.context.close()])
 }
 
 try {
   // Two players' browsers as far as the pages can tell, so side by side.
-  await Promise.all(['worker', 'main'].map(visit))
+  await Promise.all([visit('worker'), visit('main'), together()])
 } catch (error) {
   check('the page did what was asked of it', false, String(error))
 } finally {
   await browser.close()
   await server.close()
+  await signal.close()
 }
 
 if (failed) {
-  console.error('\nsave page check failed')
+  console.error('\npage check failed')
   process.exit(1)
 }
-console.log('\nsave page check passed')
+console.log('\npage check passed')

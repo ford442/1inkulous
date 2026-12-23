@@ -74,7 +74,7 @@ async function chooseWorld(flags: Flags, catalog: Catalog | null, progress: Prog
  * be reloaded after that. One that is there but cannot be read is an error.
  */
 async function savedMatch(flags: Flags): Promise<SavedGame | null> {
-  if (flags.load === null || flags.host || flags.join) {
+  if (flags.load === null) {
     return null
   }
   const saved = await (await openSaveStore()).load(flags.load)
@@ -91,8 +91,9 @@ function loadWorld(ref: WorldRef): Promise<Scenario> {
 
 /**
  * `?host` makes a room for the world this page would play, `?join[=CODE]`
- * joins one; either waits in the lobby until the match is agreed. Null when
- * there is no lobby, or the player walked out of it to play alone.
+ * joins one; either waits in the lobby until the match is agreed. `?rejoin=
+ * CODE` goes back to one this tab was in. Null when there is no lobby, or the
+ * player walked out of it to play alone.
  */
 async function lobbyFor(
   flags: Flags,
@@ -100,24 +101,32 @@ async function lobbyFor(
   offer: () => Promise<{ world: WorldRef; scenario: Scenario; seed: number }>,
 ): Promise<AgreedMatch | null> {
   const hosting = flags.host
-  if (!hosting && !flags.join) {
+  if (!hosting && !flags.join && flags.rejoin === null) {
     return null
   }
   // Loaded only here: single player never downloads the lobby or WebRTC.
-  const { enterLobby } = await import('./net/play')
-  const agreed = await enterLobby({
-    core,
-    load: loadWorld,
-    offer: hosting ? await offer() : null,
-    code: hosting ? null : (flags.join?.code ?? null),
-  })
+  const { enterLobby, rejoinMatch } = await import('./net/play')
+  const agreed =
+    flags.rejoin !== null
+      ? await rejoinMatch({ room: flags.rejoin, core, load: loadWorld })
+      : await enterLobby({
+          core,
+          load: loadWorld,
+          offer: hosting ? await offer() : null,
+          code: hosting ? null : (flags.join?.code ?? null),
+        })
   if (!agreed) {
     // Alone, then: the same world without the lobby, or the campaign.
-    const rest = Object.fromEntries([...new URLSearchParams(location.search)].filter(([key]) => key !== 'host' && key !== 'join'))
+    const rest = Object.fromEntries([...new URLSearchParams(location.search)].filter(([key]) => !['host', 'join', 'rejoin'].includes(key)))
     goTo(rest)
     await new Promise(() => {})
   }
   return agreed
+}
+
+/** The flags that name a world. */
+function worldFlags(ref: WorldRef): Record<string, string> {
+  return 'world' in ref ? { world: ref.world } : { random: String(ref.random) }
 }
 
 /** Goes to another world: a navigation, because a page builds one world. */
@@ -179,7 +188,13 @@ async function main() {
     return { world: offered.ref, scenario: offered.scenario, seed: seed ?? offered.scenario.seed }
   })
   // A save brings its own world, as it was when the match began.
-  const saved = await savedMatch(flags)
+  const saved = multiplayer ? null : await savedMatch(flags)
+  // Reloading a match's page goes back to the match; once that is over, to
+  // where the page was opened, or its world when it was opened to come back.
+  const openedOn = multiplayer?.returning
+    ? `?${worldQuery(worldFlags(multiplayer.plan.world), location.search)}`
+    : location.search
+  const place = multiplayer ? (await import('./net/play')).keepPlace(multiplayer) : null
   const choice: WorldChoice = multiplayer
     ? { scenario: multiplayer.scenario, ref: multiplayer.plan.world, campaignId: null, fromEditor: false }
     : saved
@@ -204,6 +219,10 @@ async function main() {
   // and nothing runs on the clock while a world is being made.
   const worker = editing ? null : await moveCoreToWorker(handle, multiplayer, flags)
   const live: SimulationClient = handle.current
+  if (multiplayer?.returning) {
+    // The match was sent, not played: all that led up to it is not news.
+    game.resync()
+  }
   hud.setStatus(
     worker
       ? `core ${simulation.version} on a worker (${worker.transport} snapshots)`
@@ -215,7 +234,11 @@ async function main() {
     multiplayer && worker
       ? (await import('./net/play')).watchMatch(multiplayer, worker, scenario, {
           saveReplay: () => void saveReplay(handle),
-          leave: () => location.reload(),
+          rejoin: () => location.reload(),
+          leave: () => {
+            place?.forget()
+            goTo({})
+          },
         })
       : null
 
@@ -429,6 +452,10 @@ async function main() {
       if (!editor && !ended && game.match.outcome !== 'playing') {
         ended = true
         void saves.finish()
+        if (place) {
+          place.forget()
+          history.replaceState(null, '', openedOn || location.pathname)
+        }
         progress = endMatch(menu, game, hud, { catalog, progress, choice, scenario, saves: saving() })
       }
       saves.tick(live.elapsedMs)
@@ -487,7 +514,7 @@ function showWorldMenu(
         })
       },
       host: ref
-        ? () => goTo('world' in ref ? { host: '', world: ref.world } : { host: '', random: String(ref.random) })
+        ? () => goTo({ host: '', ...worldFlags(ref) })
         : null,
       join: () => goTo({ join: '' }),
       saves: actions.saves,
@@ -521,8 +548,7 @@ function playAgain(choice: WorldChoice, scenario: Scenario) {
   if (parseFlags(location.search).load === null) {
     location.reload()
   } else if (choice.ref) {
-    const seed = String(scenario.seed)
-    goTo('world' in choice.ref ? { world: choice.ref.world, seed } : { random: String(choice.ref.random), seed })
+    goTo({ ...worldFlags(choice.ref), seed: String(scenario.seed) })
   } else {
     saveDraft(stringifyScenario(scenario))
     goTo({ draft: '' })

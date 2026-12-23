@@ -44,7 +44,7 @@
     "test:replay": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-replay.ts",
     "test:lockstep": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-lockstep.ts",
     "test:save": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-save.ts",
-    "test:save-page": "node scripts/test-save-page.mjs",
+    "test:page": "node scripts/test-page.mjs",
     "test:rejoin": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-rejoin.ts",
     "test:lobby": "node --experimental-strip-types --import ./scripts/register-ts.mjs scripts/test-lobby.ts",
     "test:netplay": "node scripts/test-netplay.mjs",

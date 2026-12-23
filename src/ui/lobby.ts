@@ -1,4 +1,14 @@
-import { defaultTribes, openLobby, playableTribes, type AgreedMatch, type Lobby, type LobbyOptions, type WorldRef } from '../net/lobby'
+import {
+  defaultTribes,
+  openLobby,
+  openRejoin,
+  playableTribes,
+  type AgreedMatch,
+  type Lobby,
+  type LobbyOptions,
+  type RejoinOptions,
+  type WorldRef,
+} from '../net/lobby'
 import type { Scenario } from '../world/schema'
 
 /**
@@ -189,5 +199,51 @@ export function runLobbyPanel(options: LobbyPanelOptions): Promise<AgreedMatch |
     } else {
       askForCode('')
     }
+  })
+}
+
+/**
+ * Going back to a match this page's tab was in: tries at once, and again as
+ * often as the player likes. `place` is null when the tab has none to go back
+ * to. Resolves as the lobby's panel does.
+ */
+export function runRejoinPanel(
+  options: Omit<RejoinOptions, 'place'> & {
+    readonly place: RejoinOptions['place'] | null
+    readonly room: string
+    readonly parent?: HTMLElement
+  },
+): Promise<AgreedMatch | null> {
+  const panel = element('div', '', 'menu lobby')
+  panel.setAttribute('role', 'dialog')
+  ;(options.parent ?? document.body).append(panel)
+  const status = element('p', '', 'lobby-status')
+  status.setAttribute('role', 'status')
+
+  return new Promise((resolve) => {
+    const done = (match: AgreedMatch | null) => {
+      panel.remove()
+      resolve(match)
+    }
+    const row = element('div', '', 'menu-row')
+    const alone = button('Play alone', () => done(null))
+    const attempt = async () => {
+      const { place, room } = options
+      if (!place) {
+        status.textContent = `This tab was not in the match in room ${room}: only a page that was playing it can come back.`
+        row.replaceChildren(alone)
+        return
+      }
+      status.textContent = `Going back to the match in room ${room}…`
+      row.replaceChildren()
+      try {
+        done(await openRejoin({ ...options, place }))
+      } catch (error) {
+        status.textContent = `Could not rejoin: ${error instanceof Error ? error.message : String(error)}`
+        row.replaceChildren(button('Try again', () => void attempt()), alone)
+      }
+    }
+    panel.replaceChildren(element('h2', 'Rejoin the match'), status, row)
+    void attempt()
   })
 }

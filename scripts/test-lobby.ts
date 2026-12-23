@@ -5,7 +5,8 @@
  * - The relay (server/signal.mjs) makes rooms by code, lets up to four in,
  *   says who came and went, and hands an SDP or ICE candidate from one member
  *   to another — copied field by field, so anything else (a frame, a command)
- *   is refused, not passed on. Once locked, a room takes nobody new.
+ *   is refused, not passed on. Once locked, a room takes nobody new, but
+ *   lets back in whoever shows the pass its match was locked with.
  * - The lobby's pure parts: the fingerprint two members compare (the world's
  *   canonical text, the core version, the command table) and the reason given
  *   when they differ; the tribes people can play and who gets which; the
@@ -33,7 +34,7 @@ import {
 import { COMMAND_TABLE_ID } from '../src/sim/commands.ts'
 import { netLine } from '../src/ui/hud.ts'
 import { cleanCode, memberLabel } from '../src/ui/lobby.ts'
-import { desyncText } from '../src/net/play.ts'
+import { desyncText, readPlace, rejoinQuery } from '../src/net/play.ts'
 import { parseScenario, type Scenario } from '../src/world/schema.ts'
 import { skirmishWorld } from '../src/world/skirmish.ts'
 import { readFileSync } from 'node:fs'
@@ -154,13 +155,37 @@ async function member(port: number) {
     const stillOpen = await late.next((m) => m.type === 'room')
     check('only the maker can lock a room', stillOpen !== null)
     late.close()
-    host.send({ type: 'lock' })
+    const pass = 'c0ffee'.repeat(5)
+    host.send({ type: 'lock', pass })
     await new Promise((resolve) => setTimeout(resolve, 100))
     const later = await member(relay.port)
     later.send({ type: 'join', room: code })
     const started = await later.next((m) => m.type === 'error')
     check('a locked room takes nobody new', String(started?.reason).includes('started'), String(started?.reason))
-    later.close()
+    later.send({ type: 'join', room: code, pass: 'c0ffee'.repeat(4) })
+    check('nor for a pass that is not the match\'s', (await later.next((m) => m.type === 'error')) !== null)
+    // The page it left may not be known to be gone yet: past four, for a while.
+    const back = [await member(relay.port), await member(relay.port), await member(relay.port)]
+    for (const socket of back) socket.send({ type: 'join', room: code, pass })
+    const returned = await Promise.all(back.map((socket) => socket.next((m) => m.type === 'room')))
+    check('but a player who shows it is let back in, as a new member', returned.every((m) => m !== null) &&
+      Number(returned[0]?.you) > Number(fourth?.you) && (returned[0]?.peers as number[]).includes(0),
+      returned.map((m) => String(m?.you)).join(', '))
+    const more = [await member(relay.port), await member(relay.port), await member(relay.port)]
+    for (const socket of more) socket.send({ type: 'join', room: code, pass })
+    const answers = await Promise.all(more.map((socket) => socket.next()))
+    check('though not without end', answers.some((m) => String(m?.reason).includes('full')))
+    for (const socket of [later, ...back, ...more]) socket.close()
+
+    const open = await member(relay.port)
+    open.send({ type: 'create' })
+    const plain = String((await open.next((m) => m.type === 'room'))?.room)
+    open.send({ type: 'lock' })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const none = await member(relay.port)
+    none.send({ type: 'join', room: plain, pass: null })
+    check('a room locked without a pass has no way back', (await none.next((m) => m.type === 'error')) !== null)
+    for (const socket of [open, none]) socket.close()
 
     for (const socket of [host, guest, others[0]!]) socket.close()
     await new Promise((resolve) => setTimeout(resolve, 200))
@@ -238,6 +263,14 @@ const random = skirmishWorld(7)
   check('the desync panel names the checkpoint and both hashes', desync.includes('step 1300') && desync.includes('1a2b3c4d') && desync.includes('deadbeef') && desync.includes('Red'), desync)
   check('the code box takes a code however it is typed', cleanCode(' kr-bvk ') === 'KRBVK')
   check('the host\'s list names members', memberLabel(0, true, '0.15.0') === 'You (host)' && memberLabel(2, false, '0.15.0') === 'Player 3 · core 0.15.0')
+
+  const place = { room: 'KRBVK', peer: 2, pass: 'c0ffee' }
+  check('a tab\'s place in a match reads back, and nothing else does',
+    JSON.stringify(readPlace(JSON.stringify(place))) === JSON.stringify(place) &&
+      [null, '', '{', '7', '{"room":"KRBVK","peer":"2","pass":"x"}'].every((text) => readPlace(text) === null))
+  check('the way back keeps how the page is run, and drops what it was opened to play',
+    rejoinQuery('KRBVK', '?host&world=three-fires&seed=4&signal=ws://r:1&stun=none') === '?signal=ws%3A%2F%2Fr%3A1&stun=none&rejoin=KRBVK',
+    rejoinQuery('KRBVK', '?host&world=three-fires&seed=4&signal=ws://r:1&stun=none'))
 
   const page = { protocol: 'https:', hostname: 'game.example' }
   const plain = netConfig(new URLSearchParams(), {}, page)

@@ -29,6 +29,8 @@ export type Flags = {
   readonly host: boolean
   /** `?join[=CODE]` joins a room; null when the flag is absent. */
   readonly join: { readonly code: string | null } | null
+  /** `?rejoin=<CODE>`: back to the match in that room, which this tab was playing. */
+  readonly rejoin: string | null
 }
 
 /** Flags that describe how the page is run, and so survive a move to another world. */
@@ -53,6 +55,7 @@ export function parseFlags(search: string): Flags {
     seed: Number.isInteger(seed) ? seed >>> 0 : null,
     host: params.has('host'),
     join: params.has('join') ? { code: params.get('join') || null } : null,
+    rejoin: params.get('rejoin') || null,
   }
 }
 

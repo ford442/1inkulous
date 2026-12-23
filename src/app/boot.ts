@@ -30,7 +30,14 @@ export async function moveCoreToWorker(
     // A match's clock is every page's: it runs on the worker, and a hidden
     // tab keeps it going rather than holding everyone up.
     const worker = match
-      ? await handle.moveToWorker(thread, { shared, lockstep: { self: match.self, seats: match.seats } }, match.net)
+      ? await handle.moveToWorker(
+          thread,
+          {
+            shared,
+            lockstep: { self: match.self, seats: match.seats, ...(match.returning ? { returning: match.returning } : {}) },
+          },
+          match.net,
+        )
       : await handle.moveToWorker(thread, { shared })
     if (!match) {
       document.addEventListener('visibilitychange', () =>
@@ -41,6 +48,11 @@ export async function moveCoreToWorker(
     return worker
   } catch (error) {
     thread?.terminate()
+    if (match?.returning) {
+      throw new Error(`This page could not rejoin the match: ${error instanceof Error ? error.message : String(error)}`, {
+        cause: error,
+      })
+    }
     if (match) {
       throw new Error(`A match needs the core on a worker, and it would not start there: ${String(error)}`, {
         cause: error,

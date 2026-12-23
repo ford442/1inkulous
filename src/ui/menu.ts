@@ -71,6 +71,8 @@ export type StoppedModel = { readonly title: string; readonly text: string }
 export type StoppedActions = {
   /** Downloads this page's replay of the match. */
   replay: () => void
+  /** Goes back to the match; null when there is no going back. */
+  rejoin: (() => void) | null
   leave: () => void
 }
 
@@ -253,6 +255,9 @@ export function createMenu(parent: HTMLElement = document.body): Menu {
       text.textContent = model.text
       const row = document.createElement('div')
       row.className = 'menu-row'
+      if (actions.rejoin) {
+        row.append(button('Rejoin the match', actions.rejoin))
+      }
       row.append(button('Download my replay', actions.replay), button('Leave the match', actions.leave))
       open([title, text, row])
     },

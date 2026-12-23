@@ -31,7 +31,7 @@ const budget = (name, pass, detail = '') =>
 const m = await createCoreModule()
 const version = m.UTF8ToString(m._core_version_text())
 ok('version string', version === '0.16.0', version)
-ok('encoded version matches', m._core_version() === 1500, String(m._core_version()))
+ok('encoded version matches', m._core_version() === 1600, String(m._core_version()))
 
 // default step
 m._core_init(0)

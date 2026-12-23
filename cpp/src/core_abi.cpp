@@ -9,8 +9,7 @@
 
 #include <vector>
 
-namespace inkulous {
-namespace abi {
+namespace inkulous::abi {
 
 // One world per module, matching the single world a match is played on. It is
 // created on first use and lives for the session; core_init only re-times it.
@@ -37,8 +36,7 @@ int write_route(const std::vector<NavPoint>& route) {
   return static_cast<int>(route.size());
 }
 
-}  // namespace abi
-}  // namespace inkulous
+}  // namespace inkulous::abi
 
 namespace {
 

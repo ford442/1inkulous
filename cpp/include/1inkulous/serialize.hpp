@@ -102,14 +102,9 @@ class Writer {
   void require(bool) {}
 
  private:
-  void little_endian(std::uint64_t v, int bytes) {
-    if (out_ != nullptr) {
-      for (int i = 0; i < bytes; ++i) {
-        out_[size_ + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(v >> (8 * i));
-      }
-    }
-    size_ += static_cast<std::size_t>(bytes);
-  }
+  // Out of line, as the Reader's is: hundreds of fields come through here, and
+  // the core is downloaded far more often than a match is saved.
+  void little_endian(std::uint64_t v, int bytes);
 
   std::uint8_t* out_;
   std::size_t size_ = 0;
@@ -134,11 +129,7 @@ class Reader {
     }
   }
   // A rule a loaded value has to keep.
-  void require(bool kept) {
-    if (!kept && !trusted_) {
-      fail(SnapshotError::kBadValue);
-    }
-  }
+  void require(bool kept);
 
   void value(std::uint32_t& v) { v = static_cast<std::uint32_t>(little_endian(4)); }
   void value(std::int32_t& v) { v = static_cast<std::int32_t>(little_endian(4)); }
@@ -149,41 +140,18 @@ class Reader {
     v = byte != 0;
   }
   // Finite, always: nothing in a match is NaN or infinite.
-  void value(double& v) {
-    const std::uint64_t bits = little_endian(8);
-    require((bits & 0x7ff0000000000000u) != 0x7ff0000000000000u);
-    std::memcpy(&v, &bits, sizeof v);
-  }
-  void value(float& v) {
-    const auto bits = static_cast<std::uint32_t>(little_endian(4));
-    require((bits & 0x7f800000u) != 0x7f800000u);
-    std::memcpy(&v, &bits, sizeof v);
-  }
+  void value(double& v);
+  void value(float& v);
 
   // A direction, or something of its size: small enough that no sum of
   // squares overflows and no grid cell is out of an int's range.
-  void vec3(double v[3]) {
-    for (int i = 0; i < 3; ++i) {
-      value(v[i]);
-      require(v[i] >= -1e3 && v[i] <= 1e3);
-    }
-  }
+  void vec3(double v[3]);
   // A unit direction.
-  void unit3(double v[3]) {
-    vec3(v);
-    const double square = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-    require(square > 0.98 && square < 1.02);
-  }
+  void unit3(double v[3]);
   // An index into something `count` long, or -1 for none.
-  void id(std::int32_t& v, std::int32_t count) {
-    value(v);
-    require(v >= -1 && v < count);
-  }
+  void id(std::int32_t& v, std::int32_t count);
   // Something that only counts up, far from where an int would wrap.
-  void tally(std::int32_t& v) {
-    value(v);
-    require(v >= 0 && v <= (1 << 30));
-  }
+  void tally(std::int32_t& v);
   // An enum whose values run from 0 to `count` - 1.
   template <typename Enum>
   void choice(Enum& v, std::int32_t count) {
@@ -215,21 +183,7 @@ class Reader {
   }
 
  private:
-  std::uint64_t little_endian(int bytes) {
-    if (!ok()) {
-      return 0;
-    }
-    if (remaining() < static_cast<std::size_t>(bytes)) {
-      fail(SnapshotError::kTruncated);
-      return 0;
-    }
-    std::uint64_t v = 0;
-    for (int i = 0; i < bytes; ++i) {
-      v |= static_cast<std::uint64_t>(data_[at_ + static_cast<std::size_t>(i)]) << (8 * i);
-    }
-    at_ += static_cast<std::size_t>(bytes);
-    return v;
-  }
+  std::uint64_t little_endian(int bytes);
 
   const std::uint8_t* data_;
   std::size_t size_;

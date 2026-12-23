@@ -4,8 +4,8 @@ import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
   {
-    // Generated or built output, and the C++ tree.
-    ignores: ['dist/**', 'node_modules/**', 'cpp/**', 'src/wasm/core.js', 'src/wasm/core.wasm', 'src/assets/basis/basis_transcoder.js'],
+    // Generated or built output, the C++ tree, and the toolchains CI unpacks here.
+    ignores: ['emsdk/**', 'emsdk-cache/**', 'ktx-software/**', 'dist/**', 'node_modules/**', 'cpp/**', 'src/wasm/core.js', 'src/wasm/core.wasm', 'src/assets/basis/basis_transcoder.js'],
   },
   js.configs.recommended,
   tseslint.configs.recommended,

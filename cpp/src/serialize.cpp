@@ -16,6 +16,75 @@
 #include "1inkulous/core.hpp"
 
 namespace inkulous {
+
+// --- one field --------------------------------------------------------------
+
+[[gnu::noinline]] void Writer::little_endian(std::uint64_t v, int bytes) {
+  if (out_ != nullptr) {
+    for (int i = 0; i < bytes; ++i) {
+      out_[size_ + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(v >> (8 * i));
+    }
+  }
+  size_ += static_cast<std::size_t>(bytes);
+}
+
+[[gnu::noinline]] std::uint64_t Reader::little_endian(int bytes) {
+  if (!ok()) {
+    return 0;
+  }
+  if (remaining() < static_cast<std::size_t>(bytes)) {
+    fail(SnapshotError::kTruncated);
+    return 0;
+  }
+  std::uint64_t v = 0;
+  for (int i = 0; i < bytes; ++i) {
+    v |= static_cast<std::uint64_t>(data_[at_ + static_cast<std::size_t>(i)]) << (8 * i);
+  }
+  at_ += static_cast<std::size_t>(bytes);
+  return v;
+}
+
+[[gnu::noinline]] void Reader::require(bool kept) {
+  if (!kept && !trusted_) {
+    fail(SnapshotError::kBadValue);
+  }
+}
+
+[[gnu::noinline]] void Reader::value(double& v) {
+  const std::uint64_t bits = little_endian(8);
+  require((bits & 0x7ff0000000000000u) != 0x7ff0000000000000u);
+  std::memcpy(&v, &bits, sizeof v);
+}
+
+[[gnu::noinline]] void Reader::value(float& v) {
+  const auto bits = static_cast<std::uint32_t>(little_endian(4));
+  require((bits & 0x7f800000u) != 0x7f800000u);
+  std::memcpy(&v, &bits, sizeof v);
+}
+
+[[gnu::noinline]] void Reader::vec3(double v[3]) {
+  for (int i = 0; i < 3; ++i) {
+    value(v[i]);
+    require(v[i] >= -1e3 && v[i] <= 1e3);
+  }
+}
+
+[[gnu::noinline]] void Reader::unit3(double v[3]) {
+  vec3(v);
+  const double square = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+  require(square > 0.98 && square < 1.02);
+}
+
+[[gnu::noinline]] void Reader::id(std::int32_t& v, std::int32_t count) {
+  value(v);
+  require(v >= -1 && v < count);
+}
+
+[[gnu::noinline]] void Reader::tally(std::int32_t& v) {
+  value(v);
+  require(v >= 0 && v <= (1 << 30));
+}
+
 namespace {
 
 // Bytes a waypoint takes: the least a path's length can be held against.

@@ -163,6 +163,11 @@ export class ByteReader {
     return out
   }
 
+  /** Everything left. */
+  rest(): Uint8Array {
+    return this.raw(this.bytes.length - this.at)
+  }
+
   text(): string {
     return new TextDecoder().decode(this.raw(this.varuint()))
   }

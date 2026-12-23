@@ -40,6 +40,11 @@ export type Game = {
    * and the world above follow it. Throws for a planet of another size.
    */
   rebuild: (scenario: Scenario) => void
+  /**
+   * The core has moved on from the world built here in one jump (a match
+   * rejoined): what it was before is forgotten, so none of it reads as news.
+   */
+  resync: () => void
   /** Where the light comes from: riding with the camera, or a turning day. */
   sun: Sun
   /**
@@ -93,6 +98,11 @@ export type GameOptions = {
    * match leaves the AI as it is, since another page may still be playing.
    */
   players?: { readonly local: number; readonly humans: readonly number[] }
+  /**
+   * Called once the world is built, before anything here looks at it: where a
+   * saved match is put back on the core (`SimulationHandle.begin`).
+   */
+  built?: () => void
 }
 
 /**
@@ -113,6 +123,7 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
   // Its first command seeds the match, so it is the first thing a replay does.
   let world = buildWorld(simulation, scenario, buildOptions)
   const { planet, terrain } = world
+  options.built?.()
 
   const camera = createCamera({
     planetRadius: planet.radius,
@@ -154,6 +165,15 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
   // shaman: the world stops playing at the moment it was won.
   let decided = false
 
+  /** Whatever the old world landed or said is not this one's. */
+  const forget = () => {
+    spellEvents.poll()
+    gameEvents.reset()
+    landings = []
+    events = []
+    effects = []
+  }
+
   const state = {
     clearColor: [0.04, 0.05, 0.09] as [number, number, number],
   }
@@ -182,13 +202,9 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
       world = { ...world, ...populated, scenario: next }
       match = createMatch(world, simulation, players?.local)
       decided = false
-      // Whatever the old world landed or said is not this one's.
-      spellEvents.poll()
-      gameEvents.reset()
-      landings = []
-      events = []
-      effects = []
+      forget()
     },
+    resync: forget,
     sun,
     takeSpellLandings() {
       const taken = landings

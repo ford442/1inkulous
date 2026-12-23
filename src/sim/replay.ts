@@ -69,6 +69,8 @@ export type CommandRecorder = {
    * a match. A command that carries a tribe keeps it.
    */
   record: (command: Command & { readonly tribe?: number }) => void
+  /** Adds a command already stamped: one from a saved match, say. */
+  append: (command: StampedCommand) => void
 }
 
 /** A log that carries on from `initial`, which must already be stamped. */
@@ -76,6 +78,7 @@ export function createRecorder(clock: Clock, initial: readonly StampedCommand[] 
   const commands: StampedCommand[] = [...initial]
   return {
     commands,
+    append: (command) => void commands.push(command),
     record(command) {
       if (!isRecorded(command.op)) {
         return

@@ -17,6 +17,7 @@ import {
   type FromHost,
   type HostOptions,
   type Query,
+  type Resume,
   type SnapshotLayout,
   type SnapshotView,
   type ToHost,
@@ -33,6 +34,7 @@ import { SpellResult, type Spell } from './spell'
 import type { Role } from './role'
 import type { Replay, StampedCommand } from './replay'
 import type { NetEvent } from './lockstep'
+import type { MatchState } from './save'
 
 /** How a lockstep match stands, from the latest snapshot. All quiet in single player. */
 export type LockstepStatus = {
@@ -81,6 +83,8 @@ export type WorkerSimulation = SimulationClient & {
   flush: () => Promise<void>
   /** The match so far, from the host's log: after every command sent before the call. */
   exportReplay: () => Promise<Replay>
+  /** The match as it stands, to save: after every command sent before the call. */
+  saveMatch: () => Promise<MatchState>
   /** Lockstep's state as of the latest snapshot. */
   readonly lockstep: LockstepStatus
   /** Desyncs, peers gone and commands refused since the last call, oldest first. */
@@ -111,6 +115,13 @@ export function stepAlphaAt(pendingMs: number, clockAt: number, stepMs: number, 
  * report the same digest, or this rejects. Afterwards `shadow` is only a mirror
  * of the ground: its heights follow each snapshot, so picking can ask it the
  * height under a ray without a round trip. Nothing else of it is read again.
+ *
+ * With `resume` the match had already begun: `shadow` stands where the saved
+ * one did, `log` is still only what built the world, and the host loads the
+ * state instead of playing up to it. A peer coming back to a lockstep match
+ * (`options.lockstep.returning`) starts from whatever the others send, which
+ * `shadow` knows nothing of: the core's own check of that state stands in for
+ * the comparison.
  */
 export function connectWorkerSimulation(
   port: ClientPort,
@@ -119,9 +130,11 @@ export function connectWorkerSimulation(
   options: HostOptions = {},
   /** A lockstep match's transport end, handed to the host (see HostOptions.lockstep). */
   net?: MessagePort,
+  resume?: Resume,
 ): Promise<WorkerSimulation> {
   const expected = stateDigest(shadow)
   const expectedHash = shadow.stateHash()
+  const elsewhere = options.lockstep?.returning !== undefined
   const send = (message: ToHost, transfer: Transferable[] = []) => port.postMessage(message, transfer)
 
   let layout: SnapshotLayout | null = null
@@ -151,7 +164,10 @@ export function connectWorkerSimulation(
           incoming = message.buffer
           return
         case 'ready': {
-          if (message.digest !== expected || message.hash !== expectedHash) {
+          // A loaded state is drawn standing still for a step, so its digest,
+          // which takes in the previous poses, need not be the shadow's.
+          const alike = message.hash === expectedHash && (resume !== undefined || message.digest === expected)
+          if (!elsewhere && !alike) {
             reject(
               new Error(
                 `The worker's core rebuilt a different world (digest ${message.digest} vs ${expected}, ` +
@@ -187,11 +203,10 @@ export function connectWorkerSimulation(
           return
       }
     }
-    if (net) {
-      send({ type: 'init', options, log, net }, [net])
-    } else {
-      send({ type: 'init', options, log })
-    }
+    send(
+      { type: 'init', options, log, ...(resume ? { resume } : {}), ...(net ? { net } : {}) },
+      net ? [net] : [],
+    )
   })
 
   function build(transport: 'shared' | 'transfer'): WorkerSimulation {
@@ -275,6 +290,15 @@ export function connectWorkerSimulation(
         }
         return latest
       }
+    }
+
+    /** Something only the host has whole, as it is after every command sent so far. */
+    function ask<V>(type: 'replay' | 'save'): Promise<V> {
+      flushQueue()
+      const id = nextId++
+      const answer = new Promise<V>((done) => answers.set(id, (value) => done(value as V)))
+      send({ type, id })
+      return answer
     }
 
     const hutSiteAnswer = latestAnswer<HutSiteReport>('hutSite', {
@@ -398,13 +422,10 @@ export function connectWorkerSimulation(
         })
         return done
       },
-      exportReplay() {
-        flushQueue()
-        const id = nextId++
-        const replay = new Promise<Replay>((done) => answers.set(id, (value) => done(value as Replay)))
-        send({ type: 'replay', id })
-        return replay
-      },
+      exportReplay: () => ask<Replay>('replay'),
+      saveMatch: () => ask<MatchState>('save'),
+      saveState: offThread('saveState') as () => Uint8Array,
+      loadState: offThread('loadState'),
       get lockstep(): LockstepStatus {
         const mask = header(H.netWaiting)
         const waitingFor: number[] = []

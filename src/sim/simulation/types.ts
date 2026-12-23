@@ -211,6 +211,19 @@ export type Simulation = {
   readonly checkpointEvery: number
 
   /**
+   * The whole match as bytes (cpp/include/1inkulous/serialize.hpp), but for the
+   * planet's graph, which whoever loads it has built already. Throws before
+   * there is a graph to stand on. Not a command: nothing changes.
+   */
+  saveState: () => Uint8Array
+  /**
+   * Puts a saved match back, on the same planet it was saved on: from here the
+   * core runs as the one that saved it would have. Throws a `SnapshotRefused`,
+   * and leaves the core as it was, for bytes it will not take.
+   */
+  loadState: (state: Uint8Array) => void
+
+  /**
    * Uploads the walkable graph and seeds the terrain with `heights`, one per
    * node — the generated field. Done once: from then on the core owns the
    * heights, and only the terrain calls below change them.

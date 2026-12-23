@@ -21,12 +21,16 @@ export type Flags = {
   readonly random: number | null
   /** `?world=<id>`: a shipped world. */
   readonly world: string | null
+  /** `?load=<slot>`: a saved match, picked up where it was put down. */
+  readonly load: string | null
   /** `?seed=`: the match seed, overriding the world's own. */
   readonly seed: number | null
   /** `?host` makes a room for the world this page would play. */
   readonly host: boolean
   /** `?join[=CODE]` joins a room; null when the flag is absent. */
   readonly join: { readonly code: string | null } | null
+  /** `?rejoin=<CODE>`: back to the match in that room, which this tab was playing. */
+  readonly rejoin: string | null
 }
 
 /** Flags that describe how the page is run, and so survive a move to another world. */
@@ -47,9 +51,11 @@ export function parseFlags(search: string): Flags {
     draft: params.has('draft'),
     random: random === null ? null : Number.isInteger(randomSeed) ? randomSeed : 1,
     world: params.get('world'),
+    load: params.get('load'),
     seed: Number.isInteger(seed) ? seed >>> 0 : null,
     host: params.has('host'),
     join: params.has('join') ? { code: params.get('join') || null } : null,
+    rejoin: params.get('rejoin') || null,
   }
 }
 

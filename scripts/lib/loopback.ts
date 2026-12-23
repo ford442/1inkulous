@@ -16,7 +16,7 @@
  */
 import { serveCore, type HostHooks, type HostPort } from '../../src/sim/host.ts'
 import type { NetEvent } from '../../src/sim/lockstep.ts'
-import type { HostOptions, NetToHost, Seat } from '../../src/sim/protocol.ts'
+import type { HostOptions, HostToNet, NetToHost, Seat } from '../../src/sim/protocol.ts'
 import type { StampedCommand } from '../../src/sim/replay.ts'
 import type { Simulation } from '../../src/sim/simulation.ts'
 import { connectWorkerSimulation, type ClientPort, type WorkerSimulation } from '../../src/sim/workerClient.ts'
@@ -63,6 +63,15 @@ export type Loopback = {
   cut: (peer: number, others: readonly number[]) => void
   /** Tells `to`'s host that `peer` has gone, as a transport would. */
   reportLeft: (to: number, peer: number) => void
+  /** `peer`'s page closes: its host stops, and every other host is told, each up to `within` ms later. */
+  leave: (peer: number, within?: number) => void
+  /**
+   * `peer`'s place taken up again by a new host, on a world built from the same
+   * log. Resolves once it has been sent the match, which takes ticks: keep
+   * them coming meanwhile. Replaces its entry in `peers`. If it rejects, the
+   * page is still there and still linked: `leave` it, as closing it would.
+   */
+  rejoin: (peer: number) => Promise<Peer>
   /** How many messages, and bytes, the network has carried. */
   readonly traffic: { messages: number; bytes: number }
   dispose: () => void
@@ -92,8 +101,16 @@ export async function startLoopback(options: LoopbackOptions): Promise<Loopback>
   const traffic = { messages: 0, bytes: 0 }
   const netEnds: MessagePort[] = []
   const peers: Peer[] = []
+  /** Peers with no host at all, and those whose host is waiting to be sent the match. */
+  const away = new Set<number>()
+  const joining = new Set<number>()
+  /** Hosts still loading: the clock stands until they have spoken, so a seed plays out the same each time. */
+  const loading = new Map<number, Promise<void>>()
+  /** Told later: which host, of whom, when. */
+  let notices: { at: number; to: number; peer: number }[] = []
+  const tell = (to: number, message: NetToHost) => netEnds[to]!.postMessage(message)
 
-  for (let index = 0; index < options.seats.length; index += 1) {
+  const start = async (index: number, returning?: { absent: number[] }): Promise<Peer> => {
     const channel = new MessageChannel()
     const net = new MessageChannel()
     let core: Simulation | null = null
@@ -105,11 +122,14 @@ export async function startLoopback(options: LoopbackOptions): Promise<Loopback>
       },
     })
     const ours = net.port1
-    netEnds.push(ours)
+    netEnds[index] = ours
+    let spoke = () => {}
+    if (returning) loading.set(index, new Promise((done) => (spoke = done)))
     ours.onmessage = (event: MessageEvent) => {
-      const { bytes } = event.data as { bytes: ArrayBuffer }
+      spoke()
+      const { bytes, to: only } = event.data as HostToNet
       for (let to = 0; to < options.seats.length; to += 1) {
-        if (to === index || cuts.has(`${index}>${to}`)) continue
+        if (to === index || (only !== undefined && to !== only) || cuts.has(`${index}>${to}`)) continue
         const base = options.network.latencyMs
         let latency = base * (1 + options.network.jitter * (2 * random() - 1))
         if (random() < options.network.reorder) latency += base * random()
@@ -125,13 +145,22 @@ export async function startLoopback(options: LoopbackOptions): Promise<Loopback>
       {
         clock: 'manual',
         ...options.host,
-        lockstep: { self: index, seats: options.seats, ...options.host?.lockstep },
+        lockstep: { self: index, seats: options.seats, ...options.host?.lockstep, ...(returning ? { returning } : {}) },
       },
       net.port2,
     )
     if (!core) throw new Error(`peer ${index}'s host never handed over its core`)
-    peers.push({ index, client, core, events: [] })
+    return { index, client, core, events: [] }
   }
+  for (let index = 0; index < options.seats.length; index += 1) peers.push(await start(index))
+
+  const cut = (peer: number, others: readonly number[]) => {
+    for (const other of others) {
+      cuts.add(`${peer}>${other}`)
+      cuts.add(`${other}>${peer}`)
+    }
+  }
+  const others = (peer: number) => peers.map((other) => other.index).filter((other) => other !== peer)
 
   const deliver = () => {
     inFlight.sort((a, b) => a.at - b.at || a.order - b.order)
@@ -152,28 +181,59 @@ export async function startLoopback(options: LoopbackOptions): Promise<Loopback>
     },
     traffic,
     async tick(ms: number) {
+      await Promise.all(loading.values())
+      loading.clear()
       now += ms
       deliver()
+      for (const { to, peer } of notices.filter((notice) => notice.at <= now)) {
+        if (!away.has(to)) tell(to, { type: 'left', peer })
+      }
+      notices = notices.filter((notice) => notice.at > now)
       // Let the hosts take what was delivered before their clocks move.
       await settle()
-      for (const peer of peers) peer.client.advance(ms)
-      await Promise.all(peers.map((peer) => peer.client.flush()))
+      const here = peers.filter((peer) => !away.has(peer.index) && !joining.has(peer.index))
+      for (const peer of here) peer.client.advance(ms)
+      await Promise.all(here.map((peer) => peer.client.flush()))
       // And let what they sent reach the network before the next tick.
       await settle()
-      for (const peer of peers) {
+      for (const peer of here) {
         // Swap in the newest snapshot, as a frame would: the lockstep status is read from it.
         peer.client.tick(0)
         peer.events.push(...peer.client.takeNetEvents())
       }
     },
-    cut(peer, others) {
-      for (const other of others) {
-        cuts.add(`${peer}>${other}`)
-        cuts.add(`${other}>${peer}`)
-      }
+    cut,
+    reportLeft: (to, peer) => tell(to, { type: 'left', peer }),
+    leave(peer, within = 0) {
+      // Whatever it had sent and nobody has yet may or may not have made it out.
+      cut(peer, others(peer))
+      away.add(peer)
+      joining.delete(peer)
+      peers[peer]!.client.dispose()
+      for (const to of others(peer)) notices.push({ at: now + random() * within, to, peer })
     },
-    reportLeft(to, peer) {
-      netEnds[to]!.postMessage({ type: 'left', peer } satisfies NetToHost)
+    async rejoin(peer) {
+      // A new link: nothing from the old one comes over it, in either direction.
+      for (let i = inFlight.length - 1; i >= 0; i -= 1) {
+        if (inFlight[i]!.from === peer || inFlight[i]!.to === peer) inFlight.splice(i, 1)
+      }
+      netEnds[peer]!.close()
+      for (const to of others(peer)) {
+        // The old link's end is known by the time there is a new one.
+        if (notices.some((notice) => notice.to === to && notice.peer === peer)) tell(to, { type: 'left', peer })
+        if (away.has(to)) continue
+        tell(to, { type: 'joined', peer })
+        cuts.delete(`${peer}>${to}`)
+        cuts.delete(`${to}>${peer}`)
+      }
+      notices = notices.filter((notice) => notice.peer !== peer)
+      away.delete(peer)
+      joining.add(peer)
+      const back = start(peer, { absent: [...away] })
+      const joined = await back
+      peers[peer] = joined
+      joining.delete(peer)
+      return joined
     },
     dispose() {
       for (const peer of peers) peer.client.dispose()

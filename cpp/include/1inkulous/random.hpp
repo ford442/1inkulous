@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "1inkulous/serialize.hpp"
+
 // The match's one source of chance.
 //
 // Everything in the core that wants a random choice draws from the single
@@ -48,6 +50,10 @@ class MatchRandom {
   // What the match was last seeded with.
   std::uint32_t seed() const { return seed_; }
   std::uint32_t state() const { return state_; }
+
+  // Everything of this in a snapshot, and back. See serialize.hpp.
+  void save(Writer& out) const;
+  void load(Reader& in);
 
  private:
   std::uint32_t seed_ = kDefaultMatchSeed;

@@ -8,9 +8,7 @@
 
 #include "1inkulous/nav.hpp"
 
-namespace inkulous {
-namespace detail {
-
+namespace inkulous::detail {
 
 inline double dot3(const double a[3], const double b[3]) {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -44,5 +42,4 @@ inline std::int32_t clamp_int(std::int32_t value, std::int32_t low, std::int32_t
   return value < low ? low : value > high ? high : value;
 }
 
-}  // namespace detail
-}  // namespace inkulous
+}  // namespace inkulous::detail

@@ -29,7 +29,23 @@ export type MenuActions = {
   host: (() => void) | null
   /** Join someone else's room by its code. */
   join: () => void
+  saves: SaveActions
   close: () => void
+}
+
+/** A saved match in the list. */
+export type SaveLine = { readonly slot: string; readonly label: string }
+
+/** Saving and loading. Each may reject, with a message for the player. */
+export type SaveActions = {
+  /** Saves the match and resolves with what to say of it; null when there is none to save. */
+  save: (() => Promise<string>) | null
+  /** The match to continue: the newest save from before this one. */
+  latest: () => Promise<SaveLine | null>
+  list: () => Promise<readonly SaveLine[]>
+  /** Goes to a saved match. */
+  load: (slot: string) => Promise<void>
+  remove: (slot: string) => Promise<void>
 }
 
 export type EndModel = {
@@ -55,6 +71,8 @@ export type StoppedModel = { readonly title: string; readonly text: string }
 export type StoppedActions = {
   /** Downloads this page's replay of the match. */
   replay: () => void
+  /** Goes back to the match; null when there is no going back. */
+  rejoin: (() => void) | null
   leave: () => void
 }
 
@@ -68,6 +86,9 @@ export function standingLabel(world: MenuModel['worlds'][number]): string {
 export function endTitle(outcome: EndModel['outcome']): string {
   return outcome === 'won' ? 'Victory' : outcome === 'lost' ? 'Defeat' : 'Stalemate'
 }
+
+/** What went wrong, as the player is told it. */
+const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export type Menu = {
   readonly open: boolean
@@ -101,7 +122,54 @@ export function createMenu(parent: HTMLElement = document.body): Menu {
     panel.hidden = false
   }
 
-  return {
+  /** Runs what a button asks for, saying how it goes in `status`. */
+  const attempt = (status: HTMLElement, doing: string, action: () => Promise<string | void>) => {
+    status.textContent = doing
+    action().then(
+      (said) => (status.textContent = said ?? ''),
+      (error: unknown) => (status.textContent = reason(error)),
+    )
+  }
+  const statusLine = () => {
+    const status = document.createElement('p')
+    status.className = 'menu-status'
+    status.setAttribute('role', 'status')
+    return status
+  }
+
+  /** The saved matches, each to load or delete. */
+  const showSaves = (saves: SaveActions, back: () => void) => {
+    const title = document.createElement('h2')
+    title.textContent = 'Saved matches'
+    const list = document.createElement('ol')
+    list.className = 'menu-worlds menu-saves'
+    const status = statusLine()
+    const row = document.createElement('div')
+    row.className = 'menu-row'
+    row.append(button('Back', back))
+    const refresh = async () => {
+      const lines = await saves.list()
+      list.replaceChildren(
+        ...lines.map(({ slot, label }) => {
+          const item = document.createElement('li')
+          const remove = button('Delete', () =>
+            attempt(status, '', async () => {
+              await saves.remove(slot)
+              return refresh()
+            }),
+          )
+          remove.setAttribute('aria-label', `Delete ${label}`)
+          item.append(button(label, () => attempt(status, 'Loading…', () => saves.load(slot))), remove)
+          return item
+        }),
+      )
+      return lines.length === 0 ? 'There are no saved matches in this browser.' : ''
+    }
+    open([title, list, status, row])
+    attempt(status, '', refresh)
+  }
+
+  const menu: Menu = {
     get open() {
       return !panel.hidden
     },
@@ -143,7 +211,25 @@ export function createMenu(parent: HTMLElement = document.body): Menu {
         button('Play this world with others…', () => actions.host?.(), actions.host === null),
         button('Join a match…', actions.join),
       )
-      open([title, list, row, together, file])
+      const { saves } = actions
+      const status = statusLine()
+      const kept = document.createElement('div')
+      kept.className = 'menu-row'
+      const save = button('Save the match', () => {
+        if (saves.save) attempt(status, 'Saving…', saves.save)
+      }, saves.save === null)
+      kept.append(save, button('Load a match…', () => showSaves(saves, () => menu.showWorlds(model, actions))))
+      // Offered once it is known there is one; without a store there is none.
+      saves.latest().then(
+        (latest) => {
+          if (!latest) return
+          const resume = button('Continue', () => attempt(status, 'Loading…', () => saves.load(latest.slot)))
+          resume.title = latest.label
+          kept.prepend(resume)
+        },
+        () => {},
+      )
+      open([title, list, kept, status, row, together, file])
     },
     showEnd(model, actions) {
       const title = document.createElement('h2')
@@ -169,6 +255,9 @@ export function createMenu(parent: HTMLElement = document.body): Menu {
       text.textContent = model.text
       const row = document.createElement('div')
       row.className = 'menu-row'
+      if (actions.rejoin) {
+        row.append(button('Rejoin the match', actions.rejoin))
+      }
       row.append(button('Download my replay', actions.replay), button('Leave the match', actions.leave))
       open([title, text, row])
     },
@@ -176,4 +265,5 @@ export function createMenu(parent: HTMLElement = document.body): Menu {
       panel.hidden = true
     },
   }
+  return menu
 }

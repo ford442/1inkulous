@@ -178,7 +178,6 @@ bool TribeAi::try_patch_spell(std::int32_t tribe) {
   return false;
 }
 
-
 std::int32_t TribeAi::fleet(std::int32_t tribe) const {
   std::int32_t total = 0;
   for (std::int32_t b = 0; b < boats_->count(); ++b) {

@@ -1,5 +1,6 @@
 import { isCommandOp, type Command, type HostOptions } from './protocol'
 import { createRecorder, exportReplay, type Replay, type StampedCommand } from './replay'
+import { takeMatchState, type MatchState } from './save'
 import type { Simulation, SimulationClient } from './simulation'
 import { connectWorkerSimulation, type ClientPort, type WorkerSimulation } from './workerClient'
 
@@ -25,6 +26,14 @@ export type SimulationHandle = {
   moveToWorker: (port: ClientPort, options?: HostOptions, net?: MessagePort) => Promise<WorkerSimulation>
   /** The match so far, wherever the core is running. */
   exportReplay: () => Promise<Replay>
+  /**
+   * The world is built: what the core is told from here on is the match. With
+   * a saved one, puts it back and carries on from there. Throws, leaving the
+   * world as it was built, for a match saved on another.
+   */
+  begin: (saved?: MatchState) => void
+  /** The match as it stands, to save, wherever the core is running. */
+  saveMatch: () => Promise<MatchState>
 }
 
 export function createSimulationHandle(core: Simulation): SimulationHandle {
@@ -32,6 +41,8 @@ export function createSimulationHandle(core: Simulation): SimulationHandle {
   let current: SimulationClient = core
   let worker: WorkerSimulation | null = null
   let recording = true
+  // How many commands built the world; until `begin`, all of them.
+  let built: number | null = null
 
   const simulation = new Proxy(core, {
     get(_target, name) {
@@ -60,7 +71,16 @@ export function createSimulationHandle(core: Simulation): SimulationHandle {
       // or the worker would start from a world we have moved on from.
       recording = false
       try {
-        worker = await connectWorkerSimulation(port, core, recorder.commands, options, net)
+        const { commands } = recorder
+        // A match already under way goes over as it stands; a new one is
+        // played from its log, which proves the log is all it takes.
+        const begun = built !== null && (commands.length > built || core.stepCount > 0)
+        worker = await (begun
+          ? connectWorkerSimulation(port, core, commands.slice(0, built!), options, net, {
+              state: core.saveState(),
+              commands: commands.slice(built!),
+            })
+          : connectWorkerSimulation(port, core, commands, options, net))
         current = worker
         return worker
       } catch (error) {
@@ -70,6 +90,24 @@ export function createSimulationHandle(core: Simulation): SimulationHandle {
     },
     exportReplay() {
       return worker ? worker.exportReplay() : Promise.resolve(exportReplay(core, recorder.commands))
+    },
+    begin(saved) {
+      if (worker || built !== null) {
+        throw new Error('The match has already begun.')
+      }
+      if (saved) {
+        if (saved.stepMs !== core.stepMs) {
+          throw new Error(`The saved match steps every ${saved.stepMs}ms; this core every ${core.stepMs}ms.`)
+        }
+        core.loadState(saved.state)
+      }
+      built = recorder.commands.length
+      for (const command of saved?.commands ?? []) recorder.append(command)
+    },
+    saveMatch() {
+      return worker
+        ? worker.saveMatch()
+        : Promise.resolve(takeMatchState(core, recorder.commands.slice(built ?? recorder.commands.length)))
     },
   }
 }

@@ -17,9 +17,9 @@ namespace {
 #define INKULOUS_STRINGIFY_(x) #x
 #define INKULOUS_STRINGIFY(x) INKULOUS_STRINGIFY_(x)
 constexpr const char* kVersionText =
-    INKULOUS_STRINGIFY(0) "." INKULOUS_STRINGIFY(15) "." INKULOUS_STRINGIFY(0);
+    INKULOUS_STRINGIFY(0) "." INKULOUS_STRINGIFY(16) "." INKULOUS_STRINGIFY(0);
 
-static_assert(kVersionMajor == 0 && kVersionMinor == 15 && kVersionPatch == 0,
+static_assert(kVersionMajor == 0 && kVersionMinor == 16 && kVersionPatch == 0,
               "kVersionText must be kept in step with the version constants");
 
 }  // namespace
@@ -69,10 +69,7 @@ std::int32_t Simulation::advance(double delta_ms) {
   // One rebuild per frame rather than per step: the renderer only ever sees the
   // state the last step left behind, and each follower's pose before it.
   if (steps > 0) {
-    followers_.refresh_instances();
-    huts_.refresh_instances();
-    boats_.refresh_instances();
-    trees_.refresh_instances();
+    refresh_instances();
   }
 
   return steps;
@@ -84,12 +81,16 @@ std::int32_t Simulation::run_steps(std::int32_t count) {
     step_once();
   }
   if (steps > 0) {
-    followers_.refresh_instances();
-    huts_.refresh_instances();
-    boats_.refresh_instances();
-    trees_.refresh_instances();
+    refresh_instances();
   }
   return steps;
+}
+
+void Simulation::refresh_instances() {
+  followers_.refresh_instances();
+  huts_.refresh_instances();
+  boats_.refresh_instances();
+  trees_.refresh_instances();
 }
 
 void Simulation::step_once() {

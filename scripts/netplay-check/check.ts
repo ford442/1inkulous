@@ -8,6 +8,7 @@
  *
  *   ?role=host                    makes a room; publishes its code
  *   ?role=join&code=ABCDE         joins it
+ *   ?role=rejoin                  goes back to the match this tab was in
  *   &signal=ws://…                the relay
  *   &world=three-fires            the world to play (the host's choice)
  *   &steps=6000&speed=10          how far to play, and how fast
@@ -17,11 +18,13 @@
  * the match's checkpoints, for the runner to compare with the other page's.
  */
 import { createGame } from '../../src/game/game'
-import { openLobby, defaultTribes, seatsOf, type WorldRef } from '../../src/net/lobby'
-import { createSimulationHandle } from '../../src/sim/handle'
+import { openLobby, openRejoin, defaultTribes, type AgreedMatch, type Place, type WorldRef } from '../../src/net/lobby'
+import { createSimulationHandle, type SimulationHandle } from '../../src/sim/handle'
 import type { NetEvent } from '../../src/sim/lockstep'
 import { HUT_KIND_COUNT, SPELL_COUNT } from '../../src/sim/protocol'
-import { createSimulation, type SimulationClient } from '../../src/sim/simulation'
+import { playReplay } from '../../src/sim/replay'
+import { createSimulation, type Simulation, type SimulationClient } from '../../src/sim/simulation'
+import type { WorkerSimulation } from '../../src/sim/workerClient'
 import type { Vec3 } from '../../src/engine/math'
 import { fetchWorld } from '../../src/world/campaign'
 import { skirmishWorld } from '../../src/world/skirmish'
@@ -30,6 +33,8 @@ type Report = {
   phase: 'lobby' | 'building' | 'playing' | 'done' | 'failed'
   room?: string
   step?: number
+  /** The step this page's match began at: 0, or where it came back. */
+  from?: number
   self?: number
   tribe?: number
   error?: string
@@ -42,6 +47,10 @@ type Report = {
     delay: number
     rttMs: number
     elapsedMs: number
+    /** The match from its first step plays back to where this page has it. */
+    replays: boolean
+    /** The page's own mirror of the ground, which picking asks, is the match's. */
+    ground: boolean
   }
 }
 
@@ -53,7 +62,10 @@ const say = (text: string) => {
 }
 
 const params = new URLSearchParams(location.search)
-const role = params.get('role') === 'join' ? 'join' : 'host'
+const roleParam = params.get('role')
+const role = roleParam === 'join' || roleParam === 'rejoin' ? roleParam : 'host'
+/** Where this page notes its place: the tab keeps it across a reload. */
+const PLACE = 'netplay-check.place'
 const steps = Number(params.get('steps') ?? 6000)
 const speed = Number(params.get('speed') ?? 10)
 const worldParam = params.get('world') ?? 'three-fires'
@@ -109,20 +121,36 @@ function playerTurn(sim: SimulationClient, tribe: number, home: Vec3 | null, riv
   }
 }
 
+/** Whether the core on this page, which picking asks, has the ground as the worker's snapshots have it. */
+function sameGround(worker: WorkerSimulation, shadow: Simulation): boolean {
+  const ours = shadow.navHeights()
+  return worker.navHeights().every((height, node) => height === ours[node])
+}
+
 async function main() {
   const base = `${location.origin}/`
   const load = (ref: WorldRef) =>
     'world' in ref ? fetchWorld(ref.world, (...a) => fetch(...a), base) : Promise.resolve(skirmishWorld(ref.random))
   const core = await createSimulation()
   const handle = createSimulationHandle(core)
-  const lobby = await openLobby({
+  const net = {
     signalUrl: params.get('signal') ?? 'ws://localhost:8787',
     // One machine: host candidates are all it takes.
     iceServers: [],
-    room: role === 'host' ? null : params.get('code'),
     core: core.version,
     load,
-  })
+  }
+  const match =
+    role === 'rejoin'
+      ? await openRejoin({ ...net, place: JSON.parse(sessionStorage.getItem(PLACE)!) as Place })
+      : await throughLobby(net)
+  sessionStorage.setItem(PLACE, JSON.stringify(match.place))
+  await play(match, handle, core)
+}
+
+async function throughLobby(net: Omit<Parameters<typeof openLobby>[0], 'room'>): Promise<AgreedMatch> {
+  const { load } = net
+  const lobby = await openLobby({ ...net, room: role === 'host' ? null : params.get('code') })
   report.room = lobby.room
   say(`room ${lobby.room}: ${lobby.status}`)
   lobby.onChange = () => say(`room ${lobby.room}: ${lobby.status}`)
@@ -141,7 +169,10 @@ async function main() {
     const order = [lobby.you, ...lobby.members.map((member) => member.id)]
     await lobby.start({ world, seed: 4242, order, tribes: defaultTribes(scenario, order.length)! })
   }
-  const match = await lobby.agreed
+  return lobby.agreed
+}
+
+async function play(match: AgreedMatch, handle: SimulationHandle, core: Simulation) {
   report.phase = 'building'
   const tribe = match.plan.tribes[match.self]!
   report.self = match.self
@@ -155,14 +186,19 @@ async function main() {
   const thread = new Worker(new URL('../../src/sim/worker.ts', import.meta.url), { type: 'module' })
   const worker = await handle.moveToWorker(
     thread,
-    { speed, lockstep: { self: match.self, seats: seatsOf(match.plan) } },
+    {
+      speed,
+      lockstep: { self: match.self, seats: match.seats, ...(match.returning ? { returning: match.returning } : {}) },
+    },
     match.net,
   )
+  if (match.returning) game.resync()
+  report.from = worker.stepCount
   report.phase = 'playing'
   const homes = game.world.tribes
   const home = homes.find((t) => t.tribe === tribe)?.home ?? null
   const rivalHome = homes.find((t) => t.tribe !== tribe)?.home ?? null
-  const random = generator(0x1000 + match.self)
+  const random = generator(0x1000 + match.self + worker.stepCount)
   const illegalAt = params.has('illegal') ? 400 + 37 * match.self : -1
   let illegalSent = false
   let nextTurn = 0
@@ -204,13 +240,24 @@ async function main() {
   })
 
   const replay = await worker.exportReplay()
+  const again = await createSimulation()
+  const { matches } = playReplay(again, replay)
   report.result = {
+    replays: matches,
+    ground: sameGround(worker, core),
     checkpoints: replay.checkpoints.map((checkpoint) => [checkpoint.step, checkpoint.hash]),
     final: { step: replay.final.step, hash: replay.final.hash },
     delay: worker.lockstep.delay,
     rttMs: worker.lockstep.rttMs,
     elapsedMs: worker.elapsedMs,
   }
+  // For the runner, once the other page has come back and played on.
+  Object.assign(globalThis, {
+    __match: async () => ({
+      checkpoints: (await worker.exportReplay()).checkpoints.map((checkpoint) => [checkpoint.step, checkpoint.hash]),
+      events: report.events,
+    }),
+  })
   report.phase = 'done'
   say(`done at step ${replay.final.step}`)
   // Keep the clock running and the channels open: the other page may not be there yet.

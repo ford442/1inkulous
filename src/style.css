@@ -336,6 +336,25 @@ body {
   text-align: left;
 }
 
+.menu-saves li {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.menu-saves li button + button {
+  flex: none;
+  width: auto;
+}
+
+.menu-row + .menu-row {
+  margin-top: 0.4rem;
+}
+
+.menu .menu-status {
+  min-height: 1.4em;
+  margin: 0.4rem 0;
+}
+
 .menu button,
 .editor button {
   padding: 0.4rem 0.8rem;

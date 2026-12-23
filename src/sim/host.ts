@@ -27,8 +27,18 @@ import {
   type SnapshotLayout,
   type ToHost,
 } from './protocol'
-import { LockstepSession, SoloSession, type Due, type NetEvent, type Session } from './lockstep'
-import { createRecorder, exportReplay, playCommands, type CommandRecorder } from './replay'
+import {
+  LockstepSession,
+  rejoinMessage,
+  SoloSession,
+  stateAssembler,
+  type Due,
+  type NetEvent,
+  type ReturnState,
+  type Session,
+} from './lockstep'
+import { createRecorder, exportReplay, playCommands, type CommandRecorder, type StampedCommand } from './replay'
+import { decodeMatchState, encodeMatchState, takeMatchState } from './save'
 import { createSimulation, type Simulation } from './simulation'
 import type { HutKind } from './hutSite'
 import type { Spell } from './spell'
@@ -73,8 +83,68 @@ const FOLLOWER_FLAGS = 7
 const EVERYONE: Seat = { tribe: -1, controls: 'all', world: true }
 /** A frame's worth of catch-up at most, single player: as the core's own clock caps it. */
 const MAX_FRAME_MS = 250
+/** How long a peer coming back waits to be sent the match, in real time. */
+const STATE_TIMEOUT_MS = 20_000
 /** How long a peer waits before it says who it is waiting for: not every late frame is news. */
 const WAIT_SHOWN_AFTER_MS = 150
+
+/** Puts the planet the world was built on, and nothing else of the log, on a fresh core. */
+function uploadPlanet(core: Simulation, log: readonly StampedCommand[]): void {
+  const upload = log.find((command) => command.op === 'uploadNavGraph')
+  if (!upload) {
+    throw new Error('A match cannot be resumed without the planet it was played on.')
+  }
+  applyCommand(core, upload)
+}
+
+/**
+ * Says this peer is back, and waits for one of the others to send the match.
+ * Everything else that comes in meanwhile is kept, in order, for the session.
+ */
+function awaitMatch(
+  net: MessagePort,
+  self: number,
+  absent: readonly number[],
+): Promise<{ sent: ReturnState; kept: NetToHost[] }> {
+  return new Promise((resolve, reject) => {
+    const kept: NetToHost[] = []
+    // As the links stand when the match comes: who was away when we asked may
+    // be back in it, by the same frame or an earlier one.
+    const unlinked = new Set(absent)
+    const assemble = stateAssembler()
+    const fail = (why: string) => {
+      clearTimeout(timer)
+      reject(new Error(why))
+    }
+    const timer = setTimeout(() => fail('Nobody sent the match: the other players may have gone.'), STATE_TIMEOUT_MS)
+    net.onmessage = (event: MessageEvent) => {
+      const message = event.data as NetToHost
+      if (message.type === 'recv') {
+        const sent = assemble(new Uint8Array(message.bytes))
+        if (sent) {
+          clearTimeout(timer)
+          for (const peer of unlinked) kept.push({ type: 'left', peer })
+          resolve({ sent, kept })
+          return
+        }
+        kept.push(message)
+      } else if (message.type === 'joined') {
+        unlinked.delete(message.peer)
+        // It was not there to hear us ask, and it may be the one to answer.
+        ask(message.peer)
+      } else if (!unlinked.has(message.peer)) {
+        // It may have been the one to send it, and there is no asking twice.
+        fail('A player left while this page was rejoining. Try again.')
+      }
+    }
+    const page = crypto.getRandomValues(new Uint32Array(1))[0]!
+    const ask = (to?: number) => {
+      const bytes = rejoinMessage(self, page).slice().buffer
+      net.postMessage({ type: 'send', bytes, ...(to === undefined ? {} : { to }) } satisfies HostToNet, [bytes])
+    }
+    ask()
+  })
+}
 
 /**
  * The core's side of the channel: owns the WebAssembly module and the
@@ -96,7 +166,7 @@ export function serveCore(port: HostPort, hooks: HostHooks = {}): void {
   let core: Simulation | null = null
   let session: Session = new SoloSession(EVERYONE)
   let seat: Seat = EVERYONE
-  let net: MessagePort | null = null
+  let netPort: MessagePort | null = null
   let speed = 1
   let lockstep = false
   // Game time owed to the clock, in ms: what it has not yet run in steps.
@@ -107,6 +177,8 @@ export function serveCore(port: HostPort, hooks: HostHooks = {}): void {
   let results: { id: number; value: unknown }[] = []
   // The match so far: the world-building log, then every command since.
   let recorder: CommandRecorder | null = null
+  // How much of it is the world's own: a save carries only what came after.
+  let built = 0
   let layout: SnapshotLayout | null = null
   let manual = false
   let paused = false
@@ -236,6 +308,9 @@ export function serveCore(port: HostPort, hooks: HostHooks = {}): void {
     send({ type: 'snapshot', buffer }, [buffer])
   }
 
+  /** The match as it stands: what a save holds, and what a returning peer is sent. */
+  const currentMatch = () => takeMatchState(core!, recorder!.commands.slice(built))
+
   /** Applies commands due now, each checked against its sender's seat. How many landed. */
   const apply = (dues: readonly Due[]): number => {
     const sim = core!
@@ -286,15 +361,25 @@ export function serveCore(port: HostPort, hooks: HostHooks = {}): void {
       if (!session.ready(step)) {
         break
       }
-      applied += apply(session.take(step))
-      if (owedMs < sim.stepMs || session.halted) {
+      const due = session.take(step)
+      // Someone comes back at this step: the match as it is before its commands.
+      const returning = session.takeReturning()
+      if (returning.length > 0) {
+        const match = encodeMatchState(currentMatch())
+        for (const peer of returning) session.sendState(peer, step, match)
+      }
+      applied += apply(due)
+      // Coming back ourselves, the steps the others have already run are not
+      // waited for in real time.
+      const catchingUp = session.catchingUp(step)
+      if ((owedMs < sim.stepMs && !catchingUp) || session.halted) {
         break
       }
       hooks.beforeStep?.(sim, step)
       const before = performance.now()
       sim.runSteps(1)
       simMs += performance.now() - before
-      owedMs -= sim.stepMs
+      if (!catchingUp) owedMs -= sim.stepMs
       steps += 1
       if (sim.stepCount % sim.checkpointEvery === 0) {
         session.checkpoint(sim.stepCount, sim.stateHash())
@@ -327,6 +412,8 @@ export function serveCore(port: HostPort, hooks: HostHooks = {}): void {
             `[lockstep] desync at the checkpoint on step ${event.step}: ` +
               `${event.ours.toString(16)} here, ${event.theirs.toString(16)} on peer ${event.peer}`,
           )
+        } else if (event.kind === 'returned') {
+          console.info(`[lockstep] peer ${event.peer} is back, and has tribe ${event.tribes.join(', ')} from step ${event.step}`)
         } else if (event.kind === 'dropped') {
           console.warn(`[lockstep] peer ${event.peer} left; the AI takes tribe ${event.tribes.join(', ')} from step ${event.step}`)
         }
@@ -363,16 +450,23 @@ export function serveCore(port: HostPort, hooks: HostHooks = {}): void {
     schedule()
   }
 
+  /** What the transport said, for the session. */
+  const hear = (message: NetToHost) => {
+    if (message.type === 'recv') {
+      session.receive(message.from, new Uint8Array(message.bytes), now())
+    } else if (message.type === 'joined') {
+      session.joined(message.peer)
+    } else {
+      session.left(message.peer)
+    }
+  }
+
   /** A peer's message, or a peer gone: what it makes ready runs now rather than at the next tick. */
   const onNet = (message: NetToHost) => {
     if (!core) {
       return
     }
-    if (message.type === 'recv') {
-      session.receive(message.from, new Uint8Array(message.bytes), now())
-    } else {
-      session.left(message.peer)
-    }
+    hear(message)
     if (manual) {
       if (drive(0).applied > 0) {
         publish()
@@ -390,32 +484,53 @@ export function serveCore(port: HostPort, hooks: HostHooks = {}): void {
         manual = options.clock === 'manual'
         speed = options.speed !== undefined && options.speed > 0 ? options.speed : 1
         core = await createSimulation(options.stepMs === undefined ? {} : { stepMs: options.stepMs })
-        playCommands(core, message.log)
-        recorder = createRecorder(core, message.log)
+        built = message.log.length
+        const net = message.net ?? null
+        let resume = message.resume ?? null
+        let back: Awaited<ReturnType<typeof awaitMatch>> | null = null
+        if (options.lockstep?.returning && net) {
+          back = await awaitMatch(net, options.lockstep.self, options.lockstep.returning.absent)
+          resume = decodeMatchState(back.sent.match)
+        }
+        if (resume) {
+          uploadPlanet(core, message.log)
+          core.loadState(resume.state)
+        } else {
+          playCommands(core, message.log)
+        }
+        recorder = createRecorder(core, [...message.log, ...(resume?.commands ?? [])])
         hooks.ready?.(core)
         if (options.lockstep) {
           const { lockstep: match } = options
           const peer = match.seats[match.self]
-          if (!peer || !message.net) {
+          if (!peer || !net) {
             throw new Error('A lockstep host needs its own seat among the seats, and a net port.')
           }
           seat = peer
           lockstep = true
           catchUpMs = match.catchUpMs ?? 1000
-          net = message.net
-          const out = net
+          netPort = net
           session = new LockstepSession({
             self: match.self,
             seats: match.seats,
             start: core.stepCount,
             stepRealMs: core.stepMs / speed,
             ...(match.delay ? { delay: match.delay } : {}),
-            send: (bytes) => {
+            ...(back ? { returning: back.sent } : {}),
+            send: (bytes, to) => {
               const copy = bytes.slice().buffer
-              out.postMessage({ type: 'send', bytes: copy } satisfies HostToNet, [copy])
+              net.postMessage(
+                { type: 'send', bytes: copy, ...(to === undefined ? {} : { to }) } satisfies HostToNet,
+                [copy],
+              )
             },
           })
-          out.onmessage = (event: MessageEvent) => {
+          if (back) {
+            // What came in while the match was on its way, and time to make up.
+            for (const kept of back.kept) hear(kept)
+            owedMs = catchUpMs
+          }
+          net.onmessage = (event: MessageEvent) => {
             busy = busy.then(() => onNet(event.data as NetToHost)).catch(report)
           }
         } else {
@@ -479,6 +594,11 @@ export function serveCore(port: HostPort, hooks: HostHooks = {}): void {
       case 'replay':
         send({ type: 'answer', id: message.id, value: exportReplay(core!, recorder!.commands) })
         return
+      case 'save': {
+        const match = currentMatch()
+        send({ type: 'answer', id: message.id, value: match }, [match.state.buffer as ArrayBuffer])
+        return
+      }
       case 'advance': {
         const { steps, applied } = drive(message.ms)
         if (steps > 0 || applied > 0) {
@@ -518,9 +638,9 @@ export function serveCore(port: HostPort, hooks: HostHooks = {}): void {
           clearTimeout(timer)
         }
         port.onmessage = null
-        if (net) {
-          net.onmessage = null
-          net.close()
+        if (netPort) {
+          netPort.onmessage = null
+          netPort.close()
         }
         return
     }

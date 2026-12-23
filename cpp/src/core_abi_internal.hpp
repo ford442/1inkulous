@@ -15,8 +15,7 @@
 #define INKULOUS_EXPORT
 #endif
 
-namespace inkulous {
-namespace abi {
+namespace inkulous::abi {
 
 // The one world per module (see core_abi.cpp).
 Simulation& simulation();
@@ -28,5 +27,4 @@ std::vector<float>& route_points();
 // length in points.
 int write_route(const std::vector<NavPoint>& route);
 
-}  // namespace abi
-}  // namespace inkulous
+}  // namespace inkulous::abi

@@ -13,6 +13,11 @@
  *     same state hash, and the match was not stopped for a desync;
  *   - the order for someone else's tribe was refused, and logged, on both.
  *
+ * Then the guest reloads its page. The host must hand its tribe to the AI, let
+ * the new page back in and send it the match; the page must carry on from
+ * there without playing it again, and the two must agree at every checkpoint
+ * on. Last it goes for good, and the tribe is the AI's.
+ *
  * Needs the core built (`npm run build:wasm`) and Playwright's Chromium.
  *
  *   npm run test:netplay -- --steps 2000 --speed 20 --world random:7
@@ -30,6 +35,8 @@ const option = (name, fallback) => {
 const STEPS = Number(option('steps', 6000))
 const SPEED = Number(option('speed', 10))
 const WORLD = option('world', 'three-fires')
+/** How far the match goes on once the guest is back. */
+const BACK_STEPS = 1500
 const TIMEOUT_MS = Number(option('timeout', 300_000))
 
 let chromium
@@ -134,11 +141,45 @@ try {
   const otherRefusals = [...a.events, ...b.events].filter((event) => event.kind === 'rejected' && event.op !== 'disableAi')
   check('no legal order was refused', otherRefusals.length === 0, otherRefusals.map((e) => `${e.op}: ${e.reason}`).slice(0, 3).join('; '))
 
+  // The guest reloads: a new page, which knows the match only by its place in it.
+  if (a.phase === 'done' && b.phase === 'done') {
+    const left = (await report(host)).step
+    const more = left + BACK_STEPS
+    const url = new URL(guest.page.url())
+    url.searchParams.set('role', 'rejoin')
+    url.searchParams.set('steps', String(more))
+    await guest.page.goto(url.href)
+    await guest.page
+      .waitForFunction(() => ['done', 'failed'].includes(globalThis.__net?.phase), null, { timeout: 60_000 })
+      .catch(() => null)
+    const c = await report(guest)
+    if (c.phase !== 'done') console.error(`[guest] ${c.phase}: ${c.error ?? `step ${c.step}`}`)
+    check('the guest reloads its page and comes back to the match', c.phase === 'done' && c.self === b.self && c.tribe === b.tribe,
+      c.phase === 'done' ? `from step ${c.from}, played on to ${c.result.final.step}` : c.phase)
+    if (c.result) {
+      const d = await host.page.evaluate(() => globalThis.__match())
+      const theirs = new Map(d.checkpoints)
+      const shared = c.result.checkpoints.filter(([step]) => theirs.has(step))
+      const differing = shared.filter(([step, hash]) => theirs.get(step) !== hash)
+      check('it was sent the match, not made to play it again', c.from >= left)
+      check('every checkpoint agrees, those from before it left included', differing.length === 0 && shared.length >= more / 100 - 1,
+        differing.length > 0 ? `first differs at step ${differing[0][0]}` : `${shared.length} checkpoints equal`)
+      check('its replay is the whole match', c.result.replays)
+      check('and the ground it picks on is the match\'s', c.result.ground)
+      const dropped = d.events.filter((e) => e.kind === 'dropped' && e.peer === b.self)
+      const returned = d.events.filter((e) => e.kind === 'returned' && e.peer === b.self)
+      check('the host gave its tribe to the AI and then back to it', dropped.length === 1 && returned.length === 1 && dropped[0].step <= returned[0].step,
+        `AI from step ${dropped[0]?.step}, back from step ${returned[0]?.step}`)
+      const unwell = [...c.events, ...d.events].filter((e) => ['desync', 'kicked'].includes(e.kind))
+      check('and nobody fell out of step', unwell.length === 0, JSON.stringify(unwell.slice(0, 2)))
+    }
+  }
+
   // The guest closes its tab: the host's channel closes, and its tribe goes to the AI.
   if (a.phase === 'done' && b.phase === 'done') {
     await guest.page.context().close()
     const dropped = await host.page
-      .waitForFunction((peer) => globalThis.__net.events.find((e) => e.kind === 'dropped' && e.peer === peer), b.self, { timeout: 20_000 })
+      .waitForFunction((peer) => globalThis.__net.events.filter((e) => e.kind === 'dropped' && e.peer === peer)[1], b.self, { timeout: 20_000 })
       .then((handle) => handle.jsonValue())
       .catch(() => null)
     check('when the guest leaves, the host hands its tribe to the AI', dropped !== null && dropped.tribes.includes(b.tribe),

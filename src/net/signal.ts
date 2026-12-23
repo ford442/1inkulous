@@ -29,8 +29,8 @@ export type SignalHandlers = {
 export type SignalClient = {
   readonly info: RoomInfo
   send: (to: number, payload: SignalPayload) => void
-  /** The room's maker only: no one else may join. */
-  lock: () => void
+  /** The room's maker only: no one else may join, but a player of the match who shows `pass`. */
+  lock: (pass: string) => void
   close: () => void
   handlers: SignalHandlers
 }
@@ -44,9 +44,15 @@ type RelayMessage =
 
 /**
  * Opens a socket to the relay and makes a room (`room` null) or joins one.
- * Rejects with the relay's reason: no such room, full, already started.
+ * Rejects with the relay's reason: no such room, full, already started — which
+ * a player coming back to the match gets past with its `pass`.
  */
-export function openSignal(url: string, room: string | null, timeoutMs = 10_000): Promise<SignalClient> {
+export function openSignal(
+  url: string,
+  room: string | null,
+  pass: string | null = null,
+  timeoutMs = 10_000,
+): Promise<SignalClient> {
   return new Promise((resolve, reject) => {
     let socket: WebSocket
     try {
@@ -64,7 +70,7 @@ export function openSignal(url: string, room: string | null, timeoutMs = 10_000)
     const write = (message: object) => {
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
     }
-    socket.onopen = () => write(room === null ? { type: 'create' } : { type: 'join', room })
+    socket.onopen = () => write(room === null ? { type: 'create' } : { type: 'join', room, ...(pass === null ? {} : { pass }) })
     socket.onerror = () => {
       if (!client) {
         clearTimeout(timer)
@@ -88,7 +94,7 @@ export function openSignal(url: string, room: string | null, timeoutMs = 10_000)
         client = {
           info: { room: message.room, you: message.you, peers: message.peers },
           send: (to, payload) => write({ type: 'signal', to, ...payload }),
-          lock: () => write({ type: 'lock' }),
+          lock: (pass) => write({ type: 'lock', pass }),
           close: () => socket.close(),
           handlers,
         }

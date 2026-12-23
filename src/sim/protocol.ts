@@ -10,6 +10,7 @@ import {
 import type { Command, Seat } from './commands'
 import type { DelayRange, NetEvent } from './lockstep'
 import type { StampedCommand } from './replay'
+import type { MatchState } from './save'
 import type { SimEvent, SimEventType, Simulation } from './simulation'
 import { SPELLS } from './spell'
 import { HUT_KINDS } from './hutSite'
@@ -86,24 +87,42 @@ export type HostOptions = {
     readonly delay?: DelayRange
     /** Most game time a peer may run to catch up after waiting, in ms. 1000 by default. */
     readonly catchUpMs?: number
+    /**
+     * This peer is coming back to a match under way. The host takes only the
+     * planet from the log, tells the others it is ready, and starts from the
+     * match one of them sends it. `absent` are the peers it has no link to; one
+     * that goes after this may be the one that was to send the match, and the
+     * host gives up.
+     */
+    readonly returning?: { readonly absent: readonly number[] }
   }
 }
 
-/** What the host sends out of its `net` port: one message for every other peer. */
-export type HostToNet = { readonly type: 'send'; readonly bytes: ArrayBuffer }
+/** What the host sends out of its `net` port: a message for every other peer, or for `to` alone. */
+export type HostToNet = { readonly type: 'send'; readonly bytes: ArrayBuffer; readonly to?: number }
 
 /** What comes in on the host's `net` port from the transport. */
 export type NetToHost =
   | { readonly type: 'recv'; readonly from: number; readonly bytes: ArrayBuffer }
   /** The transport lost this peer for good. */
   | { readonly type: 'left'; readonly peer: number }
+  /** It has a link to this peer again. */
+  | { readonly type: 'joined'; readonly peer: number }
+
+/** A match to carry on with, once its world is built: the core's state, and the commands that led to it. */
+export type Resume = Pick<MatchState, 'state' | 'commands'>
 
 export type ToHost =
-  /** `log` is every command that built the world, stamped with its step: see replay.ts. */
+  /**
+   * `log` is every command that built the world, stamped with its step: see
+   * replay.ts. The host plays it; with `resume` it takes only the planet from
+   * it and loads the state onto that, however long the match had run.
+   */
   | {
       readonly type: 'init'
       readonly options: HostOptions
       readonly log: readonly StampedCommand[]
+      readonly resume?: Resume
       /** The lockstep transport's end (transferred), with `options.lockstep`. */
       readonly net?: MessagePort
     }
@@ -112,6 +131,8 @@ export type ToHost =
   | { readonly type: 'query'; readonly id: number; readonly query: Query }
   /** The match so far as a Replay, answered with that id. */
   | { readonly type: 'replay'; readonly id: number }
+  /** The match as it stands, as a MatchState (./save), answered with that id. */
+  | { readonly type: 'save'; readonly id: number }
   | { readonly type: 'advance'; readonly ms: number }
   | { readonly type: 'pause' }
   | { readonly type: 'resume' }

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "1inkulous/serialize.hpp"
 #include "1inkulous/state_hash.hpp"
 
 // Navigation graph on the planet surface.
@@ -267,6 +268,16 @@ class NavGrid {
 
   // Mixes in everything of this that decides the next step. See state_hash.hpp.
   void hash(StateHash& out) const;
+
+  // Everything of this in a snapshot, and back: the ground, and the graph's
+  // fingerprint to know it by. The graph itself is not saved — loading needs
+  // the same one committed already — and neither are the blocked nodes, which
+  // the huts mark again. See serialize.hpp.
+  void save(Writer& out) const;
+  void load(Reader& in);
+  // FNV-1a of the graph: what it links, where, and the numbers it was
+  // committed with. Not the heights on it.
+  std::uint32_t fingerprint() const;
 
  private:
   // Whether the offsets and neighbour ids TypeScript wrote describe a

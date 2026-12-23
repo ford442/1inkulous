@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "1inkulous/nav.hpp"
+#include "1inkulous/serialize.hpp"
 #include "1inkulous/state_hash.hpp"
 #include "1inkulous/worldgen.hpp"
 
@@ -103,6 +104,10 @@ class Terrain {
 
   // Mixes in everything of this that decides the next step. See state_hash.hpp.
   void hash(StateHash& out) const;
+
+  // Everything of this in a snapshot, and back. See serialize.hpp.
+  void save(Writer& out) const;
+  void load(Reader& in);
 
  private:
   // Shared body of sculpt and flatten: visits each node inside the brush with

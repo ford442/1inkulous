@@ -8,6 +8,7 @@
 #include "1inkulous/followers.hpp"
 #include "1inkulous/huts.hpp"
 #include "1inkulous/nav.hpp"
+#include "1inkulous/serialize.hpp"
 #include "1inkulous/shaman.hpp"
 #include "1inkulous/state_hash.hpp"
 #include "1inkulous/trees.hpp"
@@ -201,6 +202,10 @@ class TribeAi {
 
   // Mixes in everything of this that decides the next step. See state_hash.hpp.
   void hash(StateHash& out) const;
+
+  // Everything of this in a snapshot, and back. See serialize.hpp.
+  void save(Writer& out) const;
+  void load(Reader& in);
 
  private:
   struct Mind {

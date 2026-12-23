@@ -295,6 +295,9 @@ TEST_CASE("a Land Bridge opens a route across a moat, and not across dry land") 
   const std::int32_t to = nav.nearest_walkable_node(cap[0], cap[1], cap[2]);
   REQUIRE_FALSE(nav.find_path(from, to, route));
 
+  // She cannot see that far herself: someone of hers is over there looking.
+  REQUIRE(world.sim.followers().spawn(cap[0], cap[1], cap[2], 0) >= 0);
+
   // Dry land at both ends of a bridge is nothing to bridge.
   const Vec3 dry = step_towards(bank, {0.0, -1.0, 0.0}, 0.1);
   CHECK(shamans.check(Spell::kLandBridge, 0, at(dry)) == SpellResult::kDry);

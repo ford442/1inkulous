@@ -216,6 +216,10 @@ async function run(): Promise<Result> {
   const core = await createSimulation()
   // From the dev server's root, where public/worlds is served, not this page's directory.
   const game = createGame(core, { scenario: await fetchWorld('ember-shoal', fetch, `${location.origin}/`), seed: 1 })
+  // The fog of war is lifted, so that the frames below see the whole face of the
+  // planet, and put back for its own check at the end.
+  const sight = game.fog.view
+  game.fog.view = () => null
 
   // A loaded follower, if the variant asks for one: through the game's own
   // manifest, manager and glue, as main.ts does it.
@@ -519,6 +523,23 @@ async function run(): Promise<Result> {
   check('N turns the sun to the day cycle', game.sun.mode === 'cycle')
   await draw(4)
   await capture('day-cycle')
+
+  // --- fog of war: what nobody has in sight is dark -----------------------------
+  // The first fog the renderer is given appears at once, with no fade to wait on.
+  // (In the base variants only: the animated ones are near their time limit.)
+  if (mode === null) {
+    const clear = await renderer.capture()
+    game.fog.view = sight
+    await draw(3)
+    const fogged = await capture('fog-of-war')
+    let darkened = 0
+    for (let i = 0; i < fogged.pixels.length; i += 4) {
+      const lost = clear.pixels[i]! - fogged.pixels[i]! + clear.pixels[i + 1]! - fogged.pixels[i + 1]! +
+        clear.pixels[i + 2]! - fogged.pixels[i + 2]!
+      if (lost > 30) darkened += 1
+    }
+    check('the fog of war darkens the ground out of sight', darkened > 20000, `${darkened} pixels darker`)
+  }
 
   // --- GPU timings ---------------------------------------------------------------
   await draw(10)

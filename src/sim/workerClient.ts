@@ -453,6 +453,10 @@ export function connectWorkerSimulation(
       uploadNavGraph: offThread('uploadNavGraph'),
       navReady: shadow.navReady,
       navHeights: () => floatsAt(shape.heights, nodeCount),
+      visibility: (tribe: number) =>
+        tribe >= 0 && tribe === header(H.viewer)
+          ? new Uint8Array(current!, shape.visibility * 4, nodeCount)
+          : null,
       terrainHeightAt: (direction: Vec3) => shadow.terrainHeightAt(direction),
       sculptTerrain: (...args) => command('sculptTerrain', args, true) as Promise<boolean>,
       flattenTerrain: (...args) => command('flattenTerrain', args, true) as Promise<boolean>,

@@ -89,6 +89,7 @@ CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
 | `npm run test:ai` | The enemy tribe grows, chops, builds, trains and attacks; bridges when it can pay; swamps a crowd; and stops taking orders while its shaman is down. Scenario outcomes and the opening game are checked too, and a full match of two warlords on Temple Reach that trains every role, mans and fires a tower, converts and shoots; on The Wide Water, an ocean wider than any bridge, a tribe that ferries beats one that does not (either side), two that ferry find a winner, and two that do not find none |
 | `npm run test:memory` | The core's heap holds the opening world and a full tribe without growing, and the module declares a ceiling |
 | `npm run test:worker` | The core moved to a worker over a MessageChannel, both transports: the log replays to the same world and state hash, commands and queries answer, and the host's replay plays back to the same hash; Temple Reach on the AI in lockstep with an in-process core, every step's events (conversions and bolts included) and every tower's garrison the same; and The Wide Water the same way until a boat lands, its tribe, state, passengers and health in the snapshot every step |
+| `npm run test:visibility` | Fog of war as the page applies it: enemies out of sight never reach the instance buffers the real entity pass writes, appear when a lookout sees them and vanish when it falls; what is heard, the shader's fade, and a worker's snapshot carrying the player's view and nobody else's (see [Fog of war](#fog-of-war)) |
 | `npm run test:scenarios` | Worlds as data: every shipped world and the catalogue parse; a broken world is refused saying where (a typo, two shamans, a height field the wrong length, …); canonical text reads back as itself; a seed and parameters generate the same ground to the bit, with the land asked for; every shipped world builds as its file says, and its baked copy is the same world to the state hash; the editor's edits survive export → import → export byte for byte and build the world it showed; every shipped world, all tribes on the AI, finishes; the campaign remembers wins, whatever storage does |
 | `npm run test:replay` | Determinism: the opening world, both tribes on the AI, 10,000 steps on ragged frame times, replayed twice to the same state hash and every checkpoint; another seed, a nudged order and a late one are each caught; the checked-in recording still plays to its hash; no `Math.random` in `src/sim` or `src/game`. `-- file.replay.json` plays a saved replay instead; `-- --record` re-records the checked-in one |
 | `npm run test:lockstep` | Lockstep without a network: the command codec round-trips every op losslessly in tens of bytes, refuses malformed input, and reads the binary and JSON replays alike; single player with an input delay; then two cores on one thread over `MessageChannel`s with 20–150 ms latency, 30% jitter and reordering, each giving random legal (and some illegal) orders for 10,000 steps, on 20 seeds — equal state hashes at every checkpoint, illegal orders refused alike, the input delay following the latency; one float nudged in one core is caught at the next checkpoint, naming the step; a third peer dropped is handed to the AI on a step both others agree. `--seeds N`, `--seed X` |
@@ -372,6 +373,7 @@ checks:
 - the frame shows the planet, and the background survives the exposure curve;
 - after a sculpt, the normals the GPU rebuilt match the CPU's (to within 0.1°);
 - a Blast landing, and the world's events (a felled tree, a hut, a birth, a death, a training), put particles on screen; `N` turns the day;
+- the fog of war darkens the ground out of sight (it is lifted for the checks above, so that they see the whole face of the planet);
 - with `timestamp-query`, GPU pass timings come back; without, none are claimed.
 
 It runs four times: with every optional feature the adapter has, with
@@ -1487,7 +1489,46 @@ the HUD row, a cancel, and the mesh matching the core after each cast.
   those are drawn, never simulated, so they change nothing in the state hash.
 - Swamp does not spare huts: one standing in the disc keeps its footprint
   blocked on ground that is now water.
-- No line-of-sight rule.
+- No line-of-sight rule: a target in sight may be behind a hill.
+
+## Fog of war
+
+A tribe sees what is near its own people, huts and boats, remembers the ground
+it has seen, and knows nothing of the rest. The core works this out
+(`Visibility`, `cpp/src/visibility.cpp`), so every peer of a match agrees on
+it.
+
+**Two bitsets a tribe, over the nav graph's nodes**: *visible* now, and
+*explored* ever. Every five steps (a quarter of a second) they are rebuilt:
+each living follower, hut and boat floods out over the graph from the node
+nearest it, as far as its `sight` in `content/catalog.json` — the shaman
+0.24, a brave or preacher 0.22, a warrior 0.24, a firewarrior or boat 0.26, a
+hut 0.22 and a guard tower 0.5. Hills block nothing. Both sets are in the
+state hash and in snapshots.
+
+**What it holds the players to.**
+
+- A spell needs its target in sight, and a Land Bridge both its ends
+  (`SpellResult::kFogged`: "nobody can see there — send a scout"). Blast and
+  Lightning find no enemy their caster's tribe cannot see.
+- A hut goes only on explored ground, and only explored trees can be chopped.
+- The AI plays by the same rule. It goes after the enemy followers it can see,
+  builds and forages on ground it knows, and with nobody in sight its idle
+  fighters and preachers go out to the edge of the explored ground to look.
+  Across water, its boats and Land Bridge make for land it has not reached.
+
+**What the page does with it** (`src/game/fog.ts`). The core publishes a byte a
+node per tribe — 0 never seen, 128 explored, 255 visible — read straight out
+of linear memory (`core_visibility_ptr`), or from the worker's snapshot, which
+carries the player's only. Enemy followers, huts and boats out of sight are
+left out of the instance buffers and cannot be picked, and what they do there
+is neither drawn nor heard. The bytes go to the GPU as an `r8unorm` texture
+array, a layer to a cube face, eased over a few tenths of a second, and the planet, sea and tree
+shaders darken by it (`lib/fog.wgsl`): explored ground out of sight to 45% of
+its light, unexplored ground to 12%. The editor has no fog.
+
+This is a fairness rule between players who run the game as written, not a
+secret kept from them: in lockstep every page simulates the whole world.
 
 ## Boats
 
@@ -1575,12 +1616,16 @@ village stands and what it starts with is the world's business: see
 **The AI is in the core** (`TribeAi`, `cpp/include/1inkulous/tribe_ai.hpp`),
 and it does not run every 50 ms step: every couple of seconds (a
 personality's `thinkSeconds`), for each tribe handed to it (`core_ai_enable`),
-it does at most one thing, the first of:
+it does at most one thing, the first of the list below. It knows only what
+its tribe has seen (see [Fog of war](#fog-of-war)): where the list says the
+enemy, that is the nearest enemy shaman in sight, or failing that the nearest
+enemy hut on explored ground.
 
 1. If the shaman is idle and a spell is legal and useful, cast it. **Land
-   Bridge** only when water cuts the tribe's warriors off from the nearest
-   enemy shaman: a flood fill from a warrior finds his landmass and one from
-   her finds hers — both taking only the steps a route would — and the
+   Bridge** only when water cuts the tribe's warriors off from the enemy (or,
+   with no enemy known, when they have nothing left to explore on foot): a
+   flood fill from a warrior finds his landmass and one from the enemy finds
+   theirs — both taking only the steps a route would — and the
    narrowest crossing between the two within the spell's range is the bridge.
    If she is out of range she first walks to its near end. If the tribe cannot
    pay, or has not unlocked the spell, she does neither. **Swamp**, else
@@ -1610,16 +1655,17 @@ it does at most one thing, the first of:
    `buildReach` of home), attack-move the idle fighters at home onto the
    nearest one.
 8. If preachers are idle, attack-move them at the nearest enemy brave or
-   warrior, with up to `escort` idle fighters from home walking with them.
+   warrior in sight, or out to look for one, with up to `escort` idle fighters
+   from home walking with them.
 9. If the enemy is across water no bridge spans and the personality
    `ferry`s, cross by boat: build a boat yard on the coast, send a brave in
    to launch a boat, put a muster of idle fighters aboard, sail them to the
    coast nearest the enemy shaman and land them, and bring the empty boat
    home (see [Boats](#boats)).
-10. If warriors or firewarriors are idle, attack-move them at the nearest
-   enemy shaman: those already out in the field at once, those at home once
-   there are `muster` of them. Every think resends the idle ones to where she
-   is now; on the way they take on whoever they meet (see
+10. If warriors or firewarriors are idle, attack-move them at the enemy, or
+   with none known out to the edge of the explored ground: those already out
+   in the field at once, those at home once there are `muster` of them. Every think resends the idle ones to where the
+   enemy is now; on the way they take on whoever they meet (see
    [Fighting](#fighting)).
 
 Every one of these is the call the player's input reaches: `Shamans::cast`,

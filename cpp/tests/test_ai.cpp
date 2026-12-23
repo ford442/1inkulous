@@ -191,7 +191,8 @@ TEST_CASE("idle preachers are sent at the nearest enemy brave, with an escort") 
   REQUIRE(followers.set_role(preacher, inkulous::Role::kPreacher));
   const std::int32_t guard = followers.spawn(kHome[0], kHome[1], kHome[2], 1);
   REQUIRE(followers.set_role(guard, inkulous::Role::kWarrior));
-  const Vec3 there = step_towards(kHome, {1.0, 0.0, 0.0}, 0.5);
+  // In the preacher's sight, past the warrior's eye.
+  const Vec3 there = step_towards(kHome, {1.0, 0.0, 0.0}, 0.2);
   followers.spawn(there[0], there[1], there[2], 2);
   inkulous::AiPersonality weights;
   weights.escort = 1;

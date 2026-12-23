@@ -3,6 +3,7 @@ import { screenRay, type Ray, type RayCamera } from '../engine/picking'
 import type { InputSnapshot, PointerClick } from '../input/input'
 import { settle, type SimulationClient } from '../sim/simulation'
 import { MAX_TREES } from '../wasm/core-limits'
+import type { Fog } from './fog'
 import type { Planet } from './planet'
 import { isSculptModifierIn } from './sculpt'
 
@@ -41,6 +42,8 @@ export type TreesOptions = {
    * 0 plants none: a world's builder (src/world/build.ts) plants its own.
    */
   count?: number
+  /** The player's fog of war: a tree on ground never seen cannot be picked. */
+  fog?: Fog
 }
 
 export type TreeViewContext = {
@@ -109,8 +112,13 @@ export function createTrees(planet: Planet, simulation: SimulationClient, option
           continue
         }
         const ray = screenRay(view.camera, click.ndc.x, click.ndc.y, view.aspect)
-        const id = treeIdUnderRay(simulation.treeInstances(), instanceFloats, ray, view.camera.eye, radius, height)
+        const data = simulation.treeInstances()
+        const id = treeIdUnderRay(data, instanceFloats, ray, view.camera.eye, radius, height)
         if (id < 0) {
+          continue
+        }
+        const at = id * instanceFloats
+        if (options.fog?.unexplored([data[at]!, data[at + 1]!, data[at + 2]!])) {
           continue
         }
         // Like a hut, a tree under the cursor takes the order even when nobody

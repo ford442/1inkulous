@@ -257,6 +257,7 @@ TEST_CASE("ground raised under a boat beaches it, and its passengers step ashore
     const Vec3 coast = meridian(0.5);
     REQUIRE(world.sim.shamans().spawn(coast[0], coast[1], coast[2], 1) >= 0);
     world.sim.shamans().set_mana(1, 1000.0);
+    world.look();
     SpellTarget target;
     for (int k = 0; k < 3; ++k) target.at[k] = world.sim.boats().direction(boat)[k];
     REQUIRE(world.sim.shamans().cast(Spell::kBlast, 1, target) == SpellResult::kOk);
@@ -281,8 +282,9 @@ TEST_CASE("ground raised under a boat beaches it, and its passengers step ashore
     const Vec3 coast = meridian(0.5);
     REQUIRE(world.sim.shamans().spawn(coast[0], coast[1], coast[2], 1) >= 0);
     world.sim.shamans().set_mana(1, 1000.0);
+    world.look();
     SpellTarget target;
-    const Vec3 out = meridian(0.8);
+    const Vec3 out = meridian(0.72);  // as far out as she can see
     for (int k = 0; k < 3; ++k) {
       target.at[k] = out[k];
       target.from[k] = coast[k];
@@ -315,6 +317,7 @@ TEST_CASE("a party landed on a spit and swamped is set down on dry ground, as an
   const Vec3 caster = {0.05, std::cos(kPiForTests - 0.4), std::sin(kPiForTests - 0.4)};
   REQUIRE(world.sim.shamans().spawn(caster[0], caster[1], caster[2], 1) >= 0);
   world.sim.shamans().set_mana(1, 1000.0);
+  world.look();
   SpellTarget target;
   for (int k = 0; k < 3; ++k) target.at[k] = world.sim.followers().direction(0)[k];
   REQUIRE(world.sim.shamans().cast(Spell::kSwamp, 1, target) == SpellResult::kOk);
@@ -341,7 +344,7 @@ TEST_CASE("lightning strikes a loaded boat, and the second strike sinks it with 
   const Vec3 coast = meridian(0.5);
   REQUIRE(world.sim.shamans().spawn(coast[0], coast[1], coast[2], 1) >= 0);
   world.sim.shamans().set_mana(1, 1000.0);
-  world.run(0.1);
+  world.look();
   CHECK(world.sim.shamans().population(0) == 4);
 
   const auto strike = [&] {

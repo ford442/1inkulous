@@ -19,6 +19,8 @@ export async function moveCoreToWorker(
   handle: SimulationHandle,
   match: AgreedMatch | null,
   flags: Flags,
+  /** The tribe the page draws for, whose fog of war the worker publishes; -1 for none. */
+  viewer: number,
 ): Promise<WorkerSimulation | null> {
   if (!match && flags.core === 'main') {
     return null
@@ -34,11 +36,12 @@ export async function moveCoreToWorker(
           thread,
           {
             shared,
+            viewer,
             lockstep: { self: match.self, seats: match.seats, ...(match.returning ? { returning: match.returning } : {}) },
           },
           match.net,
         )
-      : await handle.moveToWorker(thread, { shared })
+      : await handle.moveToWorker(thread, { shared, viewer })
     if (!match) {
       document.addEventListener('visibilitychange', () =>
         document.hidden ? worker.pause() : worker.resume(),

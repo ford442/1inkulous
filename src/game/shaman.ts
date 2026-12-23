@@ -360,6 +360,8 @@ export function spellProblem(spell: Spell, result: SpellResult, cost: number): s
       return 'cancelled'
     case SpellResult.locked:
       return 'not unlocked yet — grow the tribe'
+    case SpellResult.fogged:
+      return 'nobody can see there — send a scout'
     default:
       return 'the world is not ready'
   }

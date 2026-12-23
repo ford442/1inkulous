@@ -157,7 +157,7 @@ export async function createRenderer(
   })
   const particlesPass = createParticlesPass(factory, game, features)
   const compositePass = createCompositePass(device, factory, outputFormat)
-  const frameBlock = createFrameBlock(device, factory, startedAt)
+  const frameBlock = createFrameBlock(device, factory, planet.mesh, startedAt)
 
   // The scene's order: opaque first, then everything that blends over it, back
   // to front. The shadow pass records the same list; passes that cast no shadow
@@ -235,7 +235,7 @@ export async function createRenderer(
         hutCount: 0,
         hutGhost: false,
       }
-      frameBlock.update(currentGame, now)
+      frameBlock.update(currentGame, now, dt)
       for (const pass of scenePasses) {
         pass.prepare?.(frame)
       }

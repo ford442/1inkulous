@@ -13,6 +13,7 @@
 #include "1inkulous/state_hash.hpp"
 #include "1inkulous/terrain.hpp"
 #include "1inkulous/tribes.hpp"
+#include "1inkulous/visibility.hpp"
 
 // Shamans: one special follower per tribe, the mana her people pray up, and
 // the spells she casts with it.
@@ -112,6 +113,9 @@ enum class SpellResult : std::int32_t {
   kUnknownSpell = 11,
   // The tribe has not unlocked this spell yet (see Shamans::set_unlock).
   kLocked = 12,
+  // The tribe cannot see the target — for a bridge, one of its ends — now.
+  // See visibility.hpp.
+  kFogged = 13,
 };
 
 // An unlock threshold for a spell the tribe never gets this match.
@@ -147,6 +151,9 @@ class Shamans {
   // Not owned. With boats, their passengers count towards a tribe's
   // population, and Lightning can strike a boat.
   void set_boats(BoatSet* boats) { boats_ = boats; }
+  // Not owned. With fog of war, a spell only goes where the tribe can see and
+  // Lightning only strikes what it can see; without, anywhere in range.
+  void set_vision(const Visibility* vision) { vision_ = vision; }
 
   // Spawns `tribe`'s shaman on the walkable node nearest the direction.
   // Returns her follower id, or -1 if the tribe already has one, the tribe is
@@ -254,8 +261,17 @@ class Shamans {
                           double a[3],
                           double b[3]) const;
   // Everything check() asks except the cooldown and the mana: whether the
-  // spell has something to do at `target`, in range of `shaman_at`.
-  SpellResult judge(Spell spell, const double* shaman_at, const SpellTarget& target) const;
+  // spell has something to do at `target`, in range of `shaman_at` and in
+  // `tribe`'s sight.
+  SpellResult judge(Spell spell,
+                    std::int32_t tribe,
+                    const double* shaman_at,
+                    const SpellTarget& target) const;
+  // Whether `tribe` can tell that something of `owner`'s is at `dir`: its own
+  // always, anyone else's only in sight.
+  bool in_sight(std::int32_t tribe, std::int32_t owner, const double dir[3]) const {
+    return owner == tribe || vision_ == nullptr || vision_->sees(tribe, dir);
+  }
   // `target` with its directions normalised and a bridge's near end filled
   // in from `shaman_at`. False if a direction is degenerate.
   bool resolve(Spell spell, const double* shaman_at, const SpellTarget& in, SpellTarget& out) const;
@@ -274,15 +290,19 @@ class Shamans {
   // Direction of the walkable node nearest `dir` when it lies within
   // kLandBridgeShoreReach; false otherwise.
   bool shore_near(const double dir[3], double out[3]) const;
-  // Whether anyone stands within `angle` of `centre`.
-  bool anyone_within(const double centre[3], double angle) const;
-  // Nearest living follower in the target disc, ties broken by follower id.
-  std::int32_t lightning_target(const double centre[3],
+  // Whether anyone `tribe` can see stands within `angle` of `centre`.
+  bool anyone_within(std::int32_t tribe, const double centre[3], double angle) const;
+  // Nearest living follower `tribe` can see in the target disc, ties broken by
+  // follower id.
+  std::int32_t lightning_target(std::int32_t tribe,
+                                const double centre[3],
                                 const double* shaman_at,
                                 double angle) const;
-  // Nearest boat in the target disc and in her range, or -1; `out_angle` is
-  // how far it is from the centre.
-  std::int32_t lightning_boat(const double centre[3],
+  // Nearest boat in the target disc and in her range, or -1 (also when the
+  // nearest is one `tribe` cannot see); `out_angle` is how far it is from the
+  // centre.
+  std::int32_t lightning_boat(std::int32_t tribe,
+                              const double centre[3],
                               const double* shaman_at,
                               double angle,
                               double& out_angle) const;
@@ -296,6 +316,7 @@ class Shamans {
   FollowerSet* followers_ = nullptr;
   HutSet* huts_ = nullptr;
   BoatSet* boats_ = nullptr;
+  const Visibility* vision_ = nullptr;
   std::array<double, kMaxTribes> mana_{};
   std::array<std::int32_t, kMaxTribes> population_{};
   std::array<Cast, kMaxTribes> casts_{};

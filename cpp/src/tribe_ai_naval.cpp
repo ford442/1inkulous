@@ -28,10 +28,8 @@ bool TribeAi::try_bridge(std::int32_t tribe) {
     return false;
   }
   const double* warrior_at = followers_->direction(warrior);
-  const std::int32_t enemy = enemy_shaman(tribe, warrior_at);
-  if (enemy < 0) {
-    return false;
-  }
+  double enemy[3];
+  const bool known = known_enemy(tribe, warrior_at, enemy);
   // Not able to pay, she does not go: no walk to the shore, no bridge.
   const SpellRules& rules = spell_rules(Spell::kLandBridge);
   if (shamans_->mana(tribe) < rules.cost || shamans_->cooldown(tribe, Spell::kLandBridge) > 0.0) {
@@ -40,10 +38,20 @@ bool TribeAi::try_bridge(std::int32_t tribe) {
 
   const double* w = warrior_at;
   flood(grid_->nearest_walkable_node(w[0], w[1], w[2]));
-  const double* e = followers_->direction(enemy);
-  const std::int32_t enemy_node = grid_->nearest_walkable_node(e[0], e[1], e[2]);
-  if (reached(enemy_node)) {
-    return false;  // A way round on foot: no gap to bridge.
+  std::int32_t enemy_node = -1;
+  if (known) {
+    enemy_node = grid_->nearest_walkable_node(enemy[0], enemy[1], enemy[2]);
+    if (reached(enemy_node)) {
+      return false;  // A way round on foot: no gap to bridge.
+    }
+  } else {
+    // Knowing of no enemy, the mana goes on a way off this ground only once
+    // feet have nothing left to find on it.
+    double unexplored[3];
+    if (vision_ == nullptr || frontier(tribe, warrior_at, true, false, unexplored) ||
+        !frontier(tribe, warrior_at, false, false, unexplored)) {
+      return false;
+    }
   }
 
   // The warriors' shore: their landmass's nodes with water next door.
@@ -61,10 +69,19 @@ bool TribeAi::try_bridge(std::int32_t tribe) {
   }
   std::sort(shore.begin(), shore.end());
 
-  // The narrowest crossing from that shore onto the enemy shaman's landmass,
-  // within the spell's reach: the strait, wherever it is, not just the line
-  // straight at her.
-  flood(enemy_node);
+  // The narrowest crossing from that shore onto the enemy's landmass — or,
+  // knowing of no enemy, onto any other land — within the spell's reach: the
+  // strait, wherever it is, not just the line straight at them.
+  if (known) {
+    flood(enemy_node);
+  } else {
+    queue_.clear();
+    for (std::int32_t node = 0; node < grid_->node_count(); ++node) {
+      if (grid_->walkable(node) && !reached(node)) {
+        queue_.push_back(node);
+      }
+    }
+  }
   const double reach = rules.range / grid_->planet_radius();
   const double cos_reach = std::cos(reach);
   std::int32_t near = -1;
@@ -100,12 +117,17 @@ bool TribeAi::try_bridge(std::int32_t tribe) {
   if (result == SpellResult::kOk) {
     return shamans_->cast(Spell::kLandBridge, tribe, target) == SpellResult::kOk;
   }
-  if (result != SpellResult::kOutOfRange) {
+  if (result != SpellResult::kOutOfRange && result != SpellResult::kFogged) {
     return false;
   }
-  // Too far from the strait: she walks to the near end and casts on a later
-  // think, once she is idle there.
+  // Too far from the strait, or the far shore out of sight: she walks to the
+  // near end and casts on a later think, once she is idle there. Already
+  // there and still unable to see across, there is nothing more to do.
   const std::int32_t shaman = followers_->shaman(tribe);
+  if (result == SpellResult::kFogged &&
+      angle_between(followers_->direction(shaman), from) <= grid_->min_link_angle()) {
+    return false;
+  }
   ids_.assign(1, shaman);
   return followers_->order_move(ids_, from[0], from[1], from[2]) > 0;
 }
@@ -135,7 +157,7 @@ bool TribeAi::try_patch_spell(std::int32_t tribe) {
     std::int32_t best_count = 0;
     for (std::int32_t f = 0; f < followers_->count(); ++f) {
       const std::int32_t other = followers_->tribe(f);
-      if (other == tribe || !valid_tribe(other)) {
+      if (other == tribe || !valid_tribe(other) || !sees(tribe, f)) {
         continue;
       }
       const double* centre = followers_->direction(f);
@@ -150,7 +172,7 @@ bool TribeAi::try_patch_spell(std::int32_t tribe) {
         }
         if (followers_->tribe(g) == tribe) {
           own = true;
-        } else {
+        } else if (sees(tribe, g)) {
           ++caught;
         }
       }
@@ -190,19 +212,19 @@ std::int32_t TribeAi::fleet(std::int32_t tribe) const {
 }
 
 void TribeAi::plan_crossing(std::int32_t tribe, const Mind& mind) {
-  const std::int32_t enemy = enemy_shaman(tribe, mind.home);
-  if (enemy < 0) {
-    return;
-  }
-  const double* e = followers_->direction(enemy);
-  const std::int32_t enemy_node = grid_->nearest_walkable_node(e[0], e[1], e[2]);
   const std::int32_t home_node =
       grid_->nearest_walkable_node(mind.home[0], mind.home[1], mind.home[2]);
-  if (enemy_node < 0 || home_node < 0) {
+  if (home_node < 0) {
     return;
   }
   flood(home_node);
-  if (reached(enemy_node)) {
+  double e[3];
+  // Knowing of no enemy, it sails to look where feet cannot.
+  if (!known_enemy(tribe, mind.home, e) && !frontier(tribe, mind.home, false, false, e)) {
+    return;
+  }
+  const std::int32_t enemy_node = grid_->nearest_walkable_node(e[0], e[1], e[2]);
+  if (enemy_node < 0 || reached(enemy_node)) {
     return;  // A way on foot: nothing to cross.
   }
 

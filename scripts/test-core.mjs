@@ -30,8 +30,8 @@ const budget = (name, pass, detail = '') =>
 
 const m = await createCoreModule()
 const version = m.UTF8ToString(m._core_version_text())
-ok('version string', version === '0.16.0', version)
-ok('encoded version matches', m._core_version() === 1600, String(m._core_version()))
+ok('version string', version === '0.17.0', version)
+ok('encoded version matches', m._core_version() === 1700, String(m._core_version()))
 
 // default step
 m._core_init(0)
@@ -1400,6 +1400,8 @@ ok('a shaman spawns as a follower', shamanId >= 0 && m._core_shaman(0) === shama
 ok('her instance carries the shaman flag', (instances().data[shamanId * 8 + 7] & 4) !== 0)
 ok('a second shaman for the tribe is refused', m._core_shaman_spawn(...westShore, 0) === -1)
 ok('and a tribe out of range gets none', m._core_shaman_spawn(...westShore, 9) === -1 && m._core_shaman(9) === -1)
+// The fog of war takes a few steps to see from where she has appeared.
+simulate(0.25)
 
 m._core_mana_set(0, 0)
 m._core_terrain_clear_dirty()
@@ -1418,8 +1420,10 @@ for (let j = 0; j < GRID; j += 1) {
 }
 writeHeights(openSea)
 ok('a bridge with neither end near a shore is refused',
-   bridgeCheck(gridDirection(9, 8), gridDirection(11, 8)) === 4)
-ok('a pier from her shore out to sea is not', bridgeCheck(westShore, gridDirection(11, 8)) === 0)
+   bridgeCheck(gridDirection(9, 8), gridDirection(10, 8)) === 4)
+ok('a pier from her shore out to sea is not', bridgeCheck(westShore, gridDirection(10, 8)) === 0)
+// Within her spell's reach and past her eyes: the fog of war refuses it.
+ok('nor one that ends in fog', bridgeCheck(westShore, gridDirection(11, 8)) === 13)
 writeHeights(strait)
 ok('no refusal touched the mana', m._core_mana(0) === 500)
 ok('or the ground', isClean())

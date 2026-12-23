@@ -218,6 +218,18 @@ void TribeAi::hash(StateHash& out) const {
   }
 }
 
+void Visibility::hash(StateHash& out) const {
+  out.add(computed_);
+  if (!computed_) {
+    return;
+  }
+  out.add(nodes_);
+  for (std::size_t tribe = 0; tribe < static_cast<std::size_t>(kMaxTribes); ++tribe) {
+    out.add_all(visible_[tribe]);
+    out.add_all(explored_[tribe]);
+  }
+}
+
 std::uint32_t Simulation::state_hash() const {
   StateHash out;
   out.add(step_count_);
@@ -232,6 +244,7 @@ std::uint32_t Simulation::state_hash() const {
   huts_.hash(out);
   boats_.hash(out);
   shamans_.hash(out);
+  vision_.hash(out);
   ai_.hash(out);
   return out.value();
 }

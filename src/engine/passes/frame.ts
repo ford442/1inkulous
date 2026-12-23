@@ -2,6 +2,7 @@ import type { Game } from '../../game/game'
 import { HutSite } from '../../sim/hutSite'
 import { SpellResult } from '../../sim/spell'
 import { CANVAS_ASPECT } from '../../viewport'
+import { createFogTexture } from '../fogTexture'
 import { FRAME, FRAME_BYTES, FRAME_FLOATS, SHADOW_FORMAT, type PipelineFactory } from '../materials'
 import {
   mat4LookAt,
@@ -11,6 +12,7 @@ import {
   type Mat4,
   type Vec3,
 } from '../math'
+import type { PlanetMesh } from '../mesh/cubeSphere'
 
 /**
  * Near plane is close enough for the tightest zoom, far plane loose enough for
@@ -65,8 +67,8 @@ export function sunShadowMatrix(
 }
 
 /**
- * The frame's uniform block, the sun's shadow map and the two `@group(0)` bind
- * groups built from them: what every pass shares, and so what the renderer owns.
+ * The frame's uniform block, the sun's shadow map, the fog of war and the two
+ * `@group(0)` bind groups built from them: what every pass shares, and so what the renderer owns.
  */
 export type FrameBlock = {
   /** `@group(0)` for the scene pass: the camera's block and the shadow map. */
@@ -75,11 +77,17 @@ export type FrameBlock = {
   readonly shadowGroup: GPUBindGroup
   readonly shadowView: GPUTextureView
   /** Works the block out from the game and uploads it for both passes. */
-  update(game: Game, now: number): void
+  update(game: Game, now: number, dt: number): void
   destroy(): void
 }
 
-export function createFrameBlock(device: GPUDevice, factory: PipelineFactory, startedAt: number): FrameBlock {
+export function createFrameBlock(
+  device: GPUDevice,
+  factory: PipelineFactory,
+  mesh: PlanetMesh,
+  startedAt: number,
+): FrameBlock {
+  const fog = createFogTexture(device, mesh)
   const frameData = new Float32Array(FRAME_FLOATS)
   const projection = new Float32Array(16)
   const lightViewProj = new Float32Array(16)
@@ -124,6 +132,8 @@ export function createFrameBlock(device: GPUDevice, factory: PipelineFactory, st
         { binding: 0, resource: { buffer } },
         { binding: 1, resource: shadow },
         { binding: 2, resource: shadowSampler },
+        { binding: 3, resource: fog.view },
+        { binding: 4, resource: fog.sampler },
       ],
     })
 
@@ -131,7 +141,9 @@ export function createFrameBlock(device: GPUDevice, factory: PipelineFactory, st
     sceneGroup: frameGroup(frameBuffer, shadowView),
     shadowGroup: frameGroup(shadowFrameBuffer, shadowStandIn.createView()),
     shadowView,
-    update(game, now) {
+    update(game, now, dt) {
+      fog.update(game.fog.view(), dt)
+
       const { camera, sun, sculptor, huts: hutState, shaman, planet } = game
 
       // The CSS viewport's aspect ratio, the same one picking is given. The
@@ -211,6 +223,7 @@ export function createFrameBlock(device: GPUDevice, factory: PipelineFactory, st
       shadowFrameBuffer.destroy()
       shadowMap.destroy()
       shadowStandIn.destroy()
+      fog.destroy()
     },
   }
 }

@@ -101,14 +101,18 @@ export type RoleRow = {
   readonly shotDamage: number
   readonly shotSeconds: number
   readonly convertSeconds: number
+  readonly sight: number
 }
 /** Every role's row in the catalog. */
 export const ROLE_ROWS: Readonly<Record<Role, RoleRow>> = {
-  [Role.brave]: { id: 'brave', name: 'brave', plural: 'braves', speed: 1, damagePerSecond: 0, reach: 0, aggro: 0, shotDamage: 0, shotSeconds: 0, convertSeconds: 0 },
-  [Role.warrior]: { id: 'warrior', name: 'warrior', plural: 'warriors', speed: 1.25, damagePerSecond: 20, reach: 0.04, aggro: 0.14, shotDamage: 0, shotSeconds: 0, convertSeconds: 0 },
-  [Role.preacher]: { id: 'preacher', name: 'preacher', plural: 'preachers', speed: 0.9, damagePerSecond: 0, reach: 0.07, aggro: 0.12, shotDamage: 0, shotSeconds: 0, convertSeconds: 6 },
-  [Role.firewarrior]: { id: 'firewarrior', name: 'firewarrior', plural: 'firewarriors', speed: 1.1, damagePerSecond: 0, reach: 0.11, aggro: 0.16, shotDamage: 25, shotSeconds: 2, convertSeconds: 0 },
+  [Role.brave]: { id: 'brave', name: 'brave', plural: 'braves', speed: 1, damagePerSecond: 0, reach: 0, aggro: 0, shotDamage: 0, shotSeconds: 0, convertSeconds: 0, sight: 0.22 },
+  [Role.warrior]: { id: 'warrior', name: 'warrior', plural: 'warriors', speed: 1.25, damagePerSecond: 20, reach: 0.04, aggro: 0.14, shotDamage: 0, shotSeconds: 0, convertSeconds: 0, sight: 0.24 },
+  [Role.preacher]: { id: 'preacher', name: 'preacher', plural: 'preachers', speed: 0.9, damagePerSecond: 0, reach: 0.07, aggro: 0.12, shotDamage: 0, shotSeconds: 0, convertSeconds: 6, sight: 0.22 },
+  [Role.firewarrior]: { id: 'firewarrior', name: 'firewarrior', plural: 'firewarriors', speed: 1.1, damagePerSecond: 0, reach: 0.11, aggro: 0.16, shotDamage: 25, shotSeconds: 2, convertSeconds: 0, sight: 0.26 },
 }
+
+/** How far the shaman sees, in world units along the ground. */
+export const SHAMAN_SIGHT = 0.24
 
 /** What a building is for. Mirrors inkulous::HutKind; the values cross the ABI as ints. */
 export const HutKind = {
@@ -148,15 +152,16 @@ export type HutKindRow = {
   readonly garrison: boolean
   readonly launches: boolean
   readonly footprint: number
+  readonly sight: number
 }
 /** Every hut kind's row in the catalog. */
 export const HUT_KIND_ROWS: Readonly<Record<HutKind, HutKindRow>> = {
-  [HutKind.dwelling]: { id: 'dwelling', text: 'hut', capacity: 3, wood: 10, trains: 'brave', traineeWood: 0, trainSeconds: 0, garrison: false, launches: false, footprint: 0.05 },
-  [HutKind.training]: { id: 'training', text: 'training hut', capacity: 1, wood: 15, trains: 'warrior', traineeWood: 5, trainSeconds: 8, garrison: false, launches: false, footprint: 0.05 },
-  [HutKind.temple]: { id: 'temple', text: 'temple', capacity: 1, wood: 20, trains: 'preacher', traineeWood: 8, trainSeconds: 10, garrison: false, launches: false, footprint: 0.05 },
-  [HutKind.fireHut]: { id: 'fireHut', text: 'fire hut', capacity: 1, wood: 20, trains: 'firewarrior', traineeWood: 10, trainSeconds: 10, garrison: false, launches: false, footprint: 0.05 },
-  [HutKind.tower]: { id: 'tower', text: 'guard tower', capacity: 1, wood: 15, trains: 'brave', traineeWood: 0, trainSeconds: 0, garrison: true, launches: false, footprint: 0.05 },
-  [HutKind.boatYard]: { id: 'boatYard', text: 'boat yard', capacity: 1, wood: 15, trains: 'brave', traineeWood: 0, trainSeconds: 0, garrison: false, launches: true, footprint: 0.05 },
+  [HutKind.dwelling]: { id: 'dwelling', text: 'hut', capacity: 3, wood: 10, trains: 'brave', traineeWood: 0, trainSeconds: 0, garrison: false, launches: false, footprint: 0.05, sight: 0.22 },
+  [HutKind.training]: { id: 'training', text: 'training hut', capacity: 1, wood: 15, trains: 'warrior', traineeWood: 5, trainSeconds: 8, garrison: false, launches: false, footprint: 0.05, sight: 0.22 },
+  [HutKind.temple]: { id: 'temple', text: 'temple', capacity: 1, wood: 20, trains: 'preacher', traineeWood: 8, trainSeconds: 10, garrison: false, launches: false, footprint: 0.05, sight: 0.22 },
+  [HutKind.fireHut]: { id: 'fireHut', text: 'fire hut', capacity: 1, wood: 20, trains: 'firewarrior', traineeWood: 10, trainSeconds: 10, garrison: false, launches: false, footprint: 0.05, sight: 0.22 },
+  [HutKind.tower]: { id: 'tower', text: 'guard tower', capacity: 1, wood: 15, trains: 'brave', traineeWood: 0, trainSeconds: 0, garrison: true, launches: false, footprint: 0.05, sight: 0.5 },
+  [HutKind.boatYard]: { id: 'boatYard', text: 'boat yard', capacity: 1, wood: 15, trains: 'brave', traineeWood: 0, trainSeconds: 0, garrison: false, launches: true, footprint: 0.05, sight: 0.22 },
 }
 
 /** What carries followers where they cannot walk. Mirrors inkulous::Vehicle. */
@@ -180,10 +185,11 @@ export type VehicleRow = {
   readonly health: number
   readonly wood: number
   readonly buildSeconds: number
+  readonly sight: number
 }
 /** Every vehicle's row in the catalog. */
 export const VEHICLE_ROWS: Readonly<Record<Vehicle, VehicleRow>> = {
-  [Vehicle.boat]: { id: 'boat', name: 'boat', plural: 'boats', capacity: 6, speed: 1.5, health: 40, wood: 12, buildSeconds: 10 },
+  [Vehicle.boat]: { id: 'boat', name: 'boat', plural: 'boats', capacity: 6, speed: 1.5, health: 40, wood: 12, buildSeconds: 10, sight: 0.26 },
 }
 
 /**

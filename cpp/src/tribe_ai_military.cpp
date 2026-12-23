@@ -114,7 +114,7 @@ bool TribeAi::try_defend(std::int32_t tribe, const Mind& mind) {
   double nearest = 0.0;
   for (std::int32_t f = 0; f < followers_->count(); ++f) {
     const std::int32_t other = followers_->tribe(f);
-    if (other == tribe || !valid_tribe(other)) {
+    if (other == tribe || !valid_tribe(other) || !sees(tribe, f)) {
       continue;
     }
     const double angle = angle_between(followers_->direction(f), mind.home);
@@ -135,7 +135,7 @@ bool TribeAi::try_defend(std::int32_t tribe, const Mind& mind) {
 }
 
 bool TribeAi::try_preach(std::int32_t tribe, const Mind& mind) {
-  std::vector<std::int32_t>& preachers = queue_;
+  std::vector<std::int32_t>& preachers = preachers_;
   preachers.clear();
   for (std::int32_t f = 0; f < followers_->count(); ++f) {
     if (followers_->tribe(f) == tribe && followers_->role(f) == Role::kPreacher &&
@@ -154,7 +154,7 @@ bool TribeAi::try_preach(std::int32_t tribe, const Mind& mind) {
   double nearest = 0.0;
   for (std::int32_t f = 0; f < followers_->count(); ++f) {
     const std::int32_t other = followers_->tribe(f);
-    if (other == tribe || !valid_tribe(other) || followers_->is_shaman(f) ||
+    if (other == tribe || !valid_tribe(other) || followers_->is_shaman(f) || !sees(tribe, f) ||
         (followers_->role(f) != Role::kBrave && followers_->role(f) != Role::kWarrior)) {
       continue;
     }
@@ -164,7 +164,13 @@ bool TribeAi::try_preach(std::int32_t tribe, const Mind& mind) {
       nearest = angle;
     }
   }
-  if (mark < 0) {
+  double at[3];
+  if (mark >= 0) {
+    const double* seen = followers_->direction(mark);
+    at[0] = seen[0];
+    at[1] = seen[1];
+    at[2] = seen[2];
+  } else if (!seek(tribe, mind, from, at)) {
     return false;
   }
   // An escort of the idle fighters at home walks with them.
@@ -174,8 +180,16 @@ bool TribeAi::try_preach(std::int32_t tribe, const Mind& mind) {
     ids_.resize(escort);
   }
   ids_.insert(ids_.end(), preachers.begin(), preachers.end());
-  const double* at = followers_->direction(mark);
   return followers_->order_attack(ids_, at[0], at[1], at[2]) > 0;
+}
+
+bool TribeAi::seek(std::int32_t tribe, const Mind& mind, const double from[3], double out[3]) {
+  if (known_enemy(tribe, from, out)) {
+    return true;
+  }
+  // Nobody to march on: go and look, as far as feet can take them.
+  flood(grid_->nearest_walkable_node(from[0], from[1], from[2]));
+  return frontier(tribe, mind.home, true, true, out);
 }
 
 bool TribeAi::try_attack(std::int32_t tribe, const Mind& mind) {
@@ -189,12 +203,12 @@ bool TribeAi::try_attack(std::int32_t tribe, const Mind& mind) {
   if (ids_.empty()) {
     return false;
   }
-  const std::int32_t enemy = enemy_shaman(tribe, followers_->direction(ids_.front()));
-  if (enemy < 0) {
+  const double* from = followers_->direction(ids_.front());
+  double goal[3];
+  if (!seek(tribe, mind, from, goal)) {
     return false;
   }
-  const double* e = followers_->direction(enemy);
-  return followers_->order_attack(ids_, e[0], e[1], e[2]) > 0;
+  return followers_->order_attack(ids_, goal[0], goal[1], goal[2]) > 0;
 }
 
 }  // namespace inkulous

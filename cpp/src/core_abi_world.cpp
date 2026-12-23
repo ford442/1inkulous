@@ -27,6 +27,10 @@ INKULOUS_EXPORT float* core_nav_directions(void) { return simulation().nav().dir
 
 INKULOUS_EXPORT float* core_nav_heights(void) { return simulation().nav().heights(); }
 
+INKULOUS_EXPORT const char* core_visibility_ptr(int tribe) {
+  return reinterpret_cast<const char*>(simulation().vision().view(tribe));
+}
+
 INKULOUS_EXPORT int* core_nav_neighbor_offsets(void) {
   return simulation().nav().neighbor_offsets();
 }

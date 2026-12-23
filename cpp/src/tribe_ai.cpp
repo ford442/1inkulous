@@ -198,7 +198,7 @@ std::int32_t TribeAi::enemy_shaman(std::int32_t tribe, const double from[3]) con
       continue;
     }
     const std::int32_t id = followers_->shaman(other);
-    if (id < 0) {
+    if (id < 0 || !sees(tribe, id)) {
       continue;
     }
     const double angle = angle_between(from, followers_->direction(id));
@@ -208,6 +208,77 @@ std::int32_t TribeAi::enemy_shaman(std::int32_t tribe, const double from[3]) con
     }
   }
   return best;
+}
+
+bool TribeAi::sees(std::int32_t tribe, std::int32_t f) const {
+  return vision_ == nullptr || followers_->tribe(f) == tribe ||
+         vision_->sees(tribe, followers_->direction(f));
+}
+
+bool TribeAi::known_enemy(std::int32_t tribe, const double from[3], double out[3]) const {
+  const double* found = nullptr;
+  const std::int32_t shaman = enemy_shaman(tribe, from);
+  if (shaman >= 0) {
+    found = followers_->direction(shaman);
+  } else {
+    // A building it is already beside has been looked at: on to elsewhere.
+    const double beside =
+        kRoleStats[static_cast<std::size_t>(Role::kWarrior)].sight / grid_->planet_radius();
+    double nearest = 0.0;
+    for (std::int32_t h = 0; h < huts_->count(); ++h) {
+      const std::int32_t other = huts_->tribe(h);
+      if (other == tribe || !valid_tribe(other) || followers_->fallen(other) ||
+          !knows(tribe, huts_->direction(h))) {
+        continue;
+      }
+      const double angle = angle_between(from, huts_->direction(h));
+      if (angle > beside && (found == nullptr || angle < nearest)) {
+        found = huts_->direction(h);
+        nearest = angle;
+      }
+    }
+  }
+  if (found == nullptr) {
+    return false;
+  }
+  out[0] = found[0];
+  out[1] = found[1];
+  out[2] = found[2];
+  return true;
+}
+
+bool TribeAi::frontier(
+    std::int32_t tribe, const double home[3], bool on_foot, bool patrol, double out[3]) const {
+  if (vision_ == nullptr) {
+    return false;
+  }
+  std::int32_t unexplored = -1;
+  std::int32_t unseen = -1;
+  double unexplored_angle = 0.0;
+  double unseen_angle = 0.0;
+  for (std::int32_t node = 0; node < grid_->node_count(); ++node) {
+    if (!grid_->walkable(node) || reached(node) != on_foot || vision_->visible(tribe, node)) {
+      continue;
+    }
+    double at[3];
+    node_dir(*grid_, node, at);
+    const double angle = angle_between(at, home);
+    if (!vision_->explored(tribe, node)) {
+      if (unexplored < 0 || angle > unexplored_angle) {
+        unexplored = node;
+        unexplored_angle = angle;
+      }
+    } else if (unseen < 0 || angle > unseen_angle) {
+      unseen = node;
+      unseen_angle = angle;
+    }
+  }
+  const std::int32_t node = unexplored >= 0 || !patrol ? unexplored : unseen;
+  if (node < 0) {
+    return false;
+  }
+  node_dir(*grid_, node, out);
+  return true;
 }
 
 void TribeAi::flood(std::int32_t start) {

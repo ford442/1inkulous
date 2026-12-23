@@ -162,6 +162,19 @@ int core_nav_nearest_walkable(double x, double y, double z);
 // own routing.
 int core_nav_route(double x0, double y0, double z0, double x1, double y1, double z1, int smooth);
 
+// --- fog of war -----------------------------------------------------------
+//
+// What each tribe sees, a byte a nav node: 0 never seen, 128 explored but out
+// of sight, 255 in sight (mirrors inkulous::Visibility). Followers, huts and
+// boats see as far as content/catalog.json says, and it is worked out every
+// few steps inside the core, so it is part of the state hash. Spells and the
+// tribe AI are held to it.
+
+// `tribe`'s bytes, core_nav_node_count() of them: a view to read in place, not
+// to keep past a growth of the heap. All 255 until the first step has run.
+// Null for a bad tribe or before the graph is committed.
+const char* core_visibility_ptr(int tribe);
+
 // --- terrain --------------------------------------------------------------
 //
 // One height per nav node, which is the walkable surface and the one the mesh

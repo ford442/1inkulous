@@ -61,6 +61,7 @@ set(CORE_SOURCES
   src/tribe_ai_economy.cpp
   src/tribe_ai_military.cpp
   src/tribe_ai_naval.cpp
+  src/visibility.cpp
   src/worldgen.cpp
 )
 

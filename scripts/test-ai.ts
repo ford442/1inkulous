@@ -188,6 +188,9 @@ function digMoat(sim: Simulation, centre: Vec3, a: Vec3, b: Vec3, radius: number
   check('core: trains a warrior in it', members(core, ENEMY_TRIBE, Role.warrior).length === 1 &&
     watch.seen.includes(AiAction.train), `${core.wood(ENEMY_TRIBE)} wood left`)
   const warrior = nth(members(core, ENEMY_TRIBE, Role.warrior), 0)
+  // Fog of war: she is far out of sight until a scout of Red's finds her.
+  core.spawnFollower(along(target, north, 0.18), ENEMY_TRIBE)
+  seconds(core, 0.25)
   const startGap = angle(positionOf(core, warrior), target)
   seconds(core, 2 * core.aiThinkSeconds)
   const nowWarrior = nth(members(core, ENEMY_TRIBE, Role.warrior), 0)
@@ -440,7 +443,10 @@ async function islandMatch() {
   // Both sides played by the warlord, who wants a temple, a fire hut and two
   // towers. Twenty minutes of game time at most; it is over well before.
   const sim = await createSimulation()
-  const world = buildWorld(sim, shippedWorld('temple-reach'))
+  // A seed on which the two sides' war reaches a tower: with fog of war they
+  // have to find each other first, and on the world's own seed they fight it
+  // out elsewhere.
+  const world = buildWorld(sim, { ...shippedWorld('temple-reach'), seed: 1 })
   for (const tribe of world.tribes) {
     sim.enableAi(tribe.tribe)
     sim.configureAi(tribe.tribe, PERSONALITIES.warlord)

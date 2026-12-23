@@ -69,6 +69,11 @@ export type HostOptions = {
    */
   seat?: Seat
   /**
+   * The tribe whose fog of war the snapshots carry: the player this page draws
+   * for. The seat's tribe by default; -1 for none, which hides nothing.
+   */
+  viewer?: number
+  /**
    * Steps ahead of the clock a command from here lands, single player only:
    * 0 (the default) is the step it arrives on. A match sets its own.
    */
@@ -254,7 +259,9 @@ export const H = {
   netDelay: 24,
   netRttMs: 25,
   netHalted: 26,
-  tribes: 27,
+  /** The tribe whose view the visibility bytes are, or -1. */
+  viewer: 27,
+  tribes: 28,
 } as const
 
 /** Per-tribe fields, offsets inside one tribe's block. */
@@ -304,6 +311,8 @@ export type SnapshotLayout = {
   readonly heights: number
   readonly hutMeta: number
   readonly events: number
+  /** The viewer's fog of war, a byte a node, from this float offset on. */
+  readonly visibility: number
   readonly bytes: number
 }
 
@@ -328,6 +337,7 @@ export function snapshotLayout(
   const heights = take(nodeCount)
   const hutMeta = take(MAX_HUTS * HUT_META.size)
   const events = take(MAX_STEP_EVENTS * EVENT_FLOATS)
+  const visibility = take(Math.ceil(nodeCount / 4))
   return {
     nodeCount,
     followerFloats,
@@ -342,6 +352,7 @@ export function snapshotLayout(
     heights,
     hutMeta,
     events,
+    visibility,
     // Rounded up to 8 so a slot can sit in an array of them.
     bytes: Math.ceil((at * 4) / 8) * 8,
   }

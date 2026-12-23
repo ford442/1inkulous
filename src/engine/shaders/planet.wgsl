@@ -10,6 +10,7 @@
 // with the plain variant until the textures have loaded.
 
 #include "lib/lighting.wgsl"
+#include "lib/fog.wgsl"
 
 struct VertexOutput {
   @builtin(position) clipPosition: vec4f,
@@ -192,6 +193,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4f {
 #endif
   let albedo = select(ground, vec3f(0.16, 0.24, 0.22), isSeaBed);
   var color = litSurface(albedo, normal, input.worldPosition, vec2f(24.0, 0.06));
+  color *= fogShade(input.worldPosition);
   // The cursor is light in its own right, so it reads on the night side too.
   color += cursorTint(input.worldPosition);
   return vec4f(color, 1.0);

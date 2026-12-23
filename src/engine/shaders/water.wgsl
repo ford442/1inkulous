@@ -7,6 +7,7 @@
 // separate it from the flat sea bed, but positive ground is still dry land.
 
 #include "lib/lighting.wgsl"
+#include "lib/fog.wgsl"
 
 struct VertexOutput {
   @builtin(position) clipPosition: vec4f,
@@ -80,5 +81,5 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4f {
 
   // Mostly opaque: the sea bed only shows through in the shallows.
   let alpha = mix(0.72, 0.94, smoothstep(0.0, 0.5, depth)) + fresnel * 0.05;
-  return vec4f(color * alpha, alpha);
+  return vec4f(color * fogShade(input.worldPosition) * alpha, alpha);
 }

@@ -7,15 +7,18 @@ import { SOUND_SAMPLE_KEYS } from './audio/sounds'
 import { listenerPoseFromView } from './audio/spatial'
 import { bootRenderer, loadTerrainTextures, moveCoreToWorker } from './app/boot'
 import { parseFlags, worldQuery, type Flags } from './app/flags'
+import { createSaves, readOrigin, saveLabel, type Saves, type WorldOrigin } from './app/saves'
 import { deviceLossMessage, WebGpuUnavailableError } from './engine/webgpu'
 import { createGame, type Game } from './game/game'
 import { createHud, matchBanner, showFatal, type Hud } from './ui/hud'
 import { createStartupProgress } from './ui/loading'
-import { createMenu, type Menu } from './ui/menu'
+import { createMenu, type Menu, type SaveActions } from './ui/menu'
 import type { AgreedMatch, WorldRef } from './net/lobby'
 import { createInput } from './input/input'
 import { createSimulationHandle, type SimulationHandle } from './sim/handle'
 import { encodeReplay } from './sim/replay'
+import type { SavedGame } from './sim/save'
+import { openSaveStore } from './sim/saveStore'
 import { createSimulation, type SimulationClient } from './sim/simulation'
 import {
   fetchCatalog,
@@ -38,16 +41,8 @@ import { CANVAS_ASPECT } from './viewport'
 /** How long a world's briefing stays under its title once the match is on. */
 const BRIEFING_MS = 30_000
 
-/** Where a world came from, which decides what the end of its match offers. */
-type WorldChoice = {
-  readonly scenario: Scenario
-  /** How another page builds the same world from its own files; null for the editor's draft. */
-  readonly ref: WorldRef | null
-  /** Its campaign id when it is one of the campaign's worlds. */
-  readonly campaignId: string | null
-  /** The editor's play-test: the end of the match offers the way back. */
-  readonly fromEditor: boolean
-}
+/** A world, and where it came from. */
+type WorldChoice = WorldOrigin & { readonly scenario: Scenario }
 
 /**
  * The world this page plays: `?draft` the editor's play-test, `?random=<seed>`
@@ -71,6 +66,22 @@ async function chooseWorld(flags: Flags, catalog: Catalog | null, progress: Prog
   }
   const inCampaign = catalog?.campaign.worlds.some((world) => world.id === id) ?? false
   return { scenario: await fetchWorld(id), ref: { world: id }, campaignId: inCampaign ? id : null, fromEditor: false }
+}
+
+/**
+ * `?load=<slot>`: the saved match to pick up. Null without the flag, or when
+ * the save is gone — an autosave goes when its match ends, and the page may
+ * be reloaded after that. One that is there but cannot be read is an error.
+ */
+async function savedMatch(flags: Flags): Promise<SavedGame | null> {
+  if (flags.load === null || flags.host || flags.join) {
+    return null
+  }
+  const saved = await (await openSaveStore()).load(flags.load)
+  if (!saved) {
+    console.warn('[saves] that save is no longer there; playing the campaign instead')
+  }
+  return saved
 }
 
 /** A world another page names, built from this page's own files. */
@@ -167,17 +178,23 @@ async function main() {
     }
     return { world: offered.ref, scenario: offered.scenario, seed: seed ?? offered.scenario.seed }
   })
+  // A save brings its own world, as it was when the match began.
+  const saved = await savedMatch(flags)
   const choice: WorldChoice = multiplayer
     ? { scenario: multiplayer.scenario, ref: multiplayer.plan.world, campaignId: null, fromEditor: false }
-    : await chooseWorld(flags, catalog, progress)
-  const editing = !multiplayer && flags.editor
+    : saved
+      ? { scenario: readScenario(saved.scenario, 'the saved match'), ...readOrigin(saved.origin) }
+      : await chooseWorld(flags, catalog, progress)
+  const editing = !multiplayer && !saved && flags.editor
   const scenario = multiplayer
     ? { ...choice.scenario, seed: multiplayer.plan.seed }
-    : seed === null ? choice.scenario : { ...choice.scenario, seed }
+    : saved || seed === null ? choice.scenario : { ...choice.scenario, seed }
   console.info(`[world] ${scenario.name} (${scenario.id}), match seed ${scenario.seed}`)
   const game = createGame(simulation, {
     scenario,
     mode: editing ? 'edit' : 'play',
+    // From here on it is the match: a new one, or the saved one put back.
+    ...(editing ? {} : { built: () => handle.begin(saved?.match) }),
     ...(multiplayer
       ? { players: { local: multiplayer.plan.tribes[multiplayer.self]!, humans: multiplayer.plan.tribes } }
       : {}),
@@ -218,6 +235,18 @@ async function main() {
   const editor = editing
     ? (await import('./editor/editor')).createEditor({ game, simulation: handle.simulation, hud, goTo })
     : null
+  const saves = createSaves({
+    handle,
+    scenario,
+    origin: { ref: choice.ref, campaignId: choice.campaignId, fromEditor: choice.fromEditor },
+    from: saved && flags.load !== null ? { slot: flags.load, elapsedMs: saved.match.step * saved.match.stepMs } : null,
+    autosave: !multiplayer && !editing,
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) saves.hidden()
+  })
+  let ended = false
+  const saving = (): SaveActions => saveActions(saves, !multiplayer && !editing && !ended)
   const menu = createMenu()
   let paused = false
   const setPaused = (next: boolean) => {
@@ -236,6 +265,7 @@ async function main() {
   const openMenu = () => {
     setPaused(true)
     showWorldMenu(menu, catalog, progress, scenario, choice.ref, {
+      saves: saving(),
       close: () => {
         menu.hide()
         setPaused(false)
@@ -243,7 +273,6 @@ async function main() {
     })
   }
   hud.bindMenu(openMenu)
-  let ended = false
 
   // Sound. It stays locked until the first click or key (browsers insist), and
   // plays synthesised voices unless a recorded sample is present and decoded.
@@ -399,8 +428,10 @@ async function main() {
       })
       if (!editor && !ended && game.match.outcome !== 'playing') {
         ended = true
-        progress = endMatch(menu, game, hud, { catalog, progress, choice, scenario })
+        void saves.finish()
+        progress = endMatch(menu, game, hud, { catalog, progress, choice, scenario, saves: saving() })
       }
+      saves.tick(live.elapsedMs)
 
       input.endFrame()
     } catch (error) {
@@ -426,7 +457,7 @@ function showWorldMenu(
   progress: Progress,
   current: Scenario,
   ref: WorldRef | null,
-  actions: { close: () => void },
+  actions: { saves: SaveActions; close: () => void },
 ) {
   menu.showWorlds(
     {
@@ -459,9 +490,43 @@ function showWorldMenu(
         ? () => goTo('world' in ref ? { host: '', world: ref.world } : { host: '', random: String(ref.random) })
         : null,
       join: () => goTo({ join: '' }),
+      saves: actions.saves,
       close: actions.close,
     },
   )
+}
+
+/** What the menu can do with saves; `playing` when there is a match here to save. */
+function saveActions(saves: Saves, playing: boolean): SaveActions {
+  const line = (save: Parameters<typeof saveLabel>[0]) => ({ slot: save.slot, label: saveLabel(save) })
+  return {
+    save: playing ? async () => `Saved: ${saveLabel(await saves.save())}` : null,
+    latest: async () => {
+      const latest = await saves.latest()
+      return latest ? line(latest) : null
+    },
+    list: async () => (await saves.list()).map(line),
+    // Read here first, so that a damaged one is said so in the menu and the match goes on.
+    load: async (slot) => {
+      const save = await saves.load(slot)
+      readScenario(save.scenario, 'the saved match')
+      goTo({ load: slot })
+    },
+    remove: saves.remove,
+  }
+}
+
+/** Starts the same world over from its beginning, seed and all, wherever this page's match came from. */
+function playAgain(choice: WorldChoice, scenario: Scenario) {
+  if (parseFlags(location.search).load === null) {
+    location.reload()
+  } else if (choice.ref) {
+    const seed = String(scenario.seed)
+    goTo('world' in choice.ref ? { world: choice.ref.world, seed } : { random: String(choice.ref.random), seed })
+  } else {
+    saveDraft(stringifyScenario(scenario))
+    goTo({ draft: '' })
+  }
 }
 
 /** A campaign id as a title until its file is read: "the-narrows" is "The Narrows". */
@@ -474,7 +539,7 @@ function endMatch(
   menu: Menu,
   game: Game,
   hud: Hud,
-  context: { catalog: Catalog | null; progress: Progress; choice: WorldChoice; scenario: Scenario },
+  context: { catalog: Catalog | null; progress: Progress; choice: WorldChoice; scenario: Scenario; saves: SaveActions },
 ): Progress {
   const { catalog, choice, scenario } = context
   const outcome = game.match.outcome
@@ -498,8 +563,12 @@ function endMatch(
     },
     {
       next: (id) => goTo({ world: id }),
-      again: () => location.reload(),
-      menu: () => showWorldMenu(menu, catalog, progress, scenario, choice.ref, { close: () => menu.hide() }),
+      again: () => playAgain(choice, scenario),
+      menu: () =>
+        showWorldMenu(menu, catalog, progress, scenario, choice.ref, {
+          saves: context.saves,
+          close: () => menu.hide(),
+        }),
       editor: () => goTo({ editor: '', draft: '' }),
     },
   )

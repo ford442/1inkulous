@@ -12,18 +12,22 @@
  * - A save that is cut short, altered or of another format is refused, and so
  *   is a core snapshot, by a core that is left exactly as it was.
  *
+ * - The page's autosave: when it is due, whose it is, and when it goes.
+ *
  * The native tests (cpp/tests/test_serialize.cpp) hold the core to the same,
  * under the sanitizers.
  *
  * Run: npm run test:save   (after npm run build:wasm)
  *      npm run test:save -- --seed 1234   other matches than the usual ones
  */
+import { createSaves, readOrigin, saveLabel } from '../src/app/saves.ts'
 import { createGame } from '../src/game/game.ts'
 import { createSimulationHandle, type SimulationHandle } from '../src/sim/handle.ts'
 import { serveCore, type HostPort } from '../src/sim/host.ts'
 import { stateDigest } from '../src/sim/protocol.ts'
 import { playReplay } from '../src/sim/replay.ts'
 import { decodeMatchState, decodeSave, encodeMatchState, encodeSave, type MatchState, type SavedGame } from '../src/sim/save.ts'
+import { AUTOSAVE_PREFIX, type SaveStore, type SaveSummary } from '../src/sim/saveStore.ts'
 import { createSimulation, SnapshotRefused, type Simulation } from '../src/sim/simulation.ts'
 import type { ClientPort } from '../src/sim/workerClient.ts'
 import { stringifyScenario } from '../src/world/format.ts'
@@ -231,6 +235,91 @@ console.log('\n--- saves that are not to be trusted')
   const sent = decodeMatchState(encodeMatchState(match))
   check('a match state survives being sent', sent.hash === match.hash && sent.commands.length === match.commands.length &&
     sent.state.every((byte, i) => byte === match.state[i]))
+}
+
+// --- the page's own saves ---------------------------------------------------
+
+console.log('\n--- autosaves')
+{
+  const scenario = openingWorld()
+  const page = await open(scenario)
+  const slots = new Map<string, { summary: SaveSummary; bytes: Uint8Array }>()
+  const store: SaveStore = {
+    list: () => Promise.resolve([...slots.values()].map((s) => s.summary).sort((a, b) => b.savedAt - a.savedAt)),
+    load: (slot) => Promise.resolve(slots.has(slot) ? decodeSave(slots.get(slot)!.bytes) : null),
+    save(slot, save) {
+      const summary = { slot, name: save.name, savedAt: save.savedAt, seconds: (save.match.step * save.match.stepMs) / 1000 }
+      slots.set(slot, { summary, bytes: encodeSave(save) })
+      return Promise.resolve(summary)
+    },
+    remove: (slot) => Promise.resolve(void slots.delete(slot)),
+  }
+  let clock = 1_700_000_000_000
+  const settle = () => new Promise((done) => setTimeout(done, 5))
+  const origin = { ref: { world: 'ember-shoal' }, campaignId: 'ember-shoal', fromEditor: false }
+  const visit = (from: { slot: string; elapsedMs: number } | null = null, autosave = true) => {
+    clock += 1000
+    return createSaves({ handle: page.handle, scenario, origin, from, autosave, store: () => Promise.resolve(store), now: () => (clock += 1) })
+  }
+  const autos = () => [...slots.keys()].filter((slot) => slot.startsWith(AUTOSAVE_PREFIX))
+
+  const first = visit()
+  first.hidden()
+  first.tick(5_000)
+  first.hidden()
+  await settle()
+  check('a match barely begun is not worth an autosave', slots.size === 0)
+  first.tick(59_000)
+  await settle()
+  const early = slots.size
+  first.tick(60_000)
+  await settle()
+  first.tick(61_000)
+  first.hidden()
+  await settle()
+  const [slot] = autos()
+  const once = slots.get(slot!)?.summary.savedAt
+  first.tick(75_000)
+  first.hidden()
+  await settle()
+  check('one is made a minute in, and again when the tab is hidden, over the last', early === 0 && slots.size === 1 &&
+    slots.get(slot!)!.summary.savedAt > once!)
+  check('a match does not offer to continue itself', (await first.latest()) === null)
+
+  const second = visit()
+  check('the next visit does', (await second.latest())?.slot === slot)
+  second.tick(60_000)
+  await settle()
+  check('and does not write over it', slots.has(slot!) && autos().length === 2)
+  const resumed = visit({ slot: slot!, elapsedMs: 75_000 })
+  resumed.tick(100_000)
+  await settle()
+  const kept = slots.get(slot!)!.summary.savedAt
+  resumed.tick(135_000)
+  await settle()
+  check('a match loaded from its autosave goes on using it', autos().length === 2 && slots.get(slot!)!.summary.savedAt > kept)
+  const manual = await resumed.save()
+  await resumed.finish()
+  resumed.tick(400_000)
+  await settle()
+  check('when a match ends its autosave goes, and the player\'s saves stay', !slots.has(slot!) && slots.has(manual.slot))
+  for (let i = 0; i < 4; i += 1) {
+    visit().tick(60_000)
+    await settle()
+  }
+  check('only the last few matches keep one', autos().length === 3 && slots.has(manual.slot), autos().join(', '))
+  const before = slots.size
+  const shared = visit(null, false)
+  shared.tick(600_000)
+  shared.hidden()
+  await settle()
+  check('a match between people is not autosaved', slots.size === before)
+  const back = await second.load(manual.slot)
+  check('a save remembers where its world came from', JSON.stringify(readOrigin(back.origin)) === JSON.stringify(origin) &&
+    readOrigin('{"ref":{"world":3}}').ref === null && readOrigin('nonsense').campaignId === null)
+  check('its line in the menu says how long was played', /^Ember Shoal — 1:05 played, autosaved /.test(
+    saveLabel({ slot: 'auto-1', name: 'Ember Shoal', savedAt: clock, seconds: 65 })))
+  check('and one that is gone is said to be', await second.load('save-0').then(() => false, (e: Error) => /no longer there/.test(e.message)))
 }
 
 finish('save')

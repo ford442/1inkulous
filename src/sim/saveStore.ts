@@ -16,8 +16,8 @@ const STORE = 'saves'
 /** Bumped when the store itself changes shape; what is in a save has its own version. */
 const DATABASE_VERSION = 1
 
-/** The one slot the game writes by itself. */
-export const AUTOSAVE = 'auto'
+/** What the slots the game writes by itself start with. */
+export const AUTOSAVE_PREFIX = 'auto-'
 
 /** What the menu shows of a save, without reading it. */
 export type SaveSummary = {

@@ -1,7 +1,8 @@
 // Every system's contribution to the state hash, side by side, so one file
 // shows what a replay or a lockstep peer is held to. A field left out here is
 // a field two cores may disagree on without anyone noticing: when a system
-// gains state that decides what it does next, add it below.
+// gains state that decides what it does next, add it below — and to serialize.cpp,
+// which saves it.
 //
 // Left out on purpose: render instance buffers and the followers' previous
 // pose, fatal damage attribution and step events (views only), search and

@@ -22,7 +22,6 @@ double clamp(double value, double low, double high, double fallback) {
   return value < low ? low : value > high ? high : value;
 }
 
-
 }  // namespace
 
 AiPersonality sanitized(const AiPersonality& in) {

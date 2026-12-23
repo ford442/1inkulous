@@ -9,6 +9,7 @@
 #include "1inkulous/followers.hpp"
 #include "1inkulous/huts.hpp"
 #include "1inkulous/nav.hpp"
+#include "1inkulous/serialize.hpp"
 #include "1inkulous/state_hash.hpp"
 #include "1inkulous/terrain.hpp"
 #include "1inkulous/tribes.hpp"
@@ -224,7 +225,15 @@ class Shamans {
   // Mixes in everything of this that decides the next step. See state_hash.hpp.
   void hash(StateHash& out) const;
 
+  // Everything of this in a snapshot, and back. See serialize.hpp.
+  void save(Writer& out) const;
+  void load(Reader& in);
+
  private:
+  // Both of the above: one list of what is saved.
+  template <typename Io, typename Set>
+  static void fields(Io& io, Set& set);
+
   struct Cast {
     bool active = false;
     Spell spell = Spell::kLandBridge;

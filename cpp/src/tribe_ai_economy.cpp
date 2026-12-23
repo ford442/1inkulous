@@ -187,7 +187,6 @@ std::int32_t TribeAi::open_hut(std::int32_t tribe, HutKind kind) const {
   return -1;
 }
 
-
 bool TribeAi::try_chop(std::int32_t tribe, const Mind& mind) {
   idle_braves(tribe, ids_);
   // One brave stays back for a training hut that could take him now, or a

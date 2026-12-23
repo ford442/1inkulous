@@ -209,8 +209,9 @@ TEST_CASE("lightning deals warrior damage to a healthy follower") {
   const Vec3 aim = world.where(victim);
   REQUIRE(shamans.cast(Spell::kLightning, 0, at(aim)) == SpellResult::kOk);
   shamans.step(inkulous::spell_rules(Spell::kLightning).cast_seconds);
-  CHECK(followers.health(victim) == doctest::Approx(
-      inkulous::kFollowerHealth - inkulous::role_stats(inkulous::Role::kWarrior).damage_per_second));
+  CHECK(followers.health(victim) ==
+        doctest::Approx(inkulous::kFollowerHealth -
+                        inkulous::role_stats(inkulous::Role::kWarrior).damage_per_second));
 }
 
 TEST_CASE("lightning cannot hit a follower beyond the caster's range") {
@@ -382,7 +383,8 @@ TEST_CASE("reincarnation chooses the closest owned hut to the initial point") {
   const Vec3 near = step_towards(kHome, {1, 0, 0}, 0.5);
   world.sim.stores().set_wood(0, 1000);
   REQUIRE(huts.place(far[0], far[1], far[2], 0, 1, 0, 0, inkulous::HutKind::kDwelling) >= 0);
-  const auto nearest = huts.place(near[0], near[1], near[2], 0, 1, 0, 0, inkulous::HutKind::kDwelling);
+  const auto nearest =
+      huts.place(near[0], near[1], near[2], 0, 1, 0, 0, inkulous::HutKind::kDwelling);
   REQUIRE(nearest >= 0);
   followers.set_health(followers.shaman(0), 0);
   world.sim.run_steps(3);

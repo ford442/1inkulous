@@ -8,6 +8,7 @@
 #include "1inkulous/huts.hpp"
 #include "1inkulous/nav.hpp"
 #include "1inkulous/random.hpp"
+#include "1inkulous/serialize.hpp"
 #include "1inkulous/shaman.hpp"
 #include "1inkulous/state_hash.hpp"
 #include "1inkulous/terrain.hpp"
@@ -23,7 +24,7 @@ namespace inkulous {
 
 // Semantic version of the core, so the loader can report what it got.
 constexpr int kVersionMajor = 0;
-constexpr int kVersionMinor = 15;
+constexpr int kVersionMinor = 16;
 constexpr int kVersionPatch = 0;
 
 // Encoded as MAJOR * 10000 + MINOR * 100 + PATCH: cheap to pass across the
@@ -105,6 +106,20 @@ class Simulation {
   // only if (barring a collision) they will go on to do the same thing.
   std::uint32_t state_hash() const;
 
+  // Bytes save_snapshot() writes now, or 0 with no graph committed.
+  std::size_t snapshot_size() const;
+  // Writes the match into `out`, which has room for snapshot_size() bytes.
+  // Returns how many it wrote. See serialize.hpp.
+  std::size_t save_snapshot(std::uint8_t* out) const;
+  // Puts a saved match in place of this one: the same planet has to be
+  // committed, and state_hash() is then what it was as the snapshot was taken.
+  // The clock starts between frames, with nothing carried towards the next
+  // step. On any error the world is left as it was. `found`, if given, is set
+  // to the hash of what was read, when it could be read at all.
+  SnapshotError load_snapshot(const std::uint8_t* data,
+                              std::size_t size,
+                              std::uint32_t* found = nullptr);
+
   // The hash every kCheckpointEverySteps steps since the clock was last
   // cleared, oldest first.
   const std::vector<Checkpoint>& checkpoints() const { return checkpoints_; }
@@ -130,6 +145,11 @@ class Simulation {
  private:
   // One fixed step of every system, in order, then a checkpoint if one is due.
   void step_once();
+  // Packs every set's instances for the renderer.
+  void refresh_instances();
+  // The payload of a snapshot, every system in turn.
+  void save(Writer& out) const;
+  void load(Reader& in);
 
   double step_ms_;
   double accumulator_ms_ = 0.0;

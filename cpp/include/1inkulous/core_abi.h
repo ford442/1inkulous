@@ -89,6 +89,34 @@ int core_checkpoint_count(void);
 double core_checkpoint_step(int index);
 int core_checkpoint_hash(int index);
 
+// --- snapshots ------------------------------------------------------------
+//
+// The whole match as bytes, to save, to resume, or to hand a player who is
+// rejoining. To take one: size = core_snapshot_size(), at =
+// core_snapshot_buffer(size), core_snapshot_write(at), and copy `size` bytes
+// out. To put one back: at = core_snapshot_buffer(length), copy the bytes in,
+// core_snapshot_read(at, length). Then core_snapshot_buffer(0) lets the memory
+// go. The planet's graph is not in it: the same one has to be committed first.
+//
+// Bytes a snapshot of the match as it stands takes; 0 with no graph committed.
+int core_snapshot_size(void);
+// A buffer of `size` bytes in the core's memory, good until the next call.
+// Null for 0 or less, which frees it. May grow the heap: take any view of
+// memory after it, not before.
+char* core_snapshot_buffer(int size);
+// Writes a snapshot at `out`, which has room for core_snapshot_size() bytes,
+// and returns how many it wrote.
+int core_snapshot_write(char* out);
+// Puts the match saved in the `size` bytes at `data` in place of this one, and
+// returns 0; or leaves this one as it was and says why — 1 no graph committed,
+// 2 cut short, 3 not a snapshot, 4 a format this core does not read, 5 the
+// bytes are damaged, 6 saved on another planet, 7 a value no match can hold,
+// 8 it does not make the world it was saved from (mirrors
+// inkulous::SnapshotError). After a 0, core_state_hash() is what it was when
+// the snapshot was taken, the clock stands on the same step, and every terrain
+// node is dirty.
+int core_snapshot_read(const char* data, int size);
+
 // --- navigation grid ------------------------------------------------------
 //
 // The graph is the planet mesh's welded vertex grid, built once on the

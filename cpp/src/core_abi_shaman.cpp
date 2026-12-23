@@ -9,10 +9,9 @@
 
 namespace {
 
-using inkulous::abi::simulation;
 using inkulous::abi::route_points;
+using inkulous::abi::simulation;
 using inkulous::abi::write_route;
-
 
 const inkulous::SpellRules* rules_of(int spell) {
   return inkulous::valid_spell(spell) ? &inkulous::kSpellRules[spell] : nullptr;

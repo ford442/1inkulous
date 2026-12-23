@@ -9,8 +9,8 @@
 
 namespace {
 
-using inkulous::abi::simulation;
 using inkulous::abi::route_points;
+using inkulous::abi::simulation;
 using inkulous::abi::write_route;
 
 }  // namespace

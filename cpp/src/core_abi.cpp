@@ -37,15 +37,14 @@ int write_route(const std::vector<NavPoint>& route) {
   return static_cast<int>(route.size());
 }
 
-
 }  // namespace abi
 }  // namespace inkulous
 
 namespace {
 
+using inkulous::abi::route_points;
 using inkulous::abi::simulation;
 using inkulous::abi::write_route;
-using inkulous::abi::route_points;
 
 }  // namespace
 

@@ -37,6 +37,7 @@ add_executable(core_tests
   test_huts.cpp
   test_nav.cpp
   test_sea.cpp
+  test_serialize.cpp
   test_shaman.cpp
   test_terrain.cpp
   test_worlds.cpp
@@ -44,6 +45,9 @@ add_executable(core_tests
 
 target_link_libraries(core_tests PRIVATE 1inkulous_core)
 target_include_directories(core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# The worlds the game ships, for the tests that play them (shipped_worlds.hpp).
+target_compile_definitions(core_tests PRIVATE
+  SHIPPED_WORLDS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../public/worlds")
 # doctest as a system include: its own headers are not held to our warnings.
 target_include_directories(core_tests SYSTEM PRIVATE "${doctest_SOURCE_DIR}")
 

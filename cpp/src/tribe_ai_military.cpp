@@ -74,7 +74,6 @@ void TribeAi::idle_fighters(std::int32_t tribe,
   }
 }
 
-
 bool TribeAi::try_train(std::int32_t tribe) {
   const std::int32_t hut = trainer(tribe);
   if (hut < 0) {

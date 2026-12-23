@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 
+#include "1inkulous/serialize.hpp"
+
 namespace inkulous {
 
 constexpr std::int32_t kMaxStepEvents = 64;
@@ -109,6 +111,11 @@ class StepEvents {
   }
   std::int32_t count() const { return count_; }
   const StepEvent* data() const { return events_.data(); }
+
+  // The events commands have left for the next step, in a snapshot and back.
+  // The last step's are not saved: they were for whoever watched it run.
+  void save(Writer& out) const;
+  void load(Reader& in);
 
  private:
   std::array<StepEvent, kMaxStepEvents> events_{};

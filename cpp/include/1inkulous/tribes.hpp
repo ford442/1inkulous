@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 
+#include "1inkulous/serialize.hpp"
 #include "1inkulous/state_hash.hpp"
 
 // What a tribe holds in common, apart from its people: for now, wood.
@@ -56,6 +57,10 @@ class Stockpile {
       out.add(wood);
     }
   }
+
+  // Everything of this in a snapshot, and back. See serialize.hpp.
+  void save(Writer& out) const;
+  void load(Reader& in);
 
  private:
   std::array<std::int32_t, kMaxTribes> wood_{};

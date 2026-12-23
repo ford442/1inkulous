@@ -40,6 +40,7 @@ set(CORE_SOURCES
   src/core_abi_followers.cpp
   src/core_abi_huts.cpp
   src/core_abi_shaman.cpp
+  src/core_abi_snapshot.cpp
   src/core_abi_world.cpp
   src/followers.cpp
   src/follower_combat.cpp
@@ -51,6 +52,7 @@ set(CORE_SOURCES
   src/huts.cpp
   src/nav.cpp
   src/nav_search.cpp
+  src/serialize.cpp
   src/shaman.cpp
   src/state_hash.cpp
   src/terrain.cpp

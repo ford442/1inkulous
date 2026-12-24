@@ -1,7 +1,8 @@
-// Followers are drawn with one instanced call: the core keeps a packed instance
-// buffer in linear memory, the renderer uploads it whole and this vertex shader
-// turns each instance into a frame on the sphere. Whether there are five units
-// or a thousand, it stays one draw.
+// Followers are drawn instanced: the core keeps a packed instance buffer in
+// linear memory, the renderer uploads it whole, the GPU picks the rows that can
+// be seen (cull_instances.wgsl) and this vertex shader turns each of those into
+// a frame on the sphere. Whether there are five units or a thousand, it stays a
+// draw for the near ones and a draw for the far.
 //
 // Each instance carries two poses: the one the last fixed step left, and the
 // one it began from. The simulation steps at 20Hz; the display may run at 144.
@@ -17,6 +18,7 @@
 // (walking, role, casting) and of three bits the renderer adds itself.
 
 #include "lib/lighting.wgsl"
+#include "lib/instances.wgsl"
 #include "lib/pose.wgsl"
 #include "lib/surface.wgsl"
 
@@ -53,14 +55,14 @@ const CLIP_PRAY: u32 = 3u;
 const CLIP_FIGHT: u32 = 4u;
 const CLIP_DEATH: u32 = 5u;
 
-@group(1) @binding(0) var vatTexture: texture_2d<f32>;
+@group(1) @binding(1) var vatTexture: texture_2d<f32>;
 struct VatTable {
   // Per clip: x first frame, y frames, z frames per second, w 1 if it loops.
   clips: array<vec4f, 8>,
   // x animated vertices, y the follower's height in world units.
   info: vec4f,
 }
-@group(1) @binding(1) var<uniform> vat: VatTable;
+@group(1) @binding(2) var<uniform> vat: VatTable;
 
 fn instanceHash(n: u32) -> u32 {
   var x = n;
@@ -148,16 +150,18 @@ fn vs_main(
   @location(0) position: vec3f,
   @location(1) normal: vec3f,
   @location(2) part: f32,
-  @location(3) currentPosition: vec3f,
-  @location(4) currentHeading: vec3f,
-  @location(5) instanceTribe: f32,
-  @location(6) instanceFlags: f32,
-  @location(7) previousPosition: vec3f,
-  @location(8) previousHeading: vec3f,
+  @location(3) row: u32,
   @builtin(vertex_index) vertexIndex: u32,
-  @builtin(instance_index) instanceIndex: u32,
 ) -> VertexOutput {
   var output: VertexOutput;
+
+  // Straight from the core's instance buffer.
+  let currentPosition = rowVec3(row, 0u);
+  let currentHeading = rowVec3(row, 3u);
+  let instanceTribe = rowFloat(row, 6u);
+  let instanceFlags = rowFloat(row, 7u);
+  let previousPosition = rowVec3(row, PREVIOUS);
+  let previousHeading = rowVec3(row, PREVIOUS + 3u);
 
   let alpha = clamp(frame.cameraPos.w, 0.0, 1.0);
   let instancePosition = interpolatePosition(previousPosition, currentPosition, alpha);
@@ -210,7 +214,7 @@ fn vs_main(
 #ifdef FOLLOWER_VAT
   // The selection ring is appended after the animated vertices and stays put.
   if (vertexIndex < u32(vat.info.x)) {
-    let pose = animatedPose(vertexIndex, flags, instanceIndex);
+    let pose = animatedPose(vertexIndex, flags, row);
     local = pose.position;
     localNormal = pose.normal;
   }

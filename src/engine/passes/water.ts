@@ -16,7 +16,7 @@ export function createWaterPass(factory: PipelineFactory, geometry: PlanetGeomet
     resize() {},
     encode(pass, stage) {
       if (stage === 'scene') {
-        geometry.draw(pass, material.pipeline)
+        geometry.draw(pass, 'sea', material.pipeline)
       }
     },
     destroy() {},

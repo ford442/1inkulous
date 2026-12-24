@@ -59,13 +59,27 @@ export function composeWgsl(path, read = (file) => readFileSync(file, 'utf8')) {
 }
 
 /**
+ * A shader without its comments, for the build: they are a good part of the
+ * text, and a player's GPU does not read them. The lines stay where they were, so
+ * a compile error still points at the right one. (WGSL has no strings for a `//`
+ * to be inside of.)
+ */
+export function stripWgslComments(code) {
+  return code.replace(/[ \t]*\/\/[^\n]*/g, '')
+}
+
+/**
  * The Vite side: `import shader from './x.wgsl'` gives the composed source as
  * a string. Imports with a query (`?raw`, `?url`) are left to Vite.
  */
 export function wgslPlugin() {
+  let building = false
   return {
     name: '1inkulous:wgsl',
     enforce: 'pre',
+    configResolved(config) {
+      building = config.command === 'build'
+    },
     load(id) {
       if (!id.endsWith('.wgsl')) {
         return null
@@ -74,7 +88,7 @@ export function wgslPlugin() {
       for (const file of files.slice(1)) {
         this.addWatchFile(file)
       }
-      return { code: `export default ${JSON.stringify(code)};`, map: null }
+      return { code: `export default ${JSON.stringify(building ? stripWgslComments(code) : code)};`, map: null }
     },
   }
 }

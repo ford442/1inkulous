@@ -2,6 +2,7 @@ import type { Game } from '../../game/game'
 import { HutSite } from '../../sim/hutSite'
 import { SpellResult } from '../../sim/spell'
 import { CANVAS_ASPECT } from '../../viewport'
+import { CULL_BYTES, CULL_FLOATS, writeCullView } from '../culling'
 import { createFogTexture } from '../fogTexture'
 import { FRAME, FRAME_BYTES, FRAME_FLOATS, SHADOW_FORMAT, type PipelineFactory } from '../materials'
 import {
@@ -66,8 +67,18 @@ export function sunShadowMatrix(
   return mat4Multiply(projection, view, out)
 }
 
+/** How a frame is drawn, beyond what the game says is in it. */
+export type FrameView = {
+  /** Height of the drawing buffer, in device pixels. */
+  readonly pixels: number
+  /** The coarsest level a patch of the planet may be drawn at. */
+  readonly coarsest: number
+  /** False draws everything there is, in full. */
+  readonly culling: boolean
+}
+
 /**
- * The frame's uniform block, the sun's shadow map, the fog of war and the two
+ * The frame's uniform block, the sun's shadow map, the fog of war and the
  * `@group(0)` bind groups built from them: what every pass shares, and so what the renderer owns.
  */
 export type FrameBlock = {
@@ -75,9 +86,13 @@ export type FrameBlock = {
   readonly sceneGroup: GPUBindGroup
   /** `@group(0)` for the shadow pass: the sun's block and a stand-in map. */
   readonly shadowGroup: GPUBindGroup
+  /** `@group(0)` for the passes that cull: what the camera and the sun can see. */
+  readonly cullGroup: GPUBindGroup
+  /** The `CullView` last uploaded (src/engine/culling.ts). */
+  readonly cullView: Float32Array
   readonly shadowView: GPUTextureView
-  /** Works the block out from the game and uploads it for both passes. */
-  update(game: Game, now: number, dt: number): void
+  /** Works the blocks out from the game and uploads them for every pass. */
+  update(game: Game, now: number, dt: number, view: FrameView): void
   destroy(): void
 }
 
@@ -100,6 +115,12 @@ export function createFrameBlock(
   const shadowFrameBuffer = device.createBuffer({
     label: 'frame-shadow',
     size: FRAME_BYTES,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  })
+  const cullView = new Float32Array(CULL_FLOATS)
+  const cullBuffer = device.createBuffer({
+    label: 'cull-view',
+    size: CULL_BYTES,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   })
   const shadowMap = device.createTexture({
@@ -140,8 +161,14 @@ export function createFrameBlock(
   return {
     sceneGroup: frameGroup(frameBuffer, shadowView),
     shadowGroup: frameGroup(shadowFrameBuffer, shadowStandIn.createView()),
+    cullGroup: device.createBindGroup({
+      label: 'cull-view',
+      layout: factory.cullLayout,
+      entries: [{ binding: 0, resource: { buffer: cullBuffer } }],
+    }),
+    cullView,
     shadowView,
-    update(game, now, dt) {
+    update(game, now, dt, view) {
       fog.update(game.fog.view(), dt)
 
       const { camera, sun, sculptor, huts: hutState, shaman, planet } = game
@@ -215,12 +242,29 @@ export function createFrameBlock(
         FRAME.world,
       )
       device.queue.writeBuffer(frameBuffer, 0, frameData)
+      writeCullView(
+        {
+          viewProj: frameData.subarray(FRAME.viewProj, FRAME.viewProj + 16),
+          eye,
+          fovY: camera.fovY,
+          pixels: view.pixels,
+          sun: light,
+          stepAlpha: game.followers.stepAlpha,
+          planetRadius: planet.radius,
+          resolution: mesh.resolution,
+          coarsest: view.coarsest,
+          enabled: view.culling,
+        },
+        cullView,
+      )
+      device.queue.writeBuffer(cullBuffer, 0, cullView)
       frameData.set(lightViewProj, FRAME.viewProj)
       device.queue.writeBuffer(shadowFrameBuffer, 0, frameData)
     },
     destroy() {
       frameBuffer.destroy()
       shadowFrameBuffer.destroy()
+      cullBuffer.destroy()
       shadowMap.destroy()
       shadowStandIn.destroy()
       fog.destroy()

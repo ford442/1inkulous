@@ -19,6 +19,9 @@ export type WebGpuContext = {
  *   terrain's KTX2 textures are transcoded to (BC7, ASTC 4x4, ETC2). The three
  *   families cover desktop, Apple and most phones; with none of them the
  *   transcoder writes plain RGBA8, four times the memory but the same picture.
+ * - `indirect-first-instance`: a draw the GPU fills in can say where in the list
+ *   of visible instances it starts, so the list is bound once for all of them.
+ *   Without it the list is bound again, at an offset, before each draw.
  */
 export const OPTIONAL_FEATURES = [
   'timestamp-query',
@@ -26,6 +29,7 @@ export const OPTIONAL_FEATURES = [
   'texture-compression-bc',
   'texture-compression-astc',
   'texture-compression-etc2',
+  'indirect-first-instance',
 ] as const
 export type OptionalFeature = (typeof OPTIONAL_FEATURES)[number]
 
@@ -35,6 +39,7 @@ export type GpuFeatures = {
   readonly textureCompressionBc: boolean
   readonly textureCompressionAstc: boolean
   readonly textureCompressionEtc2: boolean
+  readonly indirectFirstInstance: boolean
 }
 
 export type FeaturePlan = {
@@ -66,6 +71,7 @@ export function planFeatures(
       textureCompressionBc: on('texture-compression-bc'),
       textureCompressionAstc: on('texture-compression-astc'),
       textureCompressionEtc2: on('texture-compression-etc2'),
+      indirectFirstInstance: on('indirect-first-instance'),
     },
   }
 }
@@ -120,6 +126,10 @@ export type FrameNeeds = {
   maxBufferSize: number
   /** The largest uniform block: the frame's, or the particle step's. */
   maxUniformBufferBindingSize: number
+  /** The largest buffer a shader reads or writes whole: the planet's index lists, or the instances. */
+  maxStorageBufferBindingSize: number
+  /** The most storage buffers one shader has bound. */
+  maxStorageBuffersPerShaderStage: number
 }
 
 /**
@@ -130,6 +140,8 @@ export type FrameNeeds = {
 const GUARANTEED: Readonly<Record<keyof FrameNeeds, number>> = {
   maxBufferSize: 256 * 1024 * 1024,
   maxUniformBufferBindingSize: 64 * 1024,
+  maxStorageBufferBindingSize: 128 * 1024 * 1024,
+  maxStorageBuffersPerShaderStage: 8,
 }
 
 export type LimitPlan = {
@@ -140,6 +152,9 @@ export type LimitPlan = {
 }
 
 const megabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+/** A limit's value as people say it: most are sizes, one is a count. */
+const amount = (key: keyof FrameNeeds, value: number) =>
+  key === 'maxStorageBuffersPerShaderStage' ? String(value) : megabytes(value)
 
 /**
  * Decides which limits to request. Pure, so it can be checked without a GPU:
@@ -158,7 +173,7 @@ export function planRequiredLimits(
     }
     const have = supported[key]
     if (have === undefined || !(have >= need)) {
-      shortfalls.push(`${key}: the game needs ${megabytes(need)} but this GPU allows ${megabytes(have ?? 0)}`)
+      shortfalls.push(`${key}: the game needs ${amount(key, need)} but this GPU allows ${amount(key, have ?? 0)}`)
       continue
     }
     requiredLimits[key] = need
@@ -286,7 +301,8 @@ export async function initWebGpu(
       ? plan.requiredLimits
       : 'none beyond the defaults',
     `(frame needs ${megabytes(needs.maxBufferSize)} in one buffer, ` +
-      `${needs.maxUniformBufferBindingSize} bytes of uniforms)`,
+      `${needs.maxUniformBufferBindingSize} bytes of uniforms, ` +
+      `${needs.maxStorageBuffersPerShaderStage} storage buffers of up to ${megabytes(needs.maxStorageBufferBindingSize)})`,
   )
 
   const featurePlan = planFeatures(adapter.features, options.withhold)

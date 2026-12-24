@@ -99,7 +99,7 @@ CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
 | `npm run test:lobby` | The signalling relay (rooms by code, four at most, locked once a match starts but to who shows its pass; SDP and ICE copied field by field and anything else refused) and the lobby's agreement: the world's canonical-text hash, the core version and the command table compared, and the refusal naming which differs; who plays which tribe; the HUD's match line and the desync panel's text; where the relay and ICE servers come from |
 | `npm run test:netplay` | Two Chromium contexts play five minutes of a match (6000 steps, at 10× speed) through the relay and WebRTC data channels, each giving its own orders: every checkpoint the same on both, an order for the other's tribe refused and logged on both, the guest reloading its page and coming back to a match that still agrees at every checkpoint, and the AI taking the guest's tribe when its tab closes. Needs the core built and Playwright's Chromium. `--steps`, `--speed`, `--world` |
 | `npm run test:interpolation` | Followers drawn between steps: at 144 Hz on a 30 Hz core a walker moves the same distance every frame (and would stutter without it), the previous pose is the one the step began from, someone set down is not slid, and the shader and renderer source say the same |
-| `npm run test:gpu` | Drawing-buffer sizing, limit and feature planning, GPU error reporting and loss messages, GPU timings, WGSL `#include`/`#ifdef`, the frame and particle layouts shader and CPU share, the particle ring, what every spell and drawn event throws up, the hut smoke's rate, reversed Z, the shadow box, the sun, spell landings, and what the renderer's source must keep true |
+| `npm run test:gpu` | Drawing-buffer sizing, limit and feature planning, GPU error reporting and loss messages, GPU timings, WGSL `#include`/`#ifdef`, the frame and particle layouts shader and CPU share, the particle ring, what every spell and drawn event throws up, the hut smoke's rate, reversed Z, the shadow box, the sun, spell landings, what the GPU culls (nothing in sight is, with counts of drawn and culled at three resolutions and distances; the terrain's patches, their bounds and levels; indirect draws with and without `indirect-first-instance`), and what the renderer's source must keep true |
 | `npm run test:shaders` | Compile every composed shader in headless WebGPU, including the f16 variant when available; requires Playwright's Chromium (`npx playwright install chromium`) |
 | `npm run test:assets` | The asset path with no browser: the glTF reader on plain, quantised and meshopt-compressed files (one of them the real optimiser's output), node transforms, every refusal; a model made into a follower, and the procedural pawn written out and read back as itself; the manager's progress, caching, optional versus required, cancelling and index; the loading bar's numbers |
 | `npm run test:audio` | Sound with no speaker: settings and `localStorage` (hostile storage included), the listener's geometry, the events the world raises (chops, huts, casts, deaths) and which sound each makes, and the engine driven against a stand-in `AudioContext` that refuses what the real one refuses — mute and volume restored on load, voices capped, samples over synthesis |
@@ -107,7 +107,7 @@ CI installs that exact release and caches it; `scripts/build-wasm.sh` warns when
 | `npm run test:animation` | The follower's animation without a GPU: the rig and its six clips through the glTF reader, skinning (bind pose reproduces the mesh, a looped clip ends where it begins), the baked texture against the skeleton to half precision, the shipped `public/models` against the repository's own rig, the file's validation, chop/fight marking and death ghosts, and that nothing in `src/sim` or `src/game` knows about any of it |
 | `npm run test:events` | The sound events against the real game, with the core in-process and behind a worker: a follower killed, a tree planted and chopped down (six blows, one felling), a hut raised, a Blast cast, a preacher converting an enemy brave, a firewarrior's bolt — each reported once, where it happened, and the opening seconds quiet. The worker run is what proves the events survive the snapshot proxy |
 | `npm run test:bundle` | The bundle-size report: files sorted into categories, sizes measured, budgets enforced with an exit code, and that CI runs it |
-| `npm run check:webgpu` | The real game drawn in headless Chromium on a software GPU: every shader compiles, no validation errors, GPU normals match the CPU's, particles and timings work, with and without optional features; a loaded glTF replaces the followers on screen; every synthesised sound renders offline; the audio engine, HUD and `localStorage` work in the browser's own. Needs the core built and Playwright; not part of `npm test` (see [Headless WebGPU check](#headless-webgpu-check)) |
+| `npm run check:webgpu` | The real game drawn in headless Chromium on a software GPU: every shader compiles, no validation errors, GPU normals match the CPU's, particles and timings work, what is culled is what cannot be seen, with and without optional features; a loaded glTF replaces the followers on screen; every synthesised sound renders offline; the audio engine, HUD and `localStorage` work in the browser's own. Needs the core built and Playwright; not part of `npm test` (see [Headless WebGPU check](#headless-webgpu-check)) |
 | `npm run check:engines` | The opening replay on every engine: Node, then Chromium (V8), Firefox (SpiderMonkey) and WebKit (JavaScriptCore) through Playwright, each held to Node's state hash at every checkpoint and to the recorded final hash. Needs `npx playwright install --with-deps chromium firefox webkit`; CI runs it in a job of its own, not in `npm test` (see [Multiplayer](#multiplayer)) |
 | `npm run signal` | The signalling relay for multiplayer, `server/signal.mjs`, on port 8787 (`--port`, or `PORT`) |
 | `npm run report:bundle` | What `dist/` weighs, by category and file, raw/gzip/brotli, against `bundle-budget.json` — after `npm run build`. CI runs it and puts the table in the job summary |
@@ -241,17 +241,20 @@ tree a follower is sent to; `follower_combat.cpp` health and the fight. Likewise
 
 ## Rendering
 
-A frame is four passes:
+A frame is six passes:
 
-1. **compute** — only when there is work: normals for the terrain a sculpt or
+1. **cull** — compute: which followers, trees, huts, boats and patches of the
+   planet the camera and the sun can see, and in how much detail.
+2. **terrain** — compute: the triangles of the patches that were chosen.
+3. **compute** — only when there is work: normals for the terrain a sculpt or
    spell just moved, and the spell particles.
-2. **shadow** — the planet, followers, trees and huts into a 2048² depth map
+4. **shadow** — the planet, followers, trees and huts into a 2048² depth map
    from the sun: one orthographic cascade around the whole planet, where a
    follower is about 20 texels tall.
-3. **scene** — into 4x multisampled `rgba16float` colour over a reversed-Z
+5. **scene** — into 4x multisampled `rgba16float` colour over a reversed-Z
    `depth32float` buffer: the planet; followers, trees and huts; then, blended
    (premultiplied alpha), the sea, the air, the build ghost and the particles.
-4. **post** — the resolved scene through the exposure curve
+6. **post** — the resolved scene through the exposure curve
    (`1 - exp(-1.35 * color)`) onto the canvas. This is the only tone mapping:
    everything before it is linear, so the air and the particles add light
    rather than painting over a finished picture.
@@ -299,12 +302,42 @@ What is on the planet:
 
 How it is put together:
 
+- **Culling on the GPU.** The CPU uploads everything there is and draws a fixed
+  handful of indirect calls; how much each one draws is worked out on the GPU,
+  from the same frame's camera, and never comes back. `src/engine/culling.ts`
+  has the tests: everything is a sphere, dropped if it is off an edge of the
+  screen or over the planet's horizon, and left out of the shadow map if it is
+  in the planet's own shadow. They only err towards drawing.
+  - *Followers, trees, huts, boats* (`instances.ts`, `cull_instances.wgsl`): the
+    core's rows go up as they are, every kind in one storage buffer. A row that
+    is seen has its number put in its draw's list, and the vertex shader reads
+    the row by that number (`lib/instances.wgsl`). Lists keep the order of the
+    rows, so two followers on one spot do not flicker. Under 6 pixels tall a
+    follower, tree or boat is drawn from a coarser index list over the same
+    vertices (`mesh/coarsen.ts`), which is why it works for any mesh and for the
+    animation texture.
+  - *Terrain* (`terrainPatches.ts`, `cull_terrain.wgsl`, `terrain_indices.wgsl`):
+    the planet is cut into patches of 8×8 quads, windows on the one vertex
+    buffer. Each picks a level of detail — every vertex, every second or every
+    fourth — while that level's quads stay within 4 pixels, and never coarser
+    than the default planet: so resolution 24 is always drawn whole, and larger planets
+    drop detail only from far off. Along an edge with a coarser neighbour a
+    patch slides its vertices onto the neighbour's, so there are no cracks and
+    no skirts. A resolution that is not a multiple of 8 is culled but keeps
+    full detail. Sculpting measures again only the patches it touched.
+  - Picking and the core use the whole mesh on the CPU, as before.
+
+  At resolution 96 with all 1024 followers spread over the planet, the opening
+  view draws 511 of them and 60,416 of 110,592 ground triangles. `?culling=off`
+  draws everything in full, for comparing. There is no occlusion pass (Hi-Z):
+  the camera always looks at the planet from outside, so the horizon already
+  hides nearly all that is hidden.
 - **Materials.** `src/engine/materials.ts` builds every scene pipeline from a
   short description (shader, vertex layout, blend, culling, whether it casts a
   shadow). Bind groups follow one convention: `@group(0)` is the frame
   (camera, sun, shadow map; `shaders/lib/frame.wgsl`), set once per pass;
   `@group(1)` is a material's own resources; `@group(2)` is per draw. A mesh
-  drawn once per core instance is `createInstancedMesh`, about twenty lines.
+  drawn once per core instance is one entry in `passes/entities.ts`.
   A material that casts shadows gets a depth-only pipeline over the same
   vertex shader; the shadow pass binds a copy of the frame whose `viewProj` is
   the sun's.
@@ -313,7 +346,7 @@ How it is put together:
   (sun, sky, shadow), `surface.wgsl` (standing things up on the sphere),
   `tonemap.wgsl` — each at most once per shader. Includes are resolved at
   build time by a Vite plugin (`scripts/wgsl.mjs`; the Node tests' loader uses
-  the same code). `#ifdef NAME` / `#else` / `#endif` are resolved at runtime
+  the same code), which leaves comments out of a production build. `#ifdef NAME` / `#else` / `#endif` are resolved at runtime
   from the device's features (`src/engine/wgsl.ts`), keeping line numbers.
 - **Device.** `src/engine/webgpu.ts` asks for the high-performance adapter and
   falls back to the default one. When neither exists, or the browser has no
@@ -325,9 +358,12 @@ How it is put together:
 - **Optional features**, each requested only when the adapter has it, and none
   needed:
   - `timestamp-query`: GPU time per pass in the HUD's perf line
-    (`gpu 1.84ms (compute 0.02 · shadow 0.31 · scene 1.32 · post 0.19)`).
+    (`gpu …ms (cull … · terrain … · compute … · shadow … · scene … · post …)`).
     Without it the line says `gpu n/a` rather than showing a CPU number.
   - `shader-f16`: particles stored at half precision, 32 bytes instead of 48.
+  - `indirect-first-instance`: an indirect draw can say where in the list of
+    visible instances it starts, so the list is bound once. Without it the list
+    is bound again, at an offset, before each draw. Culling is the same.
   - `texture-compression-bc`, `-astc`, `-etc2`: the GPU block format the
     terrain's KTX2 textures are transcoded to (BC7, ASTC 4x4, ETC2: desktop,
     Apple, most phones). With none of them the transcoder writes plain RGBA8,
@@ -376,9 +412,13 @@ checks:
 - the fog of war darkens the ground out of sight (it is lifted for the checks above, so that they see the whole face of the planet);
 - with `timestamp-query`, GPU pass timings come back; without, none are claimed.
 
-It runs four times: with every optional feature the adapter has, with
-`?features=none`, and twice more with the followers replaced by a loaded glTF
-(see [Assets and audio](#assets-and-audio)). In the first, the page also renders
+It runs eight times: with every optional feature the adapter has, with
+`?features=none`, twice more with the followers replaced by a loaded glTF
+(see [Assets and audio](#assets-and-audio)), twice with them animated, and twice
+to check what is culled (`culling.ts`): the default planet and a crowded one of
+resolution 96, each drawn with culling and without. The counts the GPU made have
+to be the ones `src/engine/culling.ts` makes, the triangles it wrote to have no
+crack in them, and the two pictures to match. In the first, the page also renders
 each synthesised sound offline and drives the real audio engine and HUD. The
 frames are saved as PNGs (to `webgpu-check-out/`, or the directory given as an
 argument) to look at.
@@ -1089,12 +1129,13 @@ waypoint, eight stalls per order in all, before it gives up. One held up in a
 crowd waits up to 20 seconds per stall before that counts, and one stopped at
 the edge of its own formation has arrived.
 
-**Rendering is one instanced draw**, however many followers there are. The core
+**Rendering is two instanced draws**, however many followers there are: the
+ones near enough to see well, and the rest (see [Rendering](#rendering)). The core
 keeps a packed instance buffer (position, heading, tribe, flags, and the
 position and heading the last step began from — see [Smooth
 motion](#smooth-motion)); the renderer
-copies it out of linear memory once per frame and draws the whole tribe in a
-single call. The selection ring is part of the same mesh and collapses to a
+copies it out of linear memory once per frame and the GPU draws those of the
+tribe that can be seen. The selection ring is part of the same mesh and collapses to a
 degenerate point in the vertex shader when the follower is not selected, which
 is cheaper than a second pipeline. A follower's role rides in the same flags
 word, from bit 3 up (`kRoleShift`), and the vertex shader reads it: a warrior
@@ -1740,7 +1781,7 @@ did.
 | --- | --- |
 | `format`, `id`, `name`, `description`, `author` | `1`; a lower-case id (the file's name); what the menu and HUD show; the briefing |
 | `seed` | The match seed: the scattered forest and every random choice the core makes |
-| `planet.resolution`, `radius`, `maxHeight` | Quads a cube face edge (24 is about 3,500 nodes); defaults 1 and 0.06 |
+| `planet.resolution`, `radius`, `maxHeight` | Quads a cube face edge, 4 to 96 (24 is about 3,500 nodes; multiples of 8 let far terrain drop detail); defaults 1 and 0.06 |
 | `planet.terrain` | `{ "kind": "generated", "seed", …parameters }`, `{ "kind": "heights", "encoding": "f32-base64", "data" }` (every node's height, exactly), or `{ "kind": "flat", "height" }` |
 | `trees` | `scatter` (how many, drawn from the seed), `groves` (trees each village is sure of nearby), `at` (each as `[x, y, z]` or `[x, y, z, size, turn]`) |
 | `tribes[]` | `tribe` (colour slot 0–3), `name`, `control` (`player`, `ai`, `none`), `ai` (a personality, or one with weights changed), `home` (a direction or `"auto"`), `shaman`, `braves`, `warriors`, `preachers`, `firewarriors`, `units[]` (`{ role, at }`, role `brave`, `warrior`, `preacher`, `firewarrior` or `shaman`), `huts[]` (`{ kind, at?, door? }`, kind `dwelling`, `training`, `temple`, `fireHut` or `tower`), `wood`, `mana`, `spells` |

@@ -13,7 +13,6 @@ import { addSelectionRing, createBuilder, FOLLOWER_PART_RING } from './followerM
 
 /** position(3) + normal(3) + part(1) — the follower layout, so it shares a builder. */
 export const BOAT_VERTEX_FLOATS = 7
-export const BOAT_VERTEX_BYTES = BOAT_VERTEX_FLOATS * 4
 
 export const BOAT_PART_HULL = 0
 /** The follower's ring part, so the shared ring builder marks it right. */

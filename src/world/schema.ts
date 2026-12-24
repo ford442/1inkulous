@@ -104,8 +104,12 @@ export type TerrainSpec = v.InferOutput<typeof TerrainSchema>
 export type GeneratedTerrainSpec = v.InferOutput<typeof GeneratedTerrain>
 
 const PlanetSchema = v.strictObject({
-  /** Quads per cube-face edge: 24 is the default world, about 3,500 nodes. */
-  resolution: whole(4, 64, 'planet.resolution'),
+  /**
+   * Quads per cube-face edge: 24 is the default world, about 3,500 nodes. 96 is
+   * the largest whose full tribes fit the memory the core starts with
+   * (cpp/CMakeLists.txt).
+   */
+  resolution: whole(4, 96, 'planet.resolution'),
   radius: v.optional(v.pipe(finite('planet.radius must be a number'), v.minValue(0.1), v.maxValue(100))),
   /** Highest the ground may stand above sea level, in world units. */
   maxHeight: v.optional(v.pipe(finite('planet.maxHeight must be a number'), v.minValue(0.001), v.maxValue(10))),

@@ -1,6 +1,9 @@
 // Drawing a thing the core steps at 20Hz between its last two poses: followers
 // and boats, whose instances both carry the pose the step began from.
 
+// The field of a row it starts at: kInstancePrevOffset in followers.hpp.
+const PREVIOUS: u32 = 8u;
+
 // Between the pose a follower began the step in and the one it ended it in.
 // On the sphere: the unit directions are blended and renormalised, the radius
 // (ground height) blended on its own, so the path bows with the planet instead

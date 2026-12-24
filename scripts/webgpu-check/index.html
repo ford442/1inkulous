@@ -9,8 +9,11 @@
     <canvas id="game-canvas" width="1024" height="768"></canvas>
     <div id="hud" hidden></div>
     <script type="module">
-      if (new URLSearchParams(location.search).has('shaders-only')) {
+      const params = new URLSearchParams(location.search)
+      if (params.has('shaders-only')) {
         import('./shaders.ts')
+      } else if (params.has('culling')) {
+        import('./culling.ts')
       } else {
         import('./check.ts')
       }

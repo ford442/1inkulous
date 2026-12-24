@@ -11,6 +11,8 @@ export type Flags = {
   readonly features: string | null
   /** `?normals=cpu` keeps sculpted normals on the CPU, for comparing. */
   readonly normals: 'cpu' | 'gpu'
+  /** `?culling=off` draws everything, seen or not, for comparing. */
+  readonly culling: 'on' | 'off'
   /** `?terrain=procedural` keeps the planet's procedural colours. */
   readonly terrain: 'procedural' | 'textured'
   /** `?editor` opens the world editor. */
@@ -34,7 +36,7 @@ export type Flags = {
 }
 
 /** Flags that describe how the page is run, and so survive a move to another world. */
-export const KEPT_FLAGS = ['core', 'features', 'normals'] as const
+export const KEPT_FLAGS = ['core', 'features', 'normals', 'culling'] as const
 
 export function parseFlags(search: string): Flags {
   const params = new URLSearchParams(search)
@@ -46,6 +48,7 @@ export function parseFlags(search: string): Flags {
     core: params.get('core') === 'main' ? 'main' : null,
     features: params.get('features'),
     normals: params.get('normals') === 'cpu' ? 'cpu' : 'gpu',
+    culling: params.get('culling') === 'off' ? 'off' : 'on',
     terrain: params.get('terrain') === 'procedural' ? 'procedural' : 'textured',
     editor: params.has('editor'),
     draft: params.has('draft'),

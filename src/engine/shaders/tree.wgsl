@@ -1,9 +1,10 @@
 // Trees, the same way as huts and followers: one placeholder mesh, one
-// instance per tree straight out of the core's buffer, one draw. A tree being
+// instance per tree in sight straight out of the core's buffer. A tree being
 // chopped leans over along its heading as the chop goes on, so the player can
 // see which tree the braves are at before it falls.
 
 #include "lib/lighting.wgsl"
+#include "lib/instances.wgsl"
 #include "lib/surface.wgsl"
 #include "lib/fog.wgsl"
 
@@ -25,11 +26,14 @@ fn vs_main(
   @location(0) position: vec3f,
   @location(1) normal: vec3f,
   @location(2) part: f32,
-  @location(3) instancePosition: vec3f,
-  @location(4) instanceHeading: vec3f,
-  @location(5) instanceSize: f32,
-  @location(6) instanceChopped: f32,
+  @location(3) row: u32,
 ) -> VertexOutput {
+  // Straight from the core's tree buffer.
+  let instancePosition = rowVec3(row, 0u);
+  let instanceHeading = rowVec3(row, 3u);
+  let instanceSize = rowFloat(row, 6u);
+  let instanceChopped = rowFloat(row, 7u);
+
   let basis = surfaceFrame(instancePosition, instanceHeading);
 
   // Lean about the foot of the trunk, towards the heading.

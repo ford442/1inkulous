@@ -12,7 +12,6 @@ import { createBuilder } from './followerMesh'
 
 /** position(3) + normal(3) + part(1) — the follower layout, so it shares a builder. */
 export const TREE_VERTEX_FLOATS = 7
-export const TREE_VERTEX_BYTES = TREE_VERTEX_FLOATS * 4
 
 export const TREE_PART_TRUNK = 0
 export const TREE_PART_CANOPY = 1

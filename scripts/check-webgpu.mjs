@@ -6,7 +6,8 @@
  * WebGPU adapter (SwiftShader), and fails on any shader compilation error, GPU
  * validation error, or failed check there. It runs twice: once with every
  * optional feature the adapter has, once with `?features=none`, the path an
- * adapter without them takes.
+ * adapter without them takes. So does the check of what the GPU culls
+ * (scripts/webgpu-check/culling.ts).
  *
  * Needs the core built (`npm run build:wasm`) and Playwright's Chromium
  * (`npx playwright install chromium`).
@@ -53,6 +54,10 @@ const VARIANTS = shadersOnly ? [{ name: 'shaders', query: '?shaders-only' }] : [
   // device's features and without any: it walks, and falls over when it dies.
   { name: 'animated', query: '?follower=vat' },
   { name: 'animated-no-features', query: '?follower=vat&features=none' },
+  // What is culled and at what detail the rest is drawn, on the default planet
+  // and on a large, crowded one: counts, cracks and pictures.
+  { name: 'culling', query: '?culling' },
+  { name: 'culling-no-features', query: '?culling&features=none' },
 ]
 
 /** A minimal RGBA8 PNG encoder: enough to look at a frame. */

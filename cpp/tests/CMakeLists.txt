@@ -40,6 +40,7 @@ add_executable(core_tests
   test_serialize.cpp
   test_shaman.cpp
   test_terrain.cpp
+  test_visibility.cpp
   test_worlds.cpp
 )
 

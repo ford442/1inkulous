@@ -32,7 +32,7 @@
 namespace inkulous {
 
 // Bumped whenever the payload's layout changes. Older formats are refused.
-constexpr std::uint32_t kSnapshotFormat = 1;
+constexpr std::uint32_t kSnapshotFormat = 2;
 // "1INK", as the four bytes read.
 constexpr std::uint32_t kSnapshotMagic = 0x4b4e4931u;
 // Magic, format, payload bytes, payload checksum, state hash: a u32 each.

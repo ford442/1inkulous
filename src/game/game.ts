@@ -2,6 +2,7 @@ import type { InputSnapshot, PointerClick } from '../input/input'
 import type { SimEvent, Simulation } from '../sim/simulation'
 import { createBoats, type Boats } from './boats'
 import { createCamera, type Camera } from './camera'
+import { createFog, witnesses, witnessesLanding, type Fog } from './fog'
 import { createFollowers, type Followers } from './followers'
 import { createGameEvents, type GameEvent } from './gameEvents'
 import { createHuts, type Huts } from './huts'
@@ -28,6 +29,8 @@ export type Game = {
   shaman: Shaman
   trees: Trees
   boats: Boats
+  /** What the player's tribe can see: nothing is hidden in the editor or a match the core plays alone. */
+  fog: Fog
   /** Who is playing whom, and how it is going. */
   readonly match: Match
   /** The world as built: its scenario, every tribe's home, and the explicit copy the editor works on. */
@@ -131,9 +134,10 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
   })
 
   const sculptor = createSculptor(terrain)
-  // The world planted its own forest; this module is the glue for chop orders.
-  const trees = createTrees(planet, simulation, { count: 0 })
   let match = createMatch(world, simulation, players?.local)
+  const fog = createFog(planet.mesh, simulation, () => (buildOptions.mode === 'edit' ? -1 : match.playerTribe))
+  // The world planted its own forest; this module is the glue for chop orders.
+  const trees = createTrees(planet, simulation, { count: 0, fog })
   // The world spawned every tribe. The follower module is only the glue for
   // clicks: it spawns nobody of its own.
   const followers = createFollowers(terrain, simulation, {
@@ -141,9 +145,10 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
     shamanTribe: null,
     selectTribe: match.playerTribe,
     ownSelectionOnly: players !== null,
+    fog,
   })
-  const huts = createHuts(planet, simulation, players?.local)
-  const boats = createBoats(planet, simulation, { playerTribe: () => match.playerTribe })
+  const huts = createHuts(planet, simulation, players?.local, fog)
+  const boats = createBoats(planet, simulation, { playerTribe: () => match.playerTribe, fog })
   const shaman = createShaman(planet, simulation, players?.local)
 
   const sun = createSun()
@@ -188,6 +193,7 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
     shaman,
     trees,
     boats,
+    fog,
     get match() {
       return match
     },
@@ -295,10 +301,11 @@ export function createGame(simulation: Simulation, options: GameOptions): Game {
       sun.update(deltaMs, input, camera.eye)
       // Capped, so a backgrounded tab that comes back to a dozen landings
       // does not keep them all; the renderer drains this every frame.
-      landings = [...landings, ...spellEvents.poll()].slice(-16)
+      // What happens in the fog of war is neither drawn nor heard.
+      landings = [...landings, ...spellEvents.poll().filter((landing) => witnessesLanding(fog, landing))].slice(-16)
       // The same, for sound: capped so a long-backgrounded tab does not replay
       // a crowd's worth of chopping when it returns.
-      const happened = gameEvents.poll()
+      const happened = gameEvents.poll().filter((event) => witnesses(fog, event))
       events = [...events, ...happened].slice(-64)
       // Capped the same way: a burst per bolt is cheap, a backlog is not.
       effects = [

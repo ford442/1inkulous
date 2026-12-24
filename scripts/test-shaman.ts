@@ -424,6 +424,9 @@ const sameHeights = (core: Simulation, snapshot: Float32Array) =>
   // shove throws ours further away from it.
   const blastAt = along(home, west, 0.03)
   const reach = along(home, west, 0.27)
+  // A lookout, so that the edge of her reach is not in fog.
+  core.spawnFollower(along(reach, north, 0.12), PLAYER_TRIBE)
+  seconds(core, 0.25)
   check('core: the enemy casts through the very same call',
     core.castSpell(Spell.blast, 1, blastAt) === SpellResult.ok)
   seconds(core, 0.5)
@@ -634,6 +637,9 @@ check('before the moat, the far shore is a walk away',
 
 digMoat(simulation, village, frame0.east, frame0.north)
 terrain.syncMesh()
+// Lookouts over the moat, east and north, where she will cast but cannot see.
+simulation.spawnFollower(along(village, frame0.east, 0.4), PLAYER_TRIBE)
+simulation.spawnFollower(along(village, frame0.north, 0.4), PLAYER_TRIBE)
 seconds(simulation, 0.5)
 
 check('the far shore is land', !planet.isWaterAt(farShore) && !planet.isWaterAt(village))

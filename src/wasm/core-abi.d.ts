@@ -171,6 +171,12 @@ export type CoreExports = {
     smooth: number,
   ) => number
   /**
+   * `tribe`'s bytes, core_nav_node_count() of them: a view to read in place, not
+   * to keep past a growth of the heap. All 255 until the first step has run.
+   * Null for a bad tribe or before the graph is committed.
+   */
+  _core_visibility_ptr: (tribe: number) => Ptr
+  /**
    * Highest ground in world units above sea level; edits snap to it. 0 leaves
    * it unbounded.
    */

@@ -15,6 +15,7 @@
 #include "1inkulous/trees.hpp"
 #include "1inkulous/tribe_ai.hpp"
 #include "1inkulous/tribes.hpp"
+#include "1inkulous/visibility.hpp"
 #include "1inkulous/worldgen.hpp"
 
 // Simulation core. Compiled to WebAssembly and driven from TypeScript through
@@ -24,7 +25,7 @@ namespace inkulous {
 
 // Semantic version of the core, so the loader can report what it got.
 constexpr int kVersionMajor = 0;
-constexpr int kVersionMinor = 16;
+constexpr int kVersionMinor = 17;
 constexpr int kVersionPatch = 0;
 
 // Encoded as MAJOR * 10000 + MINOR * 100 + PATCH: cheap to pass across the
@@ -95,6 +96,7 @@ class Simulation {
   TreeSet& trees() { return trees_; }
   Stockpile& stores() { return stores_; }
   TribeAi& ai() { return ai_; }
+  Visibility& vision() { return vision_; }
   MatchRandom& random() { return random_; }
   const StepEvents& events() const { return events_; }
 
@@ -139,7 +141,7 @@ class Simulation {
 
   // Takes everything off the world but the ground and the clock: followers,
   // huts, boats, trees, the shamans' mana, casts, cooldowns and unlocks, the
-  // stores, and the AI. The editor rebuilds a world on this.
+  // stores, the AI, and what each tribe has seen. The editor rebuilds a world on this.
   void clear_world();
 
  private:
@@ -166,6 +168,7 @@ class Simulation {
   HutSet huts_;
   BoatSet boats_;
   Shamans shamans_;
+  Visibility vision_;
   TribeAi ai_;
 };
 

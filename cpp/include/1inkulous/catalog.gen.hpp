@@ -93,23 +93,32 @@ struct RoleStats {
   // Seconds of uninterrupted preaching that turn someone. Zero: does not
   // preach.
   double convert_seconds;
+  // How far it sees, in world units along the ground: its tribe's fog of war
+  // lifts this far round it.
+  double sight;
 };
 
 constexpr RoleStats kRoleStats[kRoleCount] = {
     // Brave. Gathers, builds a village's population, goes into huts. Does not fight.
-    {1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
+    {1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.22},
     // Warrior. Fights hand to hand. A shade quicker, five seconds to cut down a brave alone, a
     // reach that covers anyone standing a spacing or so off, and an eye for anyone within a few
     // strides. Does not chop or go into huts but a guard tower.
-    {1.25, 20.0, 0.04, 0.14, 0.0, 0.0, 0.0},
+    {1.25, 20.0, 0.04, 0.14, 0.0, 0.0, 0.0, 0.24},
     // Preacher. Talks enemy braves and warriors round to its own tribe. Slow, harmless, and six
     // quiet seconds from turning a brave or a warrior who stays in earshot.
-    {0.9, 0.0, 0.07, 0.12, 0.0, 0.0, 6.0},
+    {0.9, 0.0, 0.07, 0.12, 0.0, 0.0, 6.0, 0.22},
     // Firewarrior. Fights from a distance: a bolt, then a rest. A bolt of 25 every two seconds
     // from nearly three times a warrior's reach, less than a warrior's blows hand to hand, but
     // first. Can man a guard tower.
-    {1.1, 0.0, 0.11, 0.16, 25.0, 2.0, 0.0},
+    {1.1, 0.0, 0.11, 0.16, 25.0, 2.0, 0.0, 0.26},
 };
+
+// --- The shaman -------------------------------------------------------------
+
+// How far the shaman sees: less than her spells reach, so the far end of a cast needs someone
+// else to have eyes on it.
+constexpr double kShamanSight = 0.24;
 
 // --- Hut kinds --------------------------------------------------------------
 
@@ -143,22 +152,25 @@ struct HutRules {
   // Radius of the pad, in world units on the unit planet: the ring of ground
   // under the walls that has to be dry and level, and the placeholder mesh.
   double footprint;
+  // How far its tribe sees from it, in world units along the ground.
+  double sight;
 };
 
 constexpr HutRules kHutRules[kHutKindCount] = {
     // Hut. Houses up to three and breeds.
-    {3, 10, Role::kBrave, 0, 0.0, false, false, 0.05},
+    {3, 10, Role::kBrave, 0, 0.0, false, false, 0.05, 0.22},
     // Training hut. Turns one brave and some wood into a warrior.
-    {1, 15, Role::kWarrior, 5, 8.0, false, false, 0.05},
+    {1, 15, Role::kWarrior, 5, 8.0, false, false, 0.05, 0.22},
     // Temple. Dearer, and slower to make a preacher.
-    {1, 20, Role::kPreacher, 8, 10.0, false, false, 0.05},
+    {1, 20, Role::kPreacher, 8, 10.0, false, false, 0.05, 0.22},
     // Fire hut. Turns one brave and some wood into a firewarrior.
-    {1, 20, Role::kFirewarrior, 10, 10.0, false, false, 0.05},
-    // Guard tower. Holds one warrior or firewarrior, who shoots from it.
-    {1, 15, Role::kBrave, 0, 0.0, true, false, 0.05},
+    {1, 20, Role::kFirewarrior, 10, 10.0, false, false, 0.05, 0.22},
+    // Guard tower. Holds one warrior or firewarrior, who shoots from it. Sees more than twice
+    // as far as anything else.
+    {1, 15, Role::kBrave, 0, 0.0, true, false, 0.05, 0.5},
     // Boat yard. Stands on a shore pad. A brave sent in builds a boat for the wood the boat row
     // asks and launches it into the water beside the yard, then walks back out.
-    {1, 15, Role::kBrave, 0, 0.0, false, true, 0.05},
+    {1, 15, Role::kBrave, 0, 0.0, false, true, 0.05, 0.22},
 };
 
 // --- Vehicles ---------------------------------------------------------------
@@ -181,12 +193,14 @@ struct VehicleRules {
   // the build takes.
   std::int32_t wood;
   double build_seconds;
+  // How far its tribe sees from it, in world units along the ground.
+  double sight;
 };
 
 constexpr VehicleRules kVehicleRules[kVehicleCount] = {
     // Boat. Carries a muster across water no bridge spans. Half again a brave's pace afloat;
     // two lightning strikes sink it, and everyone aboard with it.
-    {6, 1.5, 40.0, 12, 10.0},
+    {6, 1.5, 40.0, 12, 10.0, 0.26},
 };
 
 }  // namespace inkulous

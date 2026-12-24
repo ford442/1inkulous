@@ -38,6 +38,7 @@ import {
   type Session,
 } from './lockstep'
 import { createRecorder, exportReplay, playCommands, type CommandRecorder, type StampedCommand } from './replay'
+import { VIEW_VISIBLE } from './fog'
 import { decodeMatchState, encodeMatchState, takeMatchState } from './save'
 import { createSimulation, type Simulation } from './simulation'
 import type { HutKind } from './hutSite'
@@ -166,6 +167,8 @@ export function serveCore(port: HostPort, hooks: HostHooks = {}): void {
   let core: Simulation | null = null
   let session: Session = new SoloSession(EVERYONE)
   let seat: Seat = EVERYONE
+  // Whose fog of war the snapshots carry.
+  let viewer = -1
   let netPort: MessagePort | null = null
   let speed = 1
   let lockstep = false
@@ -245,6 +248,14 @@ export function serveCore(port: HostPort, hooks: HostHooks = {}): void {
     header[H.netDelay] = lockstep ? session.delay : 0
     header[H.netRttMs] = session.rttMs
     header[H.netHalted] = session.halted ? 1 : 0
+    header[H.viewer] = viewer
+    const fog = new Uint8Array(buffer, shape.visibility * 4, shape.nodeCount)
+    const seen = viewer >= 0 ? sim.visibility(viewer) : null
+    if (seen) {
+      fog.set(seen)
+    } else {
+      fog.fill(VIEW_VISIBLE)
+    }
 
     for (let tribe = 0; tribe < MAX_TRIBES; tribe += 1) {
       const at = H.tribes + tribe * T.size
@@ -537,6 +548,8 @@ export function serveCore(port: HostPort, hooks: HostHooks = {}): void {
           seat = options.seat ?? EVERYONE
           session = new SoloSession(seat, Math.max(0, Math.floor(options.inputDelay ?? 0)))
         }
+
+        viewer = options.viewer ?? seat.tribe
 
         // Digest before the snapshot's first fill clears the terrain's dirty range.
         const digest = stateDigest(core)

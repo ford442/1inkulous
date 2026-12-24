@@ -282,7 +282,7 @@ template <typename Io, typename End>
 void cast_end_fields(Io& io, End& end) {
   io.value(end.count);
   io.choice(end.spell, kSpellCount);
-  io.choice(end.result, up_to(SpellResult::kLocked));
+  io.choice(end.result, up_to(SpellResult::kFogged));
 }
 
 template <typename Io, typename Event>
@@ -505,6 +505,54 @@ void TribeAi::load(Reader& in) {
   }
 }
 
+// --- what they have seen ----------------------------------------------------
+
+void Visibility::save(Writer& out) const {
+  out.value(computed_);
+  if (!computed_) {
+    return;
+  }
+  out.value(nodes_);
+  for (std::size_t tribe = 0; tribe < static_cast<std::size_t>(kMaxTribes); ++tribe) {
+    for (const std::uint32_t word : visible_[tribe]) {
+      out.value(word);
+    }
+    for (const std::uint32_t word : explored_[tribe]) {
+      out.value(word);
+    }
+  }
+}
+
+void Visibility::load(Reader& in) {
+  clear();
+  bool computed = false;
+  in.value(computed);
+  if (!computed) {
+    return;
+  }
+  std::int32_t nodes = 0;
+  in.value(nodes);
+  in.require(nodes == grid_->node_count());
+  if (!in.ok()) {
+    return;
+  }
+  computed_ = true;
+  nodes_ = nodes;
+  const auto words = static_cast<std::size_t>((nodes + 31) / 32);
+  for (std::int32_t tribe = 0; tribe < kMaxTribes; ++tribe) {
+    const auto t = static_cast<std::size_t>(tribe);
+    visible_[t].assign(words, 0);
+    explored_[t].assign(words, 0);
+    for (std::uint32_t& word : visible_[t]) {
+      in.value(word);
+    }
+    for (std::uint32_t& word : explored_[t]) {
+      in.value(word);
+    }
+    paint(tribe);
+  }
+}
+
 // --- the match --------------------------------------------------------------
 
 void MatchRandom::save(Writer& out) const {
@@ -559,6 +607,7 @@ void Simulation::save(Writer& out) const {
   huts_.save(out);
   boats_.save(out);
   shamans_.save(out);
+  vision_.save(out);
   ai_.save(out);
 }
 
@@ -589,6 +638,7 @@ void Simulation::load(Reader& in) {
   huts_.load(in);
   boats_.load(in);
   shamans_.load(in);
+  vision_.load(in);
   ai_.load(in);
   if (in.remaining() != 0) {
     in.fail(SnapshotError::kBadValue);

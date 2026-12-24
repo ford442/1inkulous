@@ -226,16 +226,18 @@ bool Shamans::shore_near(const double dir[3], double out[3]) const {
   return angle_between(dir, out) * grid_->planet_radius() <= kLandBridgeShoreReach;
 }
 
-bool Shamans::anyone_within(const double centre[3], double angle) const {
+bool Shamans::anyone_within(std::int32_t tribe, const double centre[3], double angle) const {
   for (std::int32_t f = 0; f < followers_->count(); ++f) {
-    if (angle_between(centre, followers_->direction(f)) < angle) {
+    if (angle_between(centre, followers_->direction(f)) < angle &&
+        in_sight(tribe, followers_->tribe(f), followers_->direction(f))) {
       return true;
     }
   }
   return false;
 }
 
-std::int32_t Shamans::lightning_target(const double centre[3],
+std::int32_t Shamans::lightning_target(std::int32_t tribe,
+                                       const double centre[3],
                                        const double* shaman_at,
                                        double angle) const {
   std::int32_t target = -1;
@@ -243,7 +245,8 @@ std::int32_t Shamans::lightning_target(const double centre[3],
   for (std::int32_t f = 0; f < followers_->count(); ++f) {
     if (followers_->health(f) <= 0.0 ||
         angle_between(shaman_at, followers_->direction(f)) >
-            spell_rules(Spell::kLightning).range / grid_->planet_radius()) {
+            spell_rules(Spell::kLightning).range / grid_->planet_radius() ||
+        !in_sight(tribe, followers_->tribe(f), followers_->direction(f))) {
       continue;
     }
     const double distance = angle_between(centre, followers_->direction(f));
@@ -255,7 +258,8 @@ std::int32_t Shamans::lightning_target(const double centre[3],
   return target;
 }
 
-std::int32_t Shamans::lightning_boat(const double centre[3],
+std::int32_t Shamans::lightning_boat(std::int32_t tribe,
+                                     const double centre[3],
                                      const double* shaman_at,
                                      double angle,
                                      double& out_angle) const {
@@ -265,19 +269,28 @@ std::int32_t Shamans::lightning_boat(const double centre[3],
   }
   const double reach = spell_rules(Spell::kLightning).range / grid_->planet_radius();
   const std::int32_t boat = boats_->nearest(centre, angle, out_angle);
-  if (boat < 0 || angle_between(shaman_at, boats_->direction(boat)) > reach) {
+  if (boat < 0 || angle_between(shaman_at, boats_->direction(boat)) > reach ||
+      !in_sight(tribe, boats_->tribe(boat), boats_->direction(boat))) {
     return -1;
   }
   return boat;
 }
 
-SpellResult Shamans::judge(Spell spell, const double* shaman_at, const SpellTarget& target) const {
+SpellResult Shamans::judge(Spell spell,
+                           std::int32_t tribe,
+                           const double* shaman_at,
+                           const SpellTarget& target) const {
   // She has to be able to reach the target from where she stands; for a
   // bridge, both ends of it.
   const double reach = spell_rules(spell).range / grid_->planet_radius();
   if (angle_between(shaman_at, target.at) > reach ||
       (spell == Spell::kLandBridge && angle_between(shaman_at, target.from) > reach)) {
     return SpellResult::kOutOfRange;
+  }
+  // Before anything is said about the ground there, or who is on it.
+  if (vision_ != nullptr && (!vision_->sees(tribe, target.at) ||
+                             (spell == Spell::kLandBridge && !vision_->sees(tribe, target.from)))) {
+    return SpellResult::kFogged;
   }
 
   const double angle = spell_angle(spell);
@@ -292,7 +305,7 @@ SpellResult Shamans::judge(Spell spell, const double* shaman_at, const SpellTarg
     case Spell::kBlast:
       // Something to raise, or someone to throw.
       return terrain_->would_sculpt(target.at, angle, kBlastHeight) ||
-                     anyone_within(target.at, angle)
+                     anyone_within(tribe, target.at, angle)
                  ? SpellResult::kOk
                  : SpellResult::kNothing;
     case Spell::kFlatten: {
@@ -310,8 +323,8 @@ SpellResult Shamans::judge(Spell spell, const double* shaman_at, const SpellTarg
                  : SpellResult::kNothing;
     case Spell::kLightning: {
       double boat_angle = 0.0;
-      return lightning_target(target.at, shaman_at, angle) >= 0 ||
-                     lightning_boat(target.at, shaman_at, angle, boat_angle) >= 0
+      return lightning_target(tribe, target.at, shaman_at, angle) >= 0 ||
+                     lightning_boat(tribe, target.at, shaman_at, angle, boat_angle) >= 0
                  ? SpellResult::kOk
                  : SpellResult::kNothing;
     }
@@ -340,7 +353,7 @@ SpellResult Shamans::check(Spell spell, std::int32_t tribe, const SpellTarget& t
   if (!resolve(spell, at, target, resolved)) {
     return SpellResult::kNoGrid;
   }
-  const SpellResult ground = judge(spell, at, resolved);
+  const SpellResult ground = judge(spell, tribe, at, resolved);
   if (ground != SpellResult::kOk) {
     return ground;
   }
@@ -466,11 +479,11 @@ void Shamans::apply(Spell spell,
       followers_->reroute_across(target.at, angle);
       break;
     case Spell::kLightning: {
-      std::int32_t victim = lightning_target(target.at, shaman_at, angle);
+      std::int32_t victim = lightning_target(tribe, target.at, shaman_at, angle);
       // A boat nearer the aim than anyone ashore takes the strike instead,
       // and those aboard go down with it if it sinks.
       double boat_angle = 0.0;
-      const std::int32_t boat = lightning_boat(target.at, shaman_at, angle, boat_angle);
+      const std::int32_t boat = lightning_boat(tribe, target.at, shaman_at, angle, boat_angle);
       if (boat >= 0 &&
           (victim < 0 || boat_angle < angle_between(target.at, followers_->direction(victim)))) {
         boats_->strike(boat, kBoatStrikeDamage, tribe);
@@ -650,7 +663,7 @@ void Shamans::step(double dt_seconds) {
     // is checked from where she stands; a bridge keeps the near end it was
     // given when the cast began.
     const auto t = static_cast<std::size_t>(tribe);
-    SpellResult result = judge(cast.spell, at, cast.target);
+    SpellResult result = judge(cast.spell, static_cast<std::int32_t>(tribe), at, cast.target);
     if (result == SpellResult::kOk && mana_[t] < spell_rules(cast.spell).cost) {
       result = SpellResult::kNoMana;
     }

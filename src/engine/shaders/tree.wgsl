@@ -5,6 +5,7 @@
 
 #include "lib/lighting.wgsl"
 #include "lib/surface.wgsl"
+#include "lib/fog.wgsl"
 
 const PART_CANOPY: f32 = 1.0;
 // How far over a tree leans, in radians, the moment before it falls.
@@ -62,5 +63,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4f {
 
   var color = litSurface(albedo, normal, input.worldPosition, vec2f(16.0, 0.0));
   color += albedo * rimLight(normal, input.worldPosition, 2.5) * 0.15;
-  return vec4f(color, 1.0);
+  // Trees stay where they were seen, darkened with the ground under them.
+  return vec4f(color * fogShade(input.worldPosition), 1.0);
 }

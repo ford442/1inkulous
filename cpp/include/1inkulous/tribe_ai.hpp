@@ -13,6 +13,7 @@
 #include "1inkulous/state_hash.hpp"
 #include "1inkulous/trees.hpp"
 #include "1inkulous/tribes.hpp"
+#include "1inkulous/visibility.hpp"
 
 // A tribe the player does not control.
 //
@@ -62,6 +63,13 @@
 // whether it turns out to defend. The defaults are the AI as it always
 // played, with none of the newer roles; a scenario hands each tribe its own,
 // which is how a world sets the difficulty.
+//
+// It plays through the same fog of war as the player (visibility.hpp): it
+// casts at, defends against and preaches to only the enemies it can see,
+// builds and chops only on ground it has explored, and marches on the enemy
+// shaman only while she is in sight. Out of sight, it goes for the nearest
+// enemy building on explored ground, and knowing none, sends its fighters to
+// look: the unexplored ground furthest from home.
 //
 // Every one of those goes through the calls the player's clicks reach —
 // Shamans::cast, HutSet::place and order_enter, TreeSet::order_chop,
@@ -175,6 +183,8 @@ class TribeAi {
   }
   // Not owned. Without boats, no tribe ferries.
   void set_boats(BoatSet* boats) { boats_ = boats; }
+  // Not owned. Without fog of war, the AI sees everything.
+  void set_vision(const Visibility* vision) { vision_ = vision; }
 
   // Hands `tribe` to the AI. Home — where it builds and forages round — is
   // the tribe's first hut, or where its shaman stands if it has none. False,
@@ -224,8 +234,28 @@ class TribeAi {
   AiAction think(std::int32_t tribe, Mind& mind);
 
   bool shaman_idle(std::int32_t tribe) const;
-  // The nearest standing shaman of another tribe, by angle from `from`, or -1.
+  // Whether `tribe` can tell where follower `f` is: its own always, anyone
+  // else's only in sight.
+  bool sees(std::int32_t tribe, std::int32_t f) const;
+  // Whether `tribe` has explored the ground at `dir`.
+  bool knows(std::int32_t tribe, const double dir[3]) const {
+    return vision_ == nullptr || vision_->knows(tribe, dir);
+  }
+  // The nearest shaman of another tribe `tribe` can see, by angle from
+  // `from`, or -1.
   std::int32_t enemy_shaman(std::int32_t tribe, const double from[3]) const;
+  // Where `tribe` knows its enemy to be, from `from`: the nearest enemy shaman
+  // in sight, else the nearest building of a standing enemy on explored
+  // ground that `from` is not already beside. False when it knows neither.
+  bool known_enemy(std::int32_t tribe, const double from[3], double out[3]) const;
+  // Where to send those looking for a fight from `from`: a known enemy, else
+  // the frontier they can walk to. Uses the flood() buffers.
+  bool seek(std::int32_t tribe, const Mind& mind, const double from[3], double out[3]);
+  // Where to look for one: the unexplored walkable ground furthest from
+  // `home`, among the ground the last flood() reached (`on_foot`) or did not.
+  // With `patrol`, once there is none unexplored, ground out of sight instead.
+  bool frontier(
+      std::int32_t tribe, const double home[3], bool on_foot, bool patrol, double out[3]) const;
 
   bool try_bridge(std::int32_t tribe);
   bool try_patch_spell(std::int32_t tribe);
@@ -289,6 +319,7 @@ class TribeAi {
   Shamans* shamans_ = nullptr;
   Stockpile* stores_ = nullptr;
   BoatSet* boats_ = nullptr;
+  const Visibility* vision_ = nullptr;
   std::array<Mind, kMaxTribes> minds_{};
   std::array<AiPersonality, kMaxTribes> personalities_{};
 
@@ -296,8 +327,8 @@ class TribeAi {
   // every think that reads it, so never carried from one think to the next.
   struct Crossing {
     bool wanted = false;
-    // The enemy-side dockside node to land on: the one nearest the enemy
-    // shaman that the sea from home reaches.
+    // The enemy-side dockside node to land on: the one nearest the enemy (or
+    // the ground to look at) that the sea from home reaches.
     std::int32_t landing = -1;
     // The home-side dockside node nearest home, where an empty boat returns.
     std::int32_t home_dock = -1;
@@ -319,6 +350,7 @@ class TribeAi {
   std::vector<std::int32_t> queue_;
   std::vector<std::int32_t> ids_;
   std::vector<std::int32_t> more_;
+  std::vector<std::int32_t> preachers_;  // Apart from queue_, which seek() floods.
   std::vector<std::pair<double, std::int32_t>> ranked_;
 };
 

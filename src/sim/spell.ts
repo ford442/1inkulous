@@ -37,6 +37,8 @@ export const SpellResult = {
   unknownSpell: 11,
   /** The tribe has not unlocked it yet (see `setSpellUnlock`). */
   locked: 12,
+  /** The target is in fog: nobody of the tribe can see it. */
+  fogged: 13,
 } as const
 
 /** An unlock threshold for a spell a tribe never gets this match. */

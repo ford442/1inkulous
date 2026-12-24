@@ -217,7 +217,7 @@ async function main() {
   exposeReplay(handle)
   // The editor keeps the core here: it reads the world back synchronously,
   // and nothing runs on the clock while a world is being made.
-  const worker = editing ? null : await moveCoreToWorker(handle, multiplayer, flags)
+  const worker = editing ? null : await moveCoreToWorker(handle, multiplayer, flags, game.match.playerTribe)
   const live: SimulationClient = handle.current
   if (multiplayer?.returning) {
     // The match was sent, not played: all that led up to it is not news.

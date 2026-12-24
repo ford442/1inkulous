@@ -3,6 +3,7 @@ import { screenRay, type Ray, type RayCamera } from '../engine/picking'
 import type { InputSnapshot, PointerClick } from '../input/input'
 import { HUT_KIND_TEXT, HUT_KINDS, HutKind, HutSite } from '../sim/hutSite'
 import { settle, type SimulationClient } from '../sim/simulation'
+import { drawnInstances, type Fog } from './fog'
 import type { Planet } from './planet'
 import { isSculptModifierHeld, isSculptModifierIn } from './sculpt'
 
@@ -29,6 +30,7 @@ const PLAYER_TRIBE = 0
 
 /** Instance layout, in floats: position(3), heading(3), tribe, occupants, kind. */
 const OFFSET_POSITION = 0
+const OFFSET_TRIBE = 6
 const OFFSET_KIND = 8
 
 /** A ghost instance's occupants slot: the hut shader tints by these. */
@@ -64,6 +66,8 @@ export type HutGhost = {
   readonly site: HutSite
   /** Angle in radians to the edge of the footprint the hut would block. */
   readonly footprint: number
+  /** Ground nobody of the tribe has ever seen: nothing is built there blind. */
+  readonly unseen: boolean
 }
 
 export type HutUpdate = {
@@ -96,13 +100,20 @@ export type Huts = {
   readonly notice: string | null
   /** Live view of the core's hut instance buffer. Re-read every frame. */
   instances: () => Float32Array
+  /** The rows to draw: `instances` without the enemy huts in the fog of war. */
+  drawn: () => Float32Array
   readonly instanceFloats: number
   /** The ghost as one more instance for the hut pipeline, or null. */
   ghostInstance: () => Float32Array | null
   update: (deltaMs: number, input: InputSnapshot, view: HutViewContext) => HutUpdate
 }
 
-export function createHuts(planet: Planet, simulation: SimulationClient, tribe: number = PLAYER_TRIBE): Huts {
+export function createHuts(
+  planet: Planet,
+  simulation: SimulationClient,
+  tribe: number = PLAYER_TRIBE,
+  fog?: Fog,
+): Huts {
   const radius = simulation.hutRadius
   const height = radius * HUT_HEIGHT_RATIO
   const instanceFloats = simulation.hutInstanceFloats
@@ -112,6 +123,12 @@ export function createHuts(planet: Planet, simulation: SimulationClient, tribe: 
   let notice: string | null = null
   let noticeMs = 0
   const ghostData = new Float32Array(instanceFloats)
+  let shown = new Float32Array(0)
+  /** An enemy hut in the fog: as far as a click goes, not there. */
+  const hidden = (data: Float32Array, id: number) => {
+    const at = id * instanceFloats
+    return fog !== undefined && fog.hides(data[at]!, data[at + 1]!, data[at + 2]!, data[at + OFFSET_TRIBE]!)
+  }
 
   const say = (message: string) => {
     notice = message
@@ -133,6 +150,7 @@ export function createHuts(planet: Planet, simulation: SimulationClient, tribe: 
       heading: doorTowards(centre, eye),
       site: report.site,
       footprint: report.footprint,
+      unseen: fog !== undefined && fog.unexplored(centre),
     }
   }
 
@@ -175,6 +193,16 @@ export function createHuts(planet: Planet, simulation: SimulationClient, tribe: 
     instances() {
       return simulation.hutInstances()
     },
+    drawn() {
+      const data = simulation.hutInstances()
+      if (!fog) {
+        return data
+      }
+      if (shown.length < data.length) {
+        shown = new Float32Array(data.length)
+      }
+      return drawnInstances(data, instanceFloats, OFFSET_TRIBE, fog, shown)
+    },
     instanceFloats,
 
     ghostInstance() {
@@ -189,7 +217,7 @@ export function createHuts(planet: Planet, simulation: SimulationClient, tribe: 
       ghostData[4] = ghost.heading[1]
       ghostData[5] = ghost.heading[2]
       ghostData[6] = -1
-      ghostData[7] = ghost.site === HutSite.ok ? GHOST_VALID : GHOST_INVALID
+      ghostData[7] = ghost.site === HutSite.ok && !ghost.unseen ? GHOST_VALID : GHOST_INVALID
       ghostData[OFFSET_KIND] = ghost.kind
       return ghostData
     },
@@ -243,6 +271,10 @@ export function createHuts(planet: Planet, simulation: SimulationClient, tribe: 
           if (!site) {
             continue
           }
+          if (site.unseen) {
+            say('nobody has seen that ground — send a scout')
+            continue
+          }
           if (site.site !== HutSite.ok) {
             say(siteProblem(site.site, simulation.hutCost(buildKind, tribe)))
             continue
@@ -265,13 +297,9 @@ export function createHuts(planet: Planet, simulation: SimulationClient, tribe: 
         if (click.button !== 'right') {
           continue
         }
-        const id = hutIdUnderRay(
-          simulation.hutInstances(),
-          instanceFloats,
-          ray,
-          view.camera.eye,
-          radius,
-          height,
+        const data = simulation.hutInstances()
+        const id = hutIdUnderRay(data, instanceFloats, ray, view.camera.eye, radius, height, (hut) =>
+          hidden(data, hut),
         )
         if (id < 0) {
           continue
@@ -397,6 +425,8 @@ export function hutIdUnderRay(
   eye: Vec3,
   radius: number,
   height: number,
+  /** Huts a click passes through: the enemy's, in the fog. */
+  skip?: (id: number) => boolean,
 ): number {
   const count = stride > 0 ? Math.floor(instances.length / stride) : 0
   let best = -1
@@ -425,7 +455,7 @@ export function hutIdUnderRay(
       continue
     }
     const perpendicular = cx * cx + cy * cy + cz * cz - along * along
-    if (perpendicular > radius * radius) {
+    if (perpendicular > radius * radius || skip?.(id)) {
       continue
     }
     best = id

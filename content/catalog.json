@@ -1,5 +1,9 @@
 {
   "$comment": "The single source of truth for the numbers and names that C++ and TypeScript both need. Build-time only: `npm run gen:catalog` turns it into cpp/include/1inkulous/catalog.gen.hpp and src/sim/catalog.gen.ts. Row order is the enum value, so only append: a reorder changes the ABI and the replay hash. Behaviour stays code: a spell's effect is a `case` in Shamans::apply.",
+  "shaman": {
+    "sight": 0.24,
+    "note": "How far the shaman sees: less than her spells reach, so the far end of a cast needs someone else to have eyes on it."
+  },
   "spells": [
     {
       "id": "landBridge",
@@ -69,6 +73,7 @@
       "shotDamage": 0,
       "shotSeconds": 0,
       "convertSeconds": 0,
+      "sight": 0.22,
       "note": "Gathers, builds a village's population, goes into huts. Does not fight."
     },
     {
@@ -82,6 +87,7 @@
       "shotDamage": 0,
       "shotSeconds": 0,
       "convertSeconds": 0,
+      "sight": 0.24,
       "note": "Fights hand to hand. A shade quicker, five seconds to cut down a brave alone, a reach that covers anyone standing a spacing or so off, and an eye for anyone within a few strides. Does not chop or go into huts but a guard tower."
     },
     {
@@ -95,6 +101,7 @@
       "shotDamage": 0,
       "shotSeconds": 0,
       "convertSeconds": 6,
+      "sight": 0.22,
       "note": "Talks enemy braves and warriors round to its own tribe. Slow, harmless, and six quiet seconds from turning a brave or a warrior who stays in earshot."
     },
     {
@@ -108,6 +115,7 @@
       "shotDamage": 25,
       "shotSeconds": 2,
       "convertSeconds": 0,
+      "sight": 0.26,
       "note": "Fights from a distance: a bolt, then a rest. A bolt of 25 every two seconds from nearly three times a warrior's reach, less than a warrior's blows hand to hand, but first. Can man a guard tower."
     }
   ],
@@ -123,6 +131,7 @@
       "garrison": false,
       "launches": false,
       "footprint": 0.05,
+      "sight": 0.22,
       "note": "Houses up to three and breeds."
     },
     {
@@ -136,6 +145,7 @@
       "garrison": false,
       "launches": false,
       "footprint": 0.05,
+      "sight": 0.22,
       "note": "Turns one brave and some wood into a warrior."
     },
     {
@@ -149,6 +159,7 @@
       "garrison": false,
       "launches": false,
       "footprint": 0.05,
+      "sight": 0.22,
       "note": "Dearer, and slower to make a preacher."
     },
     {
@@ -162,6 +173,7 @@
       "garrison": false,
       "launches": false,
       "footprint": 0.05,
+      "sight": 0.22,
       "note": "Turns one brave and some wood into a firewarrior."
     },
     {
@@ -175,7 +187,8 @@
       "garrison": true,
       "launches": false,
       "footprint": 0.05,
-      "note": "Holds one warrior or firewarrior, who shoots from it."
+      "sight": 0.5,
+      "note": "Holds one warrior or firewarrior, who shoots from it. Sees more than twice as far as anything else."
     },
     {
       "id": "boatYard",
@@ -188,6 +201,7 @@
       "garrison": false,
       "launches": true,
       "footprint": 0.05,
+      "sight": 0.22,
       "note": "Stands on a shore pad. A brave sent in builds a boat for the wood the boat row asks and launches it into the water beside the yard, then walks back out."
     }
   ],
@@ -201,6 +215,7 @@
       "health": 40,
       "wood": 12,
       "buildSeconds": 10,
+      "sight": 0.26,
       "note": "Carries a muster across water no bridge spans. Half again a brave's pace afloat; two lightning strikes sink it, and everyone aboard with it."
     }
   ],

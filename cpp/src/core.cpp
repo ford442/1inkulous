@@ -17,9 +17,9 @@ namespace {
 #define INKULOUS_STRINGIFY_(x) #x
 #define INKULOUS_STRINGIFY(x) INKULOUS_STRINGIFY_(x)
 constexpr const char* kVersionText =
-    INKULOUS_STRINGIFY(0) "." INKULOUS_STRINGIFY(16) "." INKULOUS_STRINGIFY(0);
+    INKULOUS_STRINGIFY(0) "." INKULOUS_STRINGIFY(17) "." INKULOUS_STRINGIFY(0);
 
-static_assert(kVersionMajor == 0 && kVersionMinor == 16 && kVersionPatch == 0,
+static_assert(kVersionMajor == 0 && kVersionMinor == 17 && kVersionPatch == 0,
               "kVersionText must be kept in step with the version constants");
 
 }  // namespace
@@ -38,8 +38,11 @@ Simulation::Simulation(double step_ms) : step_ms_(step_ms > 0.0 ? step_ms : kDef
   trees_.attach(&nav_, &followers_, &stores_);
   shamans_.attach(&nav_, &terrain_, &followers_, &huts_);
   shamans_.set_boats(&boats_);
+  shamans_.set_vision(&vision_);
+  vision_.attach(&nav_, &followers_, &huts_, &boats_);
   ai_.attach(&nav_, &followers_, &huts_, &trees_, &shamans_, &stores_);
   ai_.set_boats(&boats_);
+  ai_.set_vision(&vision_);
   checkpoints_.reserve(static_cast<std::size_t>(kMaxCheckpoints));
 }
 
@@ -113,6 +116,8 @@ void Simulation::step_once() {
   trees_.step(dt_seconds);
   // Last, so mana counts the tribe as this step left it: births and all.
   shamans_.step(dt_seconds);
+  // Looking from where everyone now stands, over the ground as it now is.
+  vision_.step(step_count_);
   // After everything, so a tribe's AI decides on the world this step left:
   // a hut that has just gone up, a cast that has just landed.
   ai_.step(dt_seconds);
@@ -134,6 +139,7 @@ void Simulation::clear_world() {
   shamans_.clear();
   stores_.clear();
   ai_.clear();
+  vision_.clear();
 }
 
 void Simulation::reset() {

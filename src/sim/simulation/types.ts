@@ -243,6 +243,13 @@ export type Simulation = {
   /** Terrain height under a direction, on the triangle a walker there stands on. */
   terrainHeightAt: (direction: Vec3) => number
   /**
+   * Fog of war: `tribe`'s view, a byte a nav node (`VIEW_*` in ../fog), or
+   * null where there is none to read. A view into the core's memory (or the
+   * latest snapshot), so re-read it every frame. On a worker only the local
+   * player's tribe is published; any other is null.
+   */
+  visibility: (tribe: number) => Uint8Array | null
+  /**
    * Raises (positive delta) or lowers the terrain inside an angular radius,
    * with a smooth falloff to the edge. Returns true if anything moved.
    */

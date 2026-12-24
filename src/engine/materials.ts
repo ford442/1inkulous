@@ -3,7 +3,8 @@
  * convention, so a new kind of mesh is a shader and a short description, not
  * a page of descriptor boilerplate:
  *
- * - `@group(0)`: the frame — camera, sun, shadow map (shaders/lib/frame.wgsl).
+ * - `@group(0)`: the frame — camera, sun, shadow map (shaders/lib/frame.wgsl)
+ *   and the fog of war (shaders/lib/fog.wgsl).
  *   One bind group per pass, set once, shared by every material.
  * - `@group(1)`: the material's own resources, if it has any (the particle
  *   buffer, say). Set with the material.
@@ -133,6 +134,9 @@ export function createPipelineFactory(
       },
       { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
       { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'comparison' } },
+      // The fog of war (shaders/lib/fog.wgsl).
+      { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '2d-array' } },
+      { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
     ],
   })
   const emptyLayout = device.createBindGroupLayout({ label: 'empty', entries: [] })

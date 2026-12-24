@@ -63,6 +63,19 @@ export function navApi({ module, nav }: CoreContext) {
       return module.HEAPF32.subarray(start, start + nav.nodeCount)
     },
 
+    /**
+     * What `tribe` sees, a byte a nav node (`VIEW_*`), read straight out of the
+     * core's memory: nothing is copied, so re-read it every frame. Null for a
+     * bad tribe or before the graph is uploaded.
+     */
+    visibility(tribe: number) {
+      const start = module._core_visibility_ptr(tribe)
+      if (start === 0) {
+        return null
+      }
+      return module.HEAPU8.subarray(start, start + nav.nodeCount)
+    },
+
     terrainHeightAt(direction: Vec3) {
       return module._core_terrain_height_at(direction[0], direction[1], direction[2])
     },

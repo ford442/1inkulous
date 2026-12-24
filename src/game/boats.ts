@@ -4,6 +4,7 @@ import type { InputSnapshot, PointerClick } from '../input/input'
 import { BOAT_INSTANCE, BoatState } from '../sim/boat'
 import { settle, type SimulationClient } from '../sim/simulation'
 import { MAX_BOATS } from '../wasm/core-limits'
+import { drawnInstances, type Fog } from './fog'
 import type { Planet } from './planet'
 import { isSculptModifierIn } from './sculpt'
 
@@ -61,6 +62,8 @@ export type Boats = {
    * re-read it every frame.
    */
   instances: () => Float32Array
+  /** The rows to draw: `instances` without the enemy boats in the fog of war. */
+  drawn: () => Float32Array
   readonly instanceFloats: number
   update: (deltaMs: number, input: InputSnapshot, view: BoatViewContext) => BoatUpdate
 }
@@ -68,6 +71,8 @@ export type Boats = {
 export type BoatsOptions = {
   /** The tribe whose boats the player may select and sail; asked each time, as the editor rebuilds. */
   playerTribe: () => number
+  /** The player's fog of war: enemy boats in it are neither drawn nor picked. */
+  fog?: Fog
 }
 
 export function createBoats(planet: Planet, simulation: SimulationClient, options: BoatsOptions): Boats {
@@ -84,6 +89,28 @@ export function createBoats(planet: Planet, simulation: SimulationClient, option
     noticeMs = NOTICE_MS
   }
 
+  let shown = new Float32Array(0)
+  const fog = options.fog
+
+  const instances = () => {
+    const live = simulation.boatInstances()
+    if (copy.length < live.length) {
+      copy = new Float32Array(live.length)
+    }
+    const out = copy.subarray(0, live.length)
+    out.set(live)
+    if (selected >= 0 && (selected + 1) * instanceFloats <= out.length) {
+      out[selected * instanceFloats + BOAT_INSTANCE.state]! += BOAT_SELECTED
+    }
+    return out
+  }
+
+  /** An enemy boat in the fog: as far as a click goes, not there. */
+  const hidden = (data: Float32Array, id: number) => {
+    const at = id * instanceFloats
+    return fog !== undefined && fog.hides(data[at]!, data[at + 1]!, data[at + 2]!, data[at + BOAT_INSTANCE.tribe]!)
+  }
+
   const own = (id: number) => id >= 0 && id < simulation.boatCount && simulation.boatTribe(id) === options.playerTribe()
 
   return {
@@ -98,17 +125,16 @@ export function createBoats(planet: Planet, simulation: SimulationClient, option
     get notice() {
       return notice
     },
-    instances() {
-      const live = simulation.boatInstances()
-      if (copy.length < live.length) {
-        copy = new Float32Array(live.length)
+    instances,
+    drawn() {
+      const data = instances()
+      if (!fog) {
+        return data
       }
-      const out = copy.subarray(0, live.length)
-      out.set(live)
-      if (selected >= 0 && (selected + 1) * instanceFloats <= out.length) {
-        out[selected * instanceFloats + BOAT_INSTANCE.state]! += BOAT_SELECTED
+      if (shown.length < data.length) {
+        shown = new Float32Array(data.length)
       }
-      return out
+      return drawnInstances(data, instanceFloats, BOAT_INSTANCE.tribe, fog, shown)
     },
     instanceFloats,
 
@@ -128,7 +154,8 @@ export function createBoats(planet: Planet, simulation: SimulationClient, option
           continue
         }
         const ray = screenRay(view.camera, click.ndc.x, click.ndc.y, view.aspect)
-        const id = boatIdUnderRay(simulation.boatInstances(), instanceFloats, ray, view.camera.eye, length)
+        const data = simulation.boatInstances()
+        const id = boatIdUnderRay(data, instanceFloats, ray, view.camera.eye, length, (boat) => hidden(data, boat))
 
         if (click.button === 'left') {
           if (id >= 0 && own(id)) {
@@ -200,7 +227,15 @@ function boardProblem(simulation: SimulationClient, id: number, playerTribe: num
  * across. Boats on the far side of the planet are skipped with the horizon
  * test followers, huts and trees use.
  */
-export function boatIdUnderRay(instances: Float32Array, stride: number, ray: Ray, eye: Vec3, length: number): number {
+export function boatIdUnderRay(
+  instances: Float32Array,
+  stride: number,
+  ray: Ray,
+  eye: Vec3,
+  length: number,
+  /** Boats a click passes through: the enemy's, in the fog. */
+  skip?: (id: number) => boolean,
+): number {
   const count = stride > 0 ? Math.floor(instances.length / stride) : 0
   const reach = length * 0.6
   let best = -1
@@ -221,7 +256,7 @@ export function boatIdUnderRay(instances: Float32Array, stride: number, ray: Ray
       continue
     }
     const off = vx * vx + vy * vy + vz * vz - along * along
-    if (off <= reach * reach && along < bestDistance) {
+    if (off <= reach * reach && along < bestDistance && !skip?.(id)) {
       best = id
       bestDistance = along
     }

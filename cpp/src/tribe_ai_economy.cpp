@@ -119,6 +119,14 @@ AiAction TribeAi::try_build(std::int32_t tribe, Mind& mind) {
     double at[3];
     node_dir(*grid_, node, at);
     const HutSite site = huts_->check_site(at[0], at[1], at[2], kind, tribe);
+    // Only on ground it has explored. A yard's coast may be beyond that:
+    // she walks down to look at it.
+    if (!knows(tribe, at)) {
+      if (yard && walk_to < 0 && site == HutSite::kOk) {
+        walk_to = node;
+      }
+      continue;
+    }
     if (site == HutSite::kOk) {
       return place_on(node) ? AiAction::kBuild : AiAction::kWait;
     }
@@ -140,7 +148,8 @@ AiAction TribeAi::try_build(std::int32_t tribe, Mind& mind) {
     const SpellResult can = shamans_->check(Spell::kFlatten, tribe, target);
     if (can == SpellResult::kOk || can == SpellResult::kNoMana || can == SpellResult::kCooling) {
       to_flatten = node;
-    } else if (yard && can == SpellResult::kOutOfRange && walk_to < 0) {
+    } else if (yard && (can == SpellResult::kOutOfRange || can == SpellResult::kFogged) &&
+               walk_to < 0) {
       walk_to = node;
     }
   }
@@ -203,7 +212,7 @@ bool TribeAi::try_chop(std::int32_t tribe, const Mind& mind) {
   ranked_.clear();
   for (std::int32_t t = 0; t < trees_->count(); ++t) {
     const double angle = angle_between(trees_->direction(t), mind.home);
-    if (angle <= reach) {
+    if (angle <= reach && knows(tribe, trees_->direction(t))) {
       ranked_.emplace_back(angle, t);
     }
   }

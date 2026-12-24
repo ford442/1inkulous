@@ -67,7 +67,7 @@ export type EntityPasses = {
 
 /**
  * Followers, trees, huts and boats: uploaded from the core's instance buffers
- * each frame and drawn instanced, in the shadow pass and the scene alike. The
+ * (less the enemies in the player's fog of war) each frame and drawn instanced, in the shadow pass and the scene alike. The
  * build ghost is its own pass because it draws late, over the air.
  */
 export function createEntityPasses(
@@ -255,7 +255,7 @@ export function createEntityPasses(
       // linear memory replaces the typed-array views over it.
       const followerStride = currentGame.followers.instanceFloats
       const treeData = currentGame.trees.instances()
-      const rawFollowers = currentGame.followers.instances()
+      const rawFollowers = currentGame.followers.drawn()
       const followerCount = Math.min(rawFollowers.length / followerStride, MAX_FOLLOWER_INSTANCES)
       let followerData = rawFollowers
       if (vat) {
@@ -293,7 +293,7 @@ export function createEntityPasses(
       drawnFollowers = followerCount + ghostCount
       frame.followerCount = followerCount
 
-      const hutData = hutState.instances()
+      const hutData = hutState.drawn()
       const hutCount = Math.min(hutData.length / hutState.instanceFloats, MAX_HUT_INSTANCES)
       huts.write(hutData, hutCount)
       const ghostInstance = hutState.ghostInstance()
@@ -307,7 +307,7 @@ export function createEntityPasses(
       const treeCount = Math.min(treeData.length / currentGame.trees.instanceFloats, MAX_TREE_INSTANCES)
       trees.write(treeData, treeCount)
       frame.treeCount = treeCount
-      const boatData = currentGame.boats.instances()
+      const boatData = currentGame.boats.drawn()
       const boatCount = Math.min(boatData.length / currentGame.boats.instanceFloats, MAX_BOAT_INSTANCES)
       boats.write(boatData, boatCount)
       frame.boatData = boatData

@@ -175,6 +175,10 @@ class World {
     return steps * sim.step_ms() / 1000.0;
   }
 
+  // Runs long enough for every tribe's fog of war to take in whoever has just
+  // arrived.
+  void look() { run(inkulous::kVisionSteps * sim.step_ms() / 1000.0); }
+
   Vec3 where(std::int32_t follower) {
     const double* d = sim.followers().direction(follower);
     return {d[0], d[1], d[2]};

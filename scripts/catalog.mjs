@@ -45,6 +45,7 @@ const ROLE_COLUMNS = [
   { key: 'shotDamage', cpp: 'shot_damage', kind: 'double' },
   { key: 'shotSeconds', cpp: 'shot_seconds', kind: 'double' },
   { key: 'convertSeconds', cpp: 'convert_seconds', kind: 'double' },
+  { key: 'sight', cpp: 'sight', kind: 'double' },
 ]
 const HUT_COLUMNS = [
   { key: 'capacity', cpp: 'capacity', kind: 'int' },
@@ -55,6 +56,7 @@ const HUT_COLUMNS = [
   { key: 'garrison', cpp: 'garrison', kind: 'bool' },
   { key: 'launches', cpp: 'launches', kind: 'bool' },
   { key: 'footprint', cpp: 'footprint', kind: 'double' },
+  { key: 'sight', cpp: 'sight', kind: 'double' },
 ]
 const VEHICLE_COLUMNS = [
   { key: 'capacity', cpp: 'capacity', kind: 'int' },
@@ -62,6 +64,7 @@ const VEHICLE_COLUMNS = [
   { key: 'health', cpp: 'health', kind: 'double' },
   { key: 'wood', cpp: 'wood', kind: 'int' },
   { key: 'buildSeconds', cpp: 'build_seconds', kind: 'double' },
+  { key: 'sight', cpp: 'sight', kind: 'double' },
 ]
 
 /** The most roles the instance flags have room for (three bits). */
@@ -135,6 +138,12 @@ export function loadCatalog(text = read(CATALOG)) {
     if (!(row.speed > 0) || !(row.health > 0)) fail(`${where}: speed and health must be above 0`)
   })
   if (catalog.vehicles?.[0]?.id !== 'boat') fail('vehicles: the first vehicle (value 0) must be "boat"')
+
+  const shaman = catalog.shaman
+  if (!(typeof shaman?.sight === 'number' && Number.isFinite(shaman.sight) && shaman.sight >= 0)) {
+    fail('shaman.sight must be a finite number, 0 or more')
+  }
+  if (typeof shaman?.note !== 'string') fail('shaman.note must be a string (it becomes the comment)')
 
   const personalities = catalog.personalities
   if (!Array.isArray(personalities) || personalities.length === 0 || !personalities.every((id) => typeof id === 'string' && IDENTIFIER.test(id))) {
@@ -279,9 +288,17 @@ struct RoleStats {
   // Seconds of uninterrupted preaching that turn someone. Zero: does not
   // preach.
   double convert_seconds;
+  // How far it sees, in world units along the ground: its tribe's fog of war
+  // lifts this far round it.
+  double sight;
 };
 
 ${cppTable('RoleStats', 'kRoleStats', 'kRoleCount', ROLE_COLUMNS, roles, (row) => pascal(row.name))}
+
+// --- The shaman -------------------------------------------------------------
+
+${comment(catalog.shaman.note, '')}
+constexpr double kShamanSight = ${cppNumber(catalog.shaman.sight)};
 
 // --- Hut kinds --------------------------------------------------------------
 
@@ -307,6 +324,8 @@ struct HutRules {
   // Radius of the pad, in world units on the unit planet: the ring of ground
   // under the walls that has to be dry and level, and the placeholder mesh.
   double footprint;
+  // How far its tribe sees from it, in world units along the ground.
+  double sight;
 };
 
 ${cppTable('HutRules', 'kHutRules', 'kHutKindCount', HUT_COLUMNS, hutKinds, (row) => pascal(row.text))}
@@ -328,6 +347,8 @@ struct VehicleRules {
   // the build takes.
   std::int32_t wood;
   double build_seconds;
+  // How far its tribe sees from it, in world units along the ground.
+  double sight;
 };
 
 ${cppTable('VehicleRules', 'kVehicleRules', 'kVehicleCount', VEHICLE_COLUMNS, vehicles, (row) => pascal(row.name))}
@@ -456,6 +477,9 @@ ${ROLE_COLUMNS.map((c) => `  readonly ${c.key}: number`).join('\n')}
 }
 /** Every role's row in the catalog. */
 export const ROLE_ROWS: Readonly<Record<Role, RoleRow>> = ${roleRows}
+
+/** How far the shaman sees, in world units along the ground. */
+export const SHAMAN_SIGHT = ${tsNumber(catalog.shaman.sight)}
 
 ${hutType}
 

@@ -5,6 +5,7 @@ import type { DragRect, InputSnapshot } from '../input/input'
 import { Role, ROLES, roleOfFlags } from '../sim/role'
 import type { SimulationClient } from '../sim/simulation'
 import type { NavGraph } from './navGraph'
+import { drawnInstances, type Fog } from './fog'
 import { isSculptModifierHeld, isSculptModifierIn } from './sculpt'
 import { PLAYER_TRIBE } from './shaman'
 import { MAX_WALKABLE_SLOPE, type Terrain } from './terrain'
@@ -140,6 +141,8 @@ export type FollowersOptions = {
    * another has picked.
    */
   ownSelectionOnly?: boolean
+  /** The player's fog of war: what `drawn` leaves out. Omit to draw everyone. */
+  fog?: Fog
 }
 
 export type FollowerViewContext = {
@@ -159,6 +162,11 @@ export type Followers = {
   readonly selectedCount: number
   /** Live view of the core's instance buffer. Re-read every frame. */
   instances: () => Float32Array
+  /**
+   * The rows to draw: `instances` without the enemies in the fog of war, the
+   * player's own first. Row numbers here are not follower ids.
+   */
+  drawn: () => Float32Array
   readonly instanceFloats: number
   /** How far between each follower's previous pose and current one to draw this frame, 0..1. */
   readonly stepAlpha: number
@@ -288,6 +296,7 @@ export function createFollowers(
   let selectionBand: DragRect | null = null
   // The instances with other tribes' selection taken out, when only ours is drawn.
   let masked = new Float32Array(0)
+  let shown = new Float32Array(0)
   /** The tribe whose people this page counts and picks by role: the player's, or a match's. */
   const mine = options.selectTribe ?? PLAYER_TRIBE
 
@@ -354,6 +363,27 @@ export function createFollowers(
     }
   }
 
+  /** Every follower, with other tribes' selection taken out when only ours is drawn. */
+  const instances = () => {
+    const data = simulation.followerInstances()
+    if (!options.ownSelectionOnly || options.selectTribe === undefined) {
+      return data
+    }
+    if (masked.length < data.length) {
+      masked = new Float32Array(data.length)
+    }
+    const view = masked.subarray(0, data.length)
+    view.set(data)
+    const stride = simulation.followerInstanceFloats
+    for (let at = 0; at < data.length; at += stride) {
+      const flags = view[at + OFFSET_FLAGS]!
+      if (view[at + OFFSET_TRIBE] !== options.selectTribe && (flags & FLAG_SELECTED) !== 0) {
+        view[at + OFFSET_FLAGS] = flags - FLAG_SELECTED
+      }
+    }
+    return view
+  }
+
   return {
     homeDirection,
     get count() {
@@ -362,24 +392,16 @@ export function createFollowers(
     get selectedCount() {
       return simulation.selectedFollowerCount
     },
-    instances() {
-      const data = simulation.followerInstances()
-      if (!options.ownSelectionOnly || options.selectTribe === undefined) {
+    instances,
+    drawn() {
+      const data = instances()
+      if (!options.fog) {
         return data
       }
-      if (masked.length < data.length) {
-        masked = new Float32Array(data.length)
+      if (shown.length < data.length) {
+        shown = new Float32Array(data.length)
       }
-      const view = masked.subarray(0, data.length)
-      view.set(data)
-      const stride = simulation.followerInstanceFloats
-      for (let at = 0; at < data.length; at += stride) {
-        const flags = view[at + OFFSET_FLAGS]!
-        if (view[at + OFFSET_TRIBE] !== options.selectTribe && (flags & FLAG_SELECTED) !== 0) {
-          view[at + OFFSET_FLAGS] = flags - FLAG_SELECTED
-        }
-      }
-      return view
+      return drawnInstances(data, simulation.followerInstanceFloats, OFFSET_TRIBE, options.fog, shown)
     },
     instanceFloats: simulation.followerInstanceFloats,
     get stepAlpha() {

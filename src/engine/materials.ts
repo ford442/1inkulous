@@ -7,7 +7,7 @@
  *   and the fog of war (shaders/lib/fog.wgsl).
  *   One bind group per pass, set once, shared by every material.
  * - `@group(1)`: the material's own resources, if it has any (the particle
- *   buffer, say). Set with the material.
+ *   buffer, or the core's instances). Set with the material.
  * - `@group(2)`: per-draw resources, if a material declares them.
  *
  * The layouts are explicit rather than `layout: 'auto'`, which would give
@@ -17,7 +17,11 @@
  * reversed-Z depth buffer. A material that casts shadows gets a second,
  * depth-only pipeline over the same vertex shader for the shadow pass, which
  * swaps the frame's viewProj for the sun's.
+ *
+ * Compute passes that cull have a frame of their own at `@group(0)`: what the
+ * camera and the sun can see (shaders/lib/cull.wgsl).
  */
+import { CULL_BYTES } from './culling'
 import { specializeWgsl, type WgslDefines } from './wgsl'
 
 /** The scene's colour target: linear and unbounded, tone mapped at the end. */
@@ -86,6 +90,8 @@ export type MaterialOptions = {
    * vertex-animated forms, or the planet's procedural and textured forms).
    */
   defines?: WgslDefines
+  /** Values for the vertex shader's `override`s: numbers that differ by pipeline. */
+  constants?: Record<string, number>
 }
 
 export type Material = {
@@ -105,16 +111,19 @@ export type PipelineFactory = {
   readonly device: GPUDevice
   /** `@group(0)`, for building the frame's bind groups. */
   readonly frameLayout: GPUBindGroupLayout
+  /** `@group(0)` of the passes that cull: the frame's `CullView`. */
+  readonly cullLayout: GPUBindGroupLayout
   readonly defines: WgslDefines
   /** A shader module, with the factory's defines applied (and `extra`, which wins). */
   module: (label: string, code: string, extra?: WgslDefines) => GPUShaderModule
   material: (options: MaterialOptions) => Material
-  /** A compute pipeline over an explicit layout, one bind group per entry list. */
+  /** A compute pipeline over an explicit layout: each bind group's entries, or a layout there already is. */
   compute: (
     label: string,
     code: string,
     entryPoint: string,
-    groups: GPUBindGroupLayoutEntry[][],
+    groups: (GPUBindGroupLayoutEntry[] | GPUBindGroupLayout)[],
+    constants?: Record<string, number>,
   ) => { pipeline: GPUComputePipeline; layouts: GPUBindGroupLayout[] }
   /** Every module's compilation messages: what the headless check asserts on. */
   diagnostics: () => Promise<ShaderDiagnostic[]>
@@ -137,6 +146,12 @@ export function createPipelineFactory(
       // The fog of war (shaders/lib/fog.wgsl).
       { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '2d-array' } },
       { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+    ],
+  })
+  const cullLayout = device.createBindGroupLayout({
+    label: 'cull-view',
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform', minBindingSize: CULL_BYTES } },
     ],
   })
   const emptyLayout = device.createBindGroupLayout({ label: 'empty', entries: [] })
@@ -173,6 +188,7 @@ export function createPipelineFactory(
       module: shader,
       entryPoint: 'vs_main',
       buffers: options.vertexBuffers ?? [],
+      ...(options.constants ? { constants: options.constants } : {}),
     }
     const primitive: GPUPrimitiveState = {
       topology: 'triangle-list',
@@ -222,17 +238,18 @@ export function createPipelineFactory(
   return {
     device,
     frameLayout,
+    cullLayout,
     defines,
     module,
     material,
-    compute(label, code, entryPoint, groups) {
-      const layouts = groups.map((entries, i) =>
-        device.createBindGroupLayout({ label: `${label}-${i}`, entries }),
+    compute(label, code, entryPoint, groups, constants) {
+      const layouts = groups.map((group, i) =>
+        Array.isArray(group) ? device.createBindGroupLayout({ label: `${label}-${i}`, entries: group }) : group,
       )
       const pipeline = device.createComputePipeline({
         label: `${label}-${entryPoint}`,
         layout: device.createPipelineLayout({ label, bindGroupLayouts: layouts }),
-        compute: { module: module(label, code), entryPoint },
+        compute: { module: module(label, code), entryPoint, ...(constants ? { constants } : {}) },
       })
       return { pipeline, layouts }
     },
@@ -246,99 +263,6 @@ export function createPipelineFactory(
           }
         }),
       )
-    },
-  }
-}
-
-/**
- * A static mesh drawn once per instance from a buffer the core fills: the
- * shape followers, huts and trees all have. Sized once for the core's
- * ceiling, so a growing tribe never reallocates mid-match.
- */
-export type InstancedMesh = {
-  readonly material: Material
-  readonly vertexBuffers: GPUVertexBufferLayout[]
-  readonly vertexCount: number
-  /** Writes `count` instances from `data` (floats), starting at instance `at`. */
-  write: (data: Float32Array, count: number, at?: number) => void
-  /** Draws `count` instances from `first` with `material` (default: its own). */
-  draw: (pass: GPURenderPassEncoder, count: number, options?: { first?: number; material?: Material; shadow?: boolean }) => void
-}
-
-export function createInstancedMesh(
-  factory: PipelineFactory,
-  options: {
-    label: string
-    code: string
-    mesh: { vertexData: Float32Array; vertexCount: number }
-    /** Bytes per mesh vertex; its attributes start at location 0. */
-    vertexStride: number
-    vertexAttributes: GPUVertexAttribute[]
-    /** Bytes per instance; its attributes follow the vertex's locations. */
-    instanceStride: number
-    instanceAttributes: GPUVertexAttribute[]
-    maxInstances: number
-    /** `#ifdef` names for the shader, as `MaterialOptions.defines`. */
-    defines?: WgslDefines
-    /**
-     * Resources at `@group(1)`, bound for every draw of this mesh (shadow pass
-     * included): a vertex-animation texture and its clip table, say.
-     */
-    material?: {
-      entries: GPUBindGroupLayoutEntry[]
-      bindGroup: (layout: GPUBindGroupLayout) => GPUBindGroup
-    }
-  },
-): InstancedMesh {
-  const { device } = factory
-  const vertexBuffers: GPUVertexBufferLayout[] = [
-    { arrayStride: options.vertexStride, attributes: options.vertexAttributes },
-    { arrayStride: options.instanceStride, stepMode: 'instance', attributes: options.instanceAttributes },
-  ]
-  const material = factory.material({
-    label: options.label,
-    code: options.code,
-    vertexBuffers,
-    castsShadow: true,
-    ...(options.defines ? { defines: options.defines } : {}),
-    ...(options.material ? { materialEntries: options.material.entries } : {}),
-  })
-  const materialGroup = options.material ? options.material.bindGroup(material.materialLayout!) : null
-  const vertexBuffer = device.createBuffer({
-    label: `${options.label}-vertices`,
-    size: options.mesh.vertexData.byteLength,
-    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-  })
-  device.queue.writeBuffer(vertexBuffer, 0, options.mesh.vertexData)
-  const instanceBuffer = device.createBuffer({
-    label: `${options.label}-instances`,
-    size: options.maxInstances * options.instanceStride,
-    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-  })
-  const floatsPerInstance = options.instanceStride / 4
-
-  return {
-    material,
-    vertexBuffers,
-    vertexCount: options.mesh.vertexCount,
-    write(data, count, at = 0) {
-      const n = Math.min(count, options.maxInstances - at)
-      if (n > 0) {
-        device.queue.writeBuffer(instanceBuffer, at * options.instanceStride, data, 0, n * floatsPerInstance)
-      }
-    },
-    draw(pass, count, { first = 0, material: drawn = material, shadow = false } = {}) {
-      const pipeline = shadow ? drawn.shadowPipeline : drawn.pipeline
-      if (count <= 0 || !pipeline) {
-        return
-      }
-      pass.setPipeline(pipeline)
-      if (materialGroup && drawn === material) {
-        pass.setBindGroup(1, materialGroup)
-      }
-      pass.setVertexBuffer(0, vertexBuffer)
-      pass.setVertexBuffer(1, instanceBuffer)
-      pass.draw(options.mesh.vertexCount, count, 0, first)
     },
   }
 }

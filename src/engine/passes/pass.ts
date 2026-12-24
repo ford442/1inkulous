@@ -18,9 +18,7 @@ export type FrameInfo = {
   /** What the world did since last frame, taken once for everyone. */
   readonly effects: ReturnType<Game['takeEffects']>
   readonly landings: ReturnType<Game['takeSpellLandings']>
-  /** Instances drawn this frame, set by the entity pass. */
-  followerCount: number
-  treeCount: number
+  /** The boats and huts there are this frame, set by the entity pass. */
   boatData: Float32Array
   boatCount: number
   hutData: Float32Array
@@ -39,6 +37,10 @@ export type RenderPass = {
   resize(targets: Targets): void
   /** CPU-side work before any encoding: uploads, bookkeeping, particle bursts. */
   prepare?(frame: FrameInfo): void
+  /** Records what works out what the camera and the sun can see. `view` is the frame's `CullView`. */
+  cull?(pass: GPUComputePassEncoder, view: GPUBindGroup): void
+  /** Records what writes out what `cull` chose, where that is a job of its own. */
+  expand?(pass: GPUComputePassEncoder): void
   /** Whether this frame's compute pass has anything of this stage's to run. */
   wantsCompute?(): boolean
   compute?(pass: GPUComputePassEncoder, frame: FrameInfo): void

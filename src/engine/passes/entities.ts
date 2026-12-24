@@ -5,7 +5,6 @@ import {
   FOLLOWER_RADIUS_FRACTION,
 } from '../../game/followers'
 import { HUT_HEIGHT_RATIO } from '../../game/huts'
-import { BOAT_INSTANCE } from '../../sim/boat'
 import {
   MAX_BOAT_INSTANCES,
   MAX_FOLLOWER_INSTANCES,
@@ -22,53 +21,71 @@ import {
   MAX_GHOSTS,
   type Ghost,
 } from '../activity'
-import { createInstancedMesh, type PipelineFactory } from '../materials'
-import { BOAT_VERTEX_BYTES, createBoatMesh } from '../mesh/boatMesh'
-import { createFollowerMesh, FOLLOWER_VERTEX_BYTES, type FollowerMesh } from '../mesh/followerMesh'
-import { createHutMesh, HUT_VERTEX_BYTES } from '../mesh/hutMesh'
-import { createTreeMesh, TREE_VERTEX_BYTES } from '../mesh/treeMesh'
+import { createInstances, meshReach, type InstancedKind, type Instances } from '../instances'
+import type { PipelineFactory } from '../materials'
+import { BOAT_PART_RING, createBoatMesh } from '../mesh/boatMesh'
+import { createFollowerMesh, FOLLOWER_PART_RING, type FollowerMesh } from '../mesh/followerMesh'
+import { createHutMesh } from '../mesh/hutMesh'
+import { createTreeMesh } from '../mesh/treeMesh'
 import boatShader from '../shaders/boat.wgsl'
 import followerShader from '../shaders/follower.wgsl'
 import hutShader from '../shaders/hut.wgsl'
 import treeShader from '../shaders/tree.wgsl'
+import { WATER_LIFT } from './frame'
 import type { RenderPass } from './pass'
 
-/** One more slot than the hut ceiling holds the build ghost. */
-export const HUT_INSTANCE_SLOTS = MAX_HUT_INSTANCES + 1
+/** The build ghost's row: one more than the hut ceiling. */
+const HUT_GHOST_ROW = MAX_HUT_INSTANCES
 
-/** The per-instance strides the device limits are sized from. */
-export function instanceStrides(game: Game) {
-  return {
-    follower: game.followers.instanceFloats * 4,
-    hut: game.huts.instanceFloats * 4,
-    tree: game.trees.instanceFloats * 4,
-    boat: game.boats.instanceFloats * 4,
-  }
+/** The kinds, in the order they are drawn. Followers are first: see `createInstances`. */
+const FOLLOWERS = 0
+const TREES = 1
+const HUTS = 2
+const BOATS = 3
+
+/** The rows of each kind there is room for: what the device limits are sized from. */
+export function instanceRows(game: Game) {
+  return [
+    { rowFloats: game.followers.instanceFloats, capacity: MAX_FOLLOWER_INSTANCES },
+    { rowFloats: game.trees.instanceFloats, capacity: MAX_TREE_INSTANCES },
+    { rowFloats: game.huts.instanceFloats, capacity: HUT_GHOST_ROW + 1 },
+    { rowFloats: game.boats.instanceFloats, capacity: MAX_BOAT_INSTANCES },
+  ] as const
 }
 
-const meshAttributes: GPUVertexAttribute[] = [
-  { shaderLocation: 0, offset: 0, format: 'float32x3' },
-  { shaderLocation: 1, offset: 12, format: 'float32x3' },
-  { shaderLocation: 2, offset: 24, format: 'float32' },
-]
+// The most the shaders stretch each mesh, across and up, whoever it is: a
+// shaman in follower.wgsl; a boat yard and a guard tower in hut.wgsl. Anything
+// drawn larger than this would be culled while part of it could still be seen;
+// `npm run test:gpu` holds these to the shaders.
+export const FOLLOWER_STRETCH = [1.25, 1.7] as const
+export const HUT_STRETCH = [1.3, 2.1] as const
+/** How far a boat rides up and down on the swell, in planet radii (boat.wgsl). */
+export const BOAT_BOB = 0.004
+/** A tree's size in its row, as a multiple of the mesh. */
+const TREE_SIZE = 6
 
 export type EntityOptions = {
   followerMesh?: FollowerMesh | undefined
   followerVat?: FollowerVat | undefined
+  /** The device has `indirect-first-instance`. */
+  indirectFirstInstance?: boolean
 }
 
 /** What the entity module makes: the world's things, and the see-through build ghost. */
 export type EntityPasses = {
   entities: RenderPass
   hutGhost: RenderPass
+  instances: Instances
   /** Triangle counts, for the status line. */
   triangles: { follower: number; hut: number; tree: number; boat: number }
 }
 
 /**
  * Followers, trees, huts and boats: uploaded from the core's instance buffers
- * (less the enemies in the player's fog of war) each frame and drawn instanced, in the shadow pass and the scene alike. The
- * build ghost is its own pass because it draws late, over the air.
+ * (less the enemies in the player's fog of war) each frame, culled on the GPU
+ * and drawn instanced, in the shadow pass and the scene alike
+ * (src/engine/instances.ts). The build ghost is its own pass because it draws
+ * late, over the air.
  */
 export function createEntityPasses(
   device: GPUDevice,
@@ -77,7 +94,7 @@ export function createEntityPasses(
   options: EntityOptions,
 ): EntityPasses {
   const { planet } = game
-  const stride = instanceStrides(game)
+  const rows = instanceRows(game)
 
   const followerHeight = planet.radius * FOLLOWER_HEIGHT_FRACTION
   const followerRadius = planet.radius * FOLLOWER_RADIUS_FRACTION
@@ -112,118 +129,89 @@ export function createEntityPasses(
       })()
     : null
 
-  const followers = createInstancedMesh(factory, {
-    ...(vatResources
-      ? {
-          defines: { FOLLOWER_VAT: true },
-          material: {
-            entries: [
-              { binding: 0, visibility: GPUShaderStage.VERTEX, texture: { sampleType: 'unfilterable-float' as const } },
-              { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' as const, minBindingSize: VAT_TABLE_FLOATS * 4 } },
-            ],
-            bindGroup: (layout: GPUBindGroupLayout) =>
-              device.createBindGroup({
-                layout,
-                entries: [
-                  { binding: 0, resource: vatResources.texture.createView() },
-                  { binding: 1, resource: { buffer: vatResources.table } },
-                ],
-              }),
-          },
-        }
-      : {}),
-    label: 'followers',
-    code: followerShader,
-    mesh: followerMesh,
-    vertexStride: FOLLOWER_VERTEX_BYTES,
-    vertexAttributes: meshAttributes,
-    // Straight from the core's instance buffer: position(3), heading(3),
-    // tribe, flags, then the position(3) and heading(3) the last step began
-    // from, which the shader draws between.
-    instanceStride: stride.follower,
-    instanceAttributes: [
-      { shaderLocation: 3, offset: 0, format: 'float32x3' },
-      { shaderLocation: 4, offset: 12, format: 'float32x3' },
-      { shaderLocation: 5, offset: 24, format: 'float32' },
-      { shaderLocation: 6, offset: 28, format: 'float32' },
-      { shaderLocation: 7, offset: FOLLOWER_PREVIOUS_OFFSET * 4, format: 'float32x3' },
-      { shaderLocation: 8, offset: FOLLOWER_PREVIOUS_OFFSET * 4 + 12, format: 'float32x3' },
-    ],
-    maxInstances: MAX_FOLLOWER_INSTANCES,
-  })
+  // Everything a follower can be seen doing, with the ring at its feet: every
+  // frame of the animation is inside the box the bake measured.
+  const animatedReach = vat
+    ? Math.hypot(
+        ...[0, 1, 2].map(
+          (axis) =>
+            Math.max(-vat.meta.bounds.min[axis]!, vat.meta.bounds.max[axis]!) *
+            followerHeight *
+            FOLLOWER_STRETCH[axis === 1 ? 1 : 0],
+        ),
+      )
+    : 0
 
   const hutMesh = createHutMesh({
     radius: game.huts.radius,
     height: game.huts.radius * HUT_HEIGHT_RATIO,
   })
-  const huts = createInstancedMesh(factory, {
-    label: 'huts',
-    code: hutShader,
-    mesh: hutMesh,
-    vertexStride: HUT_VERTEX_BYTES,
-    vertexAttributes: meshAttributes,
-    // Straight from the core's hut buffer: position(3), heading(3), tribe,
-    // occupants, kind.
-    instanceStride: stride.hut,
-    instanceAttributes: [
-      { shaderLocation: 3, offset: 0, format: 'float32x3' },
-      { shaderLocation: 4, offset: 12, format: 'float32x3' },
-      { shaderLocation: 5, offset: 24, format: 'float32' },
-      { shaderLocation: 6, offset: 28, format: 'float32' },
-      { shaderLocation: 7, offset: 32, format: 'float32' },
-    ],
-    maxInstances: HUT_INSTANCE_SLOTS,
-  })
-  // The ghost is see-through, so it is blended and leaves depth alone: the
-  // ground and anyone standing on the site still show through it.
-  const ghostMaterial = factory.material({
-    label: 'hut-ghost',
-    code: hutShader,
-    vertexBuffers: huts.vertexBuffers,
-    blend: 'premultiplied',
-  })
-
   const treeMesh = createTreeMesh({ height: game.trees.height, radius: game.trees.radius })
-  const trees = createInstancedMesh(factory, {
+  const boatMesh = createBoatMesh({ length: game.boats.length, beam: game.boats.beam })
+
+  // Every kind is drawn straight from the core's own instance buffers: what is
+  // in a row is said where the core writes it (cpp/include/1inkulous) and read
+  // in each kind's vertex shader.
+  const kinds: InstancedKind[] = []
+  kinds[FOLLOWERS] = {
+    ...rows[FOLLOWERS],
+    label: 'followers',
+    code: followerShader,
+    mesh: followerMesh,
+    height: followerHeight,
+    reach: Math.max(animatedReach, meshReach(followerMesh, FOLLOWER_STRETCH)),
+    keep: new Set([FOLLOWER_PART_RING]),
+    previous: FOLLOWER_PREVIOUS_OFFSET,
+    ...(vatResources
+      ? {
+          defines: { FOLLOWER_VAT: true },
+          resources: {
+            entries: [
+              { binding: 1, visibility: GPUShaderStage.VERTEX, texture: { sampleType: 'unfilterable-float' } },
+              { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform', minBindingSize: VAT_TABLE_FLOATS * 4 } },
+            ],
+            bindings: [
+              { binding: 1, resource: vatResources.texture.createView() },
+              { binding: 2, resource: { buffer: vatResources.table } },
+            ],
+          },
+        }
+      : {}),
+  }
+  kinds[TREES] = {
+    ...rows[TREES],
     label: 'trees',
     code: treeShader,
     mesh: treeMesh,
-    vertexStride: TREE_VERTEX_BYTES,
-    vertexAttributes: meshAttributes,
-    // Straight from the core's tree buffer: position(3), heading(3), size,
-    // chop progress. Sized once for the core's ceiling; the forest only shrinks.
-    instanceStride: stride.tree,
-    instanceAttributes: [
-      { shaderLocation: 3, offset: 0, format: 'float32x3' },
-      { shaderLocation: 4, offset: 12, format: 'float32x3' },
-      { shaderLocation: 5, offset: 24, format: 'float32' },
-      { shaderLocation: 6, offset: 28, format: 'float32' },
-    ],
-    maxInstances: MAX_TREE_INSTANCES,
-  })
-
-  const boatMesh = createBoatMesh({ length: game.boats.length, beam: game.boats.beam })
-  const boats = createInstancedMesh(factory, {
+    height: game.trees.height,
+    reach: meshReach(treeMesh),
+    scale: TREE_SIZE,
+  }
+  kinds[HUTS] = {
+    ...rows[HUTS],
+    label: 'huts',
+    code: hutShader,
+    mesh: hutMesh,
+    height: game.huts.radius * HUT_HEIGHT_RATIO,
+    reach: meshReach(hutMesh, HUT_STRETCH),
+  }
+  kinds[BOATS] = {
+    ...rows[BOATS],
     label: 'boats',
     code: boatShader,
     mesh: boatMesh,
-    vertexStride: BOAT_VERTEX_BYTES,
-    vertexAttributes: meshAttributes,
-    // Straight from the core's boat buffer, laid out like a follower's:
-    // position(3), heading(3), tribe, state, the position(3) and heading(3)
-    // the last step began from, passengers, health.
-    instanceStride: stride.boat,
-    instanceAttributes: [
-      { shaderLocation: 3, offset: 0, format: 'float32x3' },
-      { shaderLocation: 4, offset: 12, format: 'float32x3' },
-      { shaderLocation: 5, offset: 24, format: 'float32' },
-      { shaderLocation: 6, offset: 28, format: 'float32' },
-      { shaderLocation: 7, offset: FOLLOWER_PREVIOUS_OFFSET * 4, format: 'float32x3' },
-      { shaderLocation: 8, offset: FOLLOWER_PREVIOUS_OFFSET * 4 + 12, format: 'float32x3' },
-      { shaderLocation: 9, offset: BOAT_INSTANCE.health * 4, format: 'float32' },
-    ],
-    maxInstances: MAX_BOAT_INSTANCES,
+    height: game.boats.length,
+    // Drawn on the sea's surface, off where the core has it.
+    reach: meshReach(boatMesh) + planet.maxHeight * WATER_LIFT + planet.radius * BOAT_BOB,
+    keep: new Set([BOAT_PART_RING]),
+    previous: FOLLOWER_PREVIOUS_OFFSET,
+  }
+  const instances = createInstances(factory, kinds, {
+    indirectFirstInstance: options.indirectFirstInstance ?? false,
   })
+  // The ghost is see-through, so it is blended and leaves depth alone: the
+  // ground and anyone standing on the site still show through it.
+  const drawGhost = instances.single(HUTS, HUT_GHOST_ROW, 'hut-ghost')
 
   // Animation bookkeeping, only with a vertex-animation texture: the follower
   // instances copied with their activity marked (two, so last frame's is still
@@ -241,8 +229,6 @@ export function createEntityPasses(
   const ghostScratch = new Float32Array(vat ? MAX_GHOSTS * game.followers.instanceFloats : 0)
   // How far from where the core says someone fell their last pose may be, in world units.
   const followerRadiusSearch = planet.radius * 0.05
-
-  let drawnFollowers = 0
 
   const entities: RenderPass = {
     label: 'entities',
@@ -275,7 +261,7 @@ export function createEntityPasses(
         latestActivity = activityTurn
         activityTurn = 1 - activityTurn
       }
-      followers.write(followerData, followerCount)
+      instances.write(FOLLOWERS, followerData, followerCount)
       let ghostCount = 0
       if (vat) {
         for (const ghost of ghosts) {
@@ -287,31 +273,35 @@ export function createEntityPasses(
           writeGhost(ghosts[g]!, followerStride, ghostScratch, g)
         }
         if (ghostCount > 0) {
-          followers.write(ghostScratch, ghostCount, followerCount)
+          instances.write(FOLLOWERS, ghostScratch, ghostCount, followerCount)
         }
       }
-      drawnFollowers = followerCount + ghostCount
-      frame.followerCount = followerCount
 
       const hutData = hutState.drawn()
       const hutCount = Math.min(hutData.length / hutState.instanceFloats, MAX_HUT_INSTANCES)
-      huts.write(hutData, hutCount)
+      instances.write(HUTS, hutData, hutCount)
       const ghostInstance = hutState.ghostInstance()
       if (ghostInstance) {
-        huts.write(ghostInstance, 1, hutCount)
+        instances.write(HUTS, ghostInstance, 1, HUT_GHOST_ROW)
       }
       frame.hutData = hutData
       frame.hutCount = hutCount
       frame.hutGhost = Boolean(ghostInstance)
 
       const treeCount = Math.min(treeData.length / currentGame.trees.instanceFloats, MAX_TREE_INSTANCES)
-      trees.write(treeData, treeCount)
-      frame.treeCount = treeCount
+      instances.write(TREES, treeData, treeCount)
       const boatData = currentGame.boats.drawn()
       const boatCount = Math.min(boatData.length / currentGame.boats.instanceFloats, MAX_BOAT_INSTANCES)
-      boats.write(boatData, boatCount)
+      instances.write(BOATS, boatData, boatCount)
       frame.boatData = boatData
       frame.boatCount = boatCount
+
+      const counts: number[] = []
+      counts[FOLLOWERS] = followerCount + ghostCount
+      counts[TREES] = treeCount
+      counts[HUTS] = hutCount
+      counts[BOATS] = boatCount
+      instances.begin(counts)
 
       // Someone fell since last frame: a ghost falls over where they stood.
       // They are already out of this frame's instances, but not out of the
@@ -326,19 +316,16 @@ export function createEntityPasses(
         }
       }
     },
-    encode(pass, stage, frame) {
-      if (stage === 'post') {
-        return
+    cull: (pass, view) => instances.cull(pass, view),
+    encode(pass, stage) {
+      if (stage !== 'post') {
+        instances.draw(pass, stage)
       }
-      const shadow = stage === 'shadow' ? { shadow: true } : undefined
-      followers.draw(pass, drawnFollowers, shadow)
-      trees.draw(pass, frame.treeCount, shadow)
-      huts.draw(pass, frame.hutCount, shadow)
-      boats.draw(pass, frame.boatCount, shadow)
     },
     destroy() {
       vatResources?.texture.destroy()
       vatResources?.table.destroy()
+      instances.destroy()
     },
   }
 
@@ -347,7 +334,7 @@ export function createEntityPasses(
     resize() {},
     encode(pass, stage, frame) {
       if (stage === 'scene' && frame.hutGhost) {
-        huts.draw(pass, 1, { first: frame.hutCount, material: ghostMaterial })
+        drawGhost(pass)
       }
     },
     destroy() {},
@@ -356,6 +343,7 @@ export function createEntityPasses(
   return {
     entities,
     hutGhost,
+    instances,
     triangles: {
       follower: followerMesh.triangleCount,
       hut: hutMesh.triangleCount,

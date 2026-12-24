@@ -15,7 +15,6 @@
 
 /** position(3) + normal(3) + kind(1) */
 export const FOLLOWER_VERTEX_FLOATS = 7
-export const FOLLOWER_VERTEX_BYTES = FOLLOWER_VERTEX_FLOATS * 4
 
 /**
  * `kind` values. The ring collapses to nothing unless the follower is

@@ -184,5 +184,7 @@ async function fillToTheCaps(resolution: number, label: string, wantAllHuts: boo
 
 await fillToTheCaps(24, 'default planet', false)
 await fillToTheCaps(48, 'twice the resolution', true)
+// The largest a world file may ask for (src/world/schema.ts).
+await fillToTheCaps(96, 'the largest planet', true)
 
 finish('memory')

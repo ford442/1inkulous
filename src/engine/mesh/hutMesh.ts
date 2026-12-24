@@ -12,7 +12,6 @@ import { createBuilder } from './followerMesh'
 
 /** position(3) + normal(3) + part(1) — the follower layout, so it shares a builder. */
 export const HUT_VERTEX_FLOATS = 7
-export const HUT_VERTEX_BYTES = HUT_VERTEX_FLOATS * 4
 
 /** `part` values, which the shader colours separately. */
 export const HUT_PART_WALL = 0

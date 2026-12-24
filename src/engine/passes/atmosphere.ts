@@ -19,7 +19,7 @@ export function createAtmospherePass(factory: PipelineFactory, geometry: PlanetG
     resize() {},
     encode(pass, stage) {
       if (stage === 'scene') {
-        geometry.draw(pass, material.pipeline)
+        geometry.draw(pass, 'sphere', material.pipeline)
       }
     },
     destroy() {},

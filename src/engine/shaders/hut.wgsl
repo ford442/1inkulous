@@ -1,8 +1,9 @@
 // Huts, the same way as followers: one placeholder mesh, one instance per hut
-// straight out of the core's buffer. The build ghost is one more instance on
-// the end, drawn by a second, blended pipeline over the same shader.
+// in sight, straight out of the core's buffer. The build ghost is one more row
+// on the end, drawn by a second, blended pipeline over the same shader.
 
 #include "lib/lighting.wgsl"
+#include "lib/instances.wgsl"
 #include "lib/surface.wgsl"
 
 const PART_DOOR: f32 = 1.0;
@@ -70,12 +71,15 @@ fn vs_main(
   @location(0) position: vec3f,
   @location(1) normal: vec3f,
   @location(2) part: f32,
-  @location(3) instancePosition: vec3f,
-  @location(4) instanceHeading: vec3f,
-  @location(5) instanceTribe: f32,
-  @location(6) instanceOccupants: f32,
-  @location(7) instanceKind: f32,
+  @location(3) row: u32,
 ) -> VertexOutput {
+  // Straight from the core's hut buffer.
+  let instancePosition = rowVec3(row, 0u);
+  let instanceHeading = rowVec3(row, 3u);
+  let instanceTribe = rowFloat(row, 6u);
+  let instanceOccupants = rowFloat(row, 7u);
+  let instanceKind = rowFloat(row, 8u);
+
   let kind = u32(max(round(instanceKind), 0.0));
   let look = kindLook(kind);
   let basis = surfaceFrame(instancePosition, instanceHeading);

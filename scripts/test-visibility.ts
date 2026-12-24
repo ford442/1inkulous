@@ -5,13 +5,14 @@
  * spells, the state hash) is cpp/tests/test_visibility.cpp.
  *
  * The entity pass runs as it does in the browser, on a device that only keeps
- * what is written and drawn.
+ * what is written to it.
  *
  * Run: npm run test:visibility   (after npm run build:wasm)
  */
 import { createEntityPasses } from '../src/engine/passes/entities.ts'
 import type { PipelineFactory } from '../src/engine/materials.ts'
-import type { FrameInfo, RenderPass } from '../src/engine/passes/pass.ts'
+import { KIND_WORDS } from '../src/engine/instances.ts'
+import type { FrameInfo } from '../src/engine/passes/pass.ts'
 import { fadeFog, FOG_FADE_SECONDS } from '../src/engine/fogTexture.ts'
 import type { Vec3 } from '../src/engine/math.ts'
 import { witnesses, witnessesLanding } from '../src/game/fog.ts'
@@ -25,53 +26,47 @@ import { check, finish } from './lib/check.ts'
 import { nth } from './lib/nth.ts'
 import { openingWorld } from './worlds.ts'
 
-// --- a device that remembers what it was asked to draw ------------------------
+// --- a device that remembers what it was given to draw ------------------------
 
 Object.assign(globalThis, {
-  GPUBufferUsage: { VERTEX: 1, COPY_DST: 2, UNIFORM: 4 },
+  GPUBufferUsage: { VERTEX: 1, COPY_DST: 2, UNIFORM: 4, INDEX: 8, STORAGE: 16, INDIRECT: 32, COPY_SRC: 64 },
   GPUTextureUsage: { TEXTURE_BINDING: 1, COPY_DST: 2 },
   GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
 })
 
-type FakeBuffer = { label: string; floats: Float32Array }
+type FakeBuffer = { bytes: ArrayBuffer }
 
 function fakeGpu() {
   const buffers = new Map<string, FakeBuffer>()
   const device = {
     createBuffer({ label, size }: { label: string; size: number }) {
-      const buffer = { label, floats: new Float32Array(size / 4) }
+      const buffer = { bytes: new ArrayBuffer(size) }
       buffers.set(label, buffer)
       return buffer
     },
+    createBindGroup: () => ({}),
     queue: {
-      writeBuffer(buffer: FakeBuffer, offset: number, data: Float32Array, from = 0, size = data.length - from) {
-        buffer.floats.set(data.subarray(from, from + size), offset / 4)
+      writeBuffer(buffer: FakeBuffer, offset: number, data: Float32Array | Uint32Array, from = 0, size = data.length - from) {
+        new Uint8Array(buffer.bytes).set(new Uint8Array(data.buffer, data.byteOffset + from * 4, size * 4), offset)
       },
     },
   } as unknown as GPUDevice
   const factory = {
     device,
-    material: ({ label }: { label: string }) => ({ pipeline: { label }, shadowPipeline: { label } }),
+    material: () => ({ pipeline: {}, shadowPipeline: {}, materialLayout: {} }),
+    compute: () => ({ pipeline: {}, layouts: [{}, {}] }),
   } as unknown as PipelineFactory
   return { device, factory, buffers }
 }
 
-/** The instances each pipeline was asked to draw in the scene. */
-function drawCounts(passes: RenderPass[], frame: FrameInfo): Map<string, number> {
-  const counts = new Map<string, number>()
-  let label = ''
-  const encoder = {
-    setPipeline(pipeline: { label: string }) {
-      label = pipeline.label
-    },
-    setBindGroup() {},
-    setVertexBuffer() {},
-    draw(_vertices: number, instances: number) {
-      counts.set(label, (counts.get(label) ?? 0) + instances)
-    },
-  } as unknown as GPURenderPassEncoder
-  for (const pass of passes) pass.encode(encoder, 'scene', frame)
-  return counts
+/**
+ * The rows of one kind the GPU has to choose from, found the way its culling
+ * pass finds them: by where the kind starts in the instance buffer, how long its
+ * rows are and how many there are this frame.
+ */
+function rowsOnGpu(buffers: Map<string, FakeBuffer>, kind: number): Float32Array[] {
+  const [first, width, count] = new Uint32Array(buffers.get('instance-kinds')!.bytes, kind * KIND_WORDS * 4, 3)
+  return rows(new Float32Array(buffers.get('instances')!.bytes, first! * 4, count! * width!), width!)
 }
 
 // --- the opening match --------------------------------------------------------
@@ -106,13 +101,8 @@ const { entities } = createEntityPasses(gpu.device, gpu.factory, game, {})
 function drawFrame() {
   const frame = { game, dt: 1 / 60, effects: [] } as unknown as FrameInfo
   entities.prepare!(frame)
-  const counts = drawCounts([entities], frame)
-  const written = (label: string, width: number) =>
-    rows(gpu.buffers.get(`${label}-instances`)!.floats.subarray(0, (counts.get(label) ?? 0) * width), width)
-  return {
-    followers: written('followers', stride),
-    huts: written('huts', game.huts.instanceFloats),
-  }
+  // In the order entities.ts draws them: followers, trees, huts, boats.
+  return { followers: rowsOnGpu(gpu.buffers, 0), huts: rowsOnGpu(gpu.buffers, 2) }
 }
 
 seconds(0.5)

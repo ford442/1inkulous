@@ -1,10 +1,11 @@
 // Boats, the way followers are drawn: one placeholder mesh, one instance per
-// boat straight out of the core's buffer, one draw, each boat between the
+// boat in sight straight out of the core's buffer, each boat between the
 // pose the last fixed step began from and the one it left. The core keeps a
 // boat at sea level; it is drawn on the water's surface, riding a slow swell,
 // its sail in the tribe's colour.
 
 #include "lib/lighting.wgsl"
+#include "lib/instances.wgsl"
 #include "lib/pose.wgsl"
 #include "lib/surface.wgsl"
 
@@ -30,15 +31,18 @@ fn vs_main(
   @location(0) position: vec3f,
   @location(1) normal: vec3f,
   @location(2) part: f32,
-  @location(3) currentPosition: vec3f,
-  @location(4) currentHeading: vec3f,
-  @location(5) instanceTribe: f32,
-  @location(6) instanceState: f32,
-  @location(7) previousPosition: vec3f,
-  @location(8) previousHeading: vec3f,
-  @location(9) instanceHealth: f32,
+  @location(3) row: u32,
 ) -> VertexOutput {
   var output: VertexOutput;
+
+  // Straight from the core's boat buffer: BOAT_INSTANCE in src/sim/boat.ts.
+  let currentPosition = rowVec3(row, 0u);
+  let currentHeading = rowVec3(row, 3u);
+  let instanceTribe = rowFloat(row, 6u);
+  let instanceState = rowFloat(row, 7u);
+  let previousPosition = rowVec3(row, PREVIOUS);
+  let previousHeading = rowVec3(row, PREVIOUS + 3u);
+  let instanceHealth = rowFloat(row, 15u);
 
   let alpha = clamp(frame.cameraPos.w, 0.0, 1.0);
   let at = interpolatePosition(previousPosition, currentPosition, alpha);

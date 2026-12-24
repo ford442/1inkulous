@@ -1,10 +1,13 @@
 import type { Game } from '../../game/game'
 import type { Material, PipelineFactory } from '../materials'
 import { consumeDirtyRange, VERTEX_BYTES, VERTEX_FLOATS } from '../mesh/cubeSphere'
+import { readBuffers } from '../readBuffer'
 import planetShader from '../shaders/planet.wgsl'
 import { terrainMaterialEntries, transcodeLayers, uploadTerrainTextures } from '../terrainTextures'
 import { createTerrainNormals } from '../terrainNormals'
+import { createTerrainPatches, type TerrainList, type TerrainPatchBuffers } from '../terrainPatches'
 import type { GpuFeatures } from '../webgpu'
+import { WATER_LIFT } from './frame'
 import type { RenderPass } from './pass'
 
 /** What `loadTerrainTextures` made, for the check and the console. */
@@ -26,20 +29,29 @@ export type TerrainTextureReport = {
 
 /**
  * The planet's vertex and index buffers, and the one way to draw them: the
- * ground, the sea and the air are all this mesh under different shaders.
+ * ground, the sea and the air are all this mesh under different shaders. The
+ * ground and the sea draw the patches of it that were chosen this frame; the
+ * air, whose far side shows, draws the whole `sphere`.
  */
 export type PlanetGeometry = {
   readonly vertices: GPUBuffer
+  /** The mesh's own index list, whole. */
+  readonly indices: GPUBuffer
   readonly layout: GPUVertexBufferLayout[]
-  draw(pass: GPURenderPassEncoder, pipeline: GPURenderPipeline, group?: GPUBindGroup): void
+  readonly patches: TerrainPatchBuffers
+  draw(
+    pass: GPURenderPassEncoder,
+    what: TerrainList | 'sphere',
+    pipeline: GPURenderPipeline,
+    group?: GPUBindGroup,
+  ): void
   readVertices(): Promise<Float32Array>
   destroy(): void
 }
 
-export function createPlanetGeometry(device: GPUDevice, game: Game): PlanetGeometry & {
-  readonly indices: GPUBuffer
-} {
-  const { mesh } = game.planet
+export function createPlanetGeometry(factory: PipelineFactory, game: Game): PlanetGeometry {
+  const { device } = factory
+  const { mesh, radius, maxHeight } = game.planet
   const vertices = device.createBuffer({
     label: 'planet-vertices',
     size: mesh.vertexData.byteLength,
@@ -52,9 +64,14 @@ export function createPlanetGeometry(device: GPUDevice, game: Game): PlanetGeome
     usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE,
   })
   device.queue.writeBuffer(indices, 0, mesh.indices)
+  const patches = createTerrainPatches(factory, mesh, {
+    seaRadius: radius + maxHeight * WATER_LIFT,
+    meshIndices: indices,
+  })
   return {
     vertices,
     indices,
+    patches,
     layout: [
       {
         arrayStride: VERTEX_BYTES,
@@ -65,31 +82,24 @@ export function createPlanetGeometry(device: GPUDevice, game: Game): PlanetGeome
         ],
       },
     ],
-    draw(pass, pipeline, group) {
+    draw(pass, what, pipeline, group) {
       pass.setPipeline(pipeline)
       if (group) {
         pass.setBindGroup(1, group)
       }
       pass.setVertexBuffer(0, vertices)
-      pass.setIndexBuffer(indices, 'uint32')
-      pass.drawIndexed(mesh.indices.length)
+      if (what === 'sphere') {
+        patches.drawSphere(pass)
+      } else {
+        patches.draw(pass, what)
+      }
     },
     async readVertices() {
-      const buffer = device.createBuffer({
-        label: 'planet-readback',
-        size: mesh.vertexData.byteLength,
-        usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-      })
-      const encoder = device.createCommandEncoder()
-      encoder.copyBufferToBuffer(vertices, 0, buffer, 0, mesh.vertexData.byteLength)
-      device.queue.submit([encoder.finish()])
-      await buffer.mapAsync(GPUMapMode.READ)
-      const data = new Float32Array(buffer.getMappedRange().slice(0))
-      buffer.unmap()
-      buffer.destroy()
-      return data
+      const [data] = await readBuffers(device, [vertices])
+      return new Float32Array(data!)
     },
     destroy() {
+      patches.destroy()
       vertices.destroy()
       indices.destroy()
     },
@@ -106,7 +116,7 @@ export function createPlanetPass(
   device: GPUDevice,
   factory: PipelineFactory,
   game: Game,
-  geometry: ReturnType<typeof createPlanetGeometry>,
+  geometry: PlanetGeometry,
   options: { gpuNormals: boolean; features: GpuFeatures },
 ): PlanetPass {
   const { mesh } = game.planet
@@ -142,7 +152,10 @@ export function createPlanetPass(
           (dirty.max - dirty.min + 1) * VERTEX_FLOATS,
         )
       }
+      geometry.patches.update(dirty)
     },
+    cull: (pass, view) => geometry.patches.cull(pass, view),
+    expand: (pass) => geometry.patches.expand(pass),
     wantsCompute: () => normals !== null && dirty !== null,
     compute(pass) {
       if (normals && dirty) {
@@ -151,13 +164,13 @@ export function createPlanetPass(
     },
     encode(pass, stage) {
       if (stage === 'shadow') {
-        geometry.draw(pass, material.shadowPipeline!)
+        geometry.draw(pass, 'shadow', material.shadowPipeline!)
       } else if (stage === 'scene') {
         // Opaque first: everything that blends comes after.
         if (terrain && terrainEnabled) {
-          geometry.draw(pass, terrain.material.pipeline, terrain.group)
+          geometry.draw(pass, 'ground', terrain.material.pipeline, terrain.group)
         } else {
-          geometry.draw(pass, material.pipeline)
+          geometry.draw(pass, 'ground', material.pipeline)
         }
       }
     },

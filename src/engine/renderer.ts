@@ -1,12 +1,9 @@
 import type { Game } from '../game/game'
 import { effectivePixelRatio, drawingBufferSize } from '../viewport'
 import type { FollowerVat } from '../assets/vat'
-import {
-  MAX_BOAT_INSTANCES,
-  MAX_FOLLOWER_INSTANCES,
-  MAX_TREE_INSTANCES,
-} from '../wasm/core-limits'
+import { CULL_BYTES } from './culling'
 import { createGpuTimer, type GpuTimings } from './gpuTimer'
+import { instanceBytes, type InstanceCounts } from './instances'
 import {
   createPipelineFactory,
   DEPTH_FORMAT,
@@ -16,23 +13,27 @@ import {
   type ShaderDiagnostic,
 } from './materials'
 import type { FollowerMesh } from './mesh/followerMesh'
-import { STEP_FLOATS } from './particles'
+import { PARTICLE_BYTES, PARTICLE_CAPACITY, STEP_FLOATS } from './particles'
 import { createAtmospherePass } from './passes/atmosphere'
 import { createCompositePass } from './passes/composite'
-import { createEntityPasses, HUT_INSTANCE_SLOTS, instanceStrides } from './passes/entities'
+import { createEntityPasses, instanceRows } from './passes/entities'
 import { createFrameBlock, linearClear, SHADOW_SIZE } from './passes/frame'
 import type { FrameInfo, RenderPass, Stage } from './passes/pass'
 import { createParticlesPass } from './passes/particles'
 import { createPlanetGeometry, createPlanetPass, type TerrainTextureReport } from './passes/planet'
 import { createTargets, destroyTargets, type Targets } from './passes/targets'
 import { createWaterPass } from './passes/water'
+import { readBuffers } from './readBuffer'
+import { patchIndexBytes, type TerrainCounts } from './terrainPatches'
 import { type DeviceLoss, type GpuFeatures, initWebGpu } from './webgpu'
 
 export { linearClear, sunShadowMatrix } from './passes/frame'
 export type { TerrainTextureReport } from './passes/planet'
 
 /** The passes the GPU timer reports, in frame order. */
-const TIMED_PASSES = ['compute', 'shadow', 'scene', 'post'] as const
+const TIMED_PASSES = ['cull', 'terrain', 'compute', 'shadow', 'scene', 'post'] as const
+/** The terrain normals' (shaders/terrain_normals.wgsl), and the terrain cull's. */
+const STORAGE_BUFFERS = 5
 
 export type RendererOptions = {
   /** Optional device features to leave off even where the adapter has them. */
@@ -45,6 +46,8 @@ export type RendererOptions = {
   offscreen?: boolean
   /** Rebuilds sculpted normals on the GPU (the default) or leaves them to the CPU. */
   gpuNormals?: boolean
+  /** Draws only what can be seen, at the detail it can be seen in (the default), or everything in full. */
+  culling?: boolean
   /**
    * The follower to draw, in place of the procedural pawn — a loaded glTF made
    * into a mesh (src/assets/followerModel.ts). The renderer neither knows nor
@@ -67,6 +70,15 @@ export type RendererOptions = {
   clock?: () => number
 }
 
+/** What the last frame drew, as the GPU counted it, and what it was culled by. */
+export type CullingReport = {
+  /** The frame's `CullView` (src/engine/culling.ts). */
+  readonly view: Float32Array
+  readonly instances: readonly InstanceCounts[]
+  /** Triangles of the planet's mesh. */
+  readonly terrain: TerrainCounts
+}
+
 export type Renderer = {
   statusMessage: string
   features: GpuFeatures
@@ -85,6 +97,10 @@ export type Renderer = {
   capture: () => Promise<{ width: number; height: number; pixels: Uint8Array }>
   /** The planet's vertex buffer as the GPU has it, for checking GPU normals. */
   readPlanetVertices: () => Promise<Float32Array>
+  /** Draws only what can be seen (true) or everything in full, from the next frame. */
+  setCulling: (enabled: boolean) => void
+  /** How much of the last frame was drawn and how much culled. */
+  readCulling: () => Promise<CullingReport>
   /**
    * Gives the planet its terrain textures: four `.ktx2` files (sand, grass,
    * rock, snow) are transcoded, by the lazily loaded Basis transcoder, to the
@@ -103,21 +119,22 @@ export async function createRenderer(
   options: RendererOptions = {},
 ): Promise<Renderer> {
   // What the frame asks of the device, worked out from the buffers it will
-  // make: the planet mesh and the instance buffers are sized for the core's
-  // ceilings; the largest uniform block is the particle step's.
-  const stride = instanceStrides(game)
+  // make: the planet mesh and the instance buffer are sized for the core's
+  // ceilings; the largest uniform block is the particle step's. The mesh, its
+  // indices and the instances are all read or written by shaders too.
+  const largestBuffer = Math.max(
+    game.planet.mesh.vertexData.byteLength,
+    patchIndexBytes(game.planet.mesh),
+    instanceBytes(instanceRows(game)),
+    PARTICLE_CAPACITY * PARTICLE_BYTES.f32,
+  )
   const { device, context, format, features, lost } = await initWebGpu(
     canvas,
     {
-      maxBufferSize: Math.max(
-        game.planet.mesh.vertexData.byteLength,
-        game.planet.mesh.indices.byteLength,
-        MAX_FOLLOWER_INSTANCES * stride.follower,
-        HUT_INSTANCE_SLOTS * stride.hut,
-        MAX_TREE_INSTANCES * stride.tree,
-        MAX_BOAT_INSTANCES * stride.boat,
-      ),
-      maxUniformBufferBindingSize: Math.max(FRAME_BYTES, STEP_FLOATS * 4),
+      maxBufferSize: largestBuffer,
+      maxUniformBufferBindingSize: Math.max(FRAME_BYTES, STEP_FLOATS * 4, CULL_BYTES),
+      maxStorageBufferBindingSize: largestBuffer,
+      maxStorageBuffersPerShaderStage: STORAGE_BUFFERS,
     },
     options.withholdFeatures ? { withhold: options.withholdFeatures } : {},
   )
@@ -147,14 +164,16 @@ export async function createRenderer(
   const { planet } = game
   const gpuNormals = options.gpuNormals ?? true
   planet.mesh.normalsOnGpu = gpuNormals
-  const geometry = createPlanetGeometry(device, game)
+  const geometry = createPlanetGeometry(factory, game)
   const planetPass = createPlanetPass(device, factory, game, geometry, { gpuNormals, features })
   const waterPass = createWaterPass(factory, geometry)
   const atmospherePass = createAtmospherePass(factory, geometry)
-  const { entities, hutGhost, triangles } = createEntityPasses(device, factory, game, {
+  const { entities, hutGhost, instances, triangles } = createEntityPasses(device, factory, game, {
     followerMesh: options.followerMesh,
     followerVat: options.followerVat,
+    indirectFirstInstance: features.indirectFirstInstance,
   })
+  let culling = options.culling ?? true
   const particlesPass = createParticlesPass(factory, game, features)
   const compositePass = createCompositePass(device, factory, outputFormat)
   const frameBlock = createFrameBlock(device, factory, planet.mesh, startedAt)
@@ -191,6 +210,7 @@ export async function createRenderer(
   const featureList = [
     features.timestampQuery && 'GPU timing',
     features.shaderF16 && 'f16 particles',
+    features.indirectFirstInstance && 'indirect first instance',
   ].filter(Boolean)
 
   const record = (pass: GPURenderPassEncoder, passes: RenderPass[], stage: Stage, frame: FrameInfo) => {
@@ -227,21 +247,36 @@ export async function createRenderer(
         now,
         effects: currentGame.takeEffects(),
         landings: currentGame.takeSpellLandings(),
-        followerCount: 0,
-        treeCount: 0,
         boatData: new Float32Array(0),
         boatCount: 0,
         hutData: new Float32Array(0),
         hutCount: 0,
         hutGhost: false,
       }
-      frameBlock.update(currentGame, now, dt)
+      frameBlock.update(currentGame, now, dt, {
+        pixels: canvas.height,
+        coarsest: geometry.patches.coarsest,
+        culling,
+      })
       for (const pass of scenePasses) {
         pass.prepare?.(frame)
       }
 
       timer.beginFrame()
       const encoder = device.createCommandEncoder({ label: 'frame' })
+
+      // What can be seen, then the triangles of the terrain that can: the draws
+      // below take their counts from these.
+      const cull = encoder.beginComputePass({ label: 'cull', ...timed('cull') })
+      for (const pass of scenePasses) {
+        pass.cull?.(cull, frameBlock.cullGroup)
+      }
+      cull.end()
+      const expand = encoder.beginComputePass({ label: 'terrain', ...timed('terrain') })
+      for (const pass of scenePasses) {
+        pass.expand?.(expand)
+      }
+      expand.end()
 
       if (scenePasses.some((pass) => pass.wantsCompute?.())) {
         const compute = encoder.beginComputePass({ label: 'compute', ...timed('compute') })
@@ -340,5 +375,14 @@ export async function createRenderer(
     loadTerrainTextures: (files) => planetPass.loadTerrainTextures(files),
     setTerrainTextures: (enabled) => planetPass.setTerrainTextures(enabled),
     readPlanetVertices: () => geometry.readVertices(),
+    setCulling(enabled) {
+      culling = enabled
+    },
+    async readCulling() {
+      const view = frameBlock.cullView.slice()
+      const { patches } = geometry
+      const [drawn, ...terrain] = await readBuffers(device, [instances.counts.buffer, ...patches.chosen.buffers])
+      return { view, instances: instances.counts.read(drawn!), terrain: patches.chosen.read(terrain) }
+    },
   }
 }

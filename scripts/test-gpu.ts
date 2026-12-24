@@ -9,17 +9,45 @@
  * And the parts of the new frame that are plain arithmetic: which optional
  * features get requested, GPU timings, WGSL composition and #ifdefs, the
  * frame and particle layouts the shaders and the CPU must agree on, the
- * particle ring, reversed Z, the shadow box, the sun and spell landings.
+ * particle ring, reversed Z, the shadow box, the sun and spell landings; and
+ * what the GPU culls: that nothing in sight is among it, and how much it is.
  * `npm run check:webgpu` covers what needs a GPU.
  *
  * Run: npm run test:gpu
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { passDurations } from '../src/engine/gpuTimer.ts'
-import { FRAME, FRAME_BYTES, FRAME_FLOATS } from '../src/engine/materials.ts'
-import { mat4PerspectiveReversedZ } from '../src/engine/math.ts'
 import {
+  CULL,
+  CULL_FLOATS,
+  cameraSees,
+  COARSEST_RESOLUTION,
+  FAR_PIXELS,
+  patchLevel,
+  pixelsAcross,
+  QUAD_PIXELS,
+  sunSees,
+  writeCullView,
+} from '../src/engine/culling.ts'
+import { passDurations } from '../src/engine/gpuTimer.ts'
+import { createInstances, instanceBytes, KIND_COUNT, KIND_WORDS, meshReach, type InstancedKind } from '../src/engine/instances.ts'
+import { FRAME, FRAME_BYTES, FRAME_FLOATS, type PipelineFactory } from '../src/engine/materials.ts'
+import { mat4LookAt, mat4Multiply, mat4PerspectiveReversedZ, type Vec3 } from '../src/engine/math.ts'
+import { coarseIndices, MESH_VERTEX_FLOATS } from '../src/engine/mesh/coarsen.ts'
+import { createFollowerMesh, FOLLOWER_PART_RING } from '../src/engine/mesh/followerMesh.ts'
+import {
+  createPatches,
+  PATCH,
+  PATCH_QUADS,
+  PATCH_WET,
+  PATCH_WORDS,
+  sphereIndices,
+  terrainLevels,
+  updatePatchBounds,
+} from '../src/engine/mesh/patches.ts'
+import { createTreeMesh } from '../src/engine/mesh/treeMesh.ts'
+import {
+  applyHeightField,
   consumeDirtyRange,
   createPlanetMesh,
   refreshVertices,
@@ -40,6 +68,7 @@ import {
   PARTICLE_CAPACITY,
   STEP_FLOATS,
 } from '../src/engine/particles.ts'
+import { BOAT_BOB, FOLLOWER_STRETCH, HUT_STRETCH } from '../src/engine/passes/entities.ts'
 import { linearClear, sunShadowMatrix } from '../src/engine/renderer.ts'
 import {
   createGpuErrorReporter,
@@ -58,7 +87,7 @@ import type { InputSnapshot } from '../src/input/input.ts'
 import type { SpellCast, SpellEnd } from '../src/sim/simulation.ts'
 import { Spell, SpellResult, SPELLS } from '../src/sim/spell.ts'
 import { gpuLine } from '../src/ui/hud.ts'
-import { composeWgsl } from './wgsl.mjs'
+import { composeWgsl, stripWgslComments } from './wgsl.mjs'
 import {
   CANVAS_ASPECT,
   CANVAS_HEIGHT,
@@ -151,25 +180,43 @@ check('the far corner of the CSS box is NDC (1, -1), not (0.5, -0.5)',
 
 // --- limits ---------------------------------------------------------------------
 
-const adapter = { maxBufferSize: 1024 ** 3, maxUniformBufferBindingSize: 65536 }
-const today = { maxBufferSize: 130_000, maxUniformBufferBindingSize: 192 }
+const adapter = {
+  maxBufferSize: 1024 ** 3,
+  maxUniformBufferBindingSize: 65536,
+  maxStorageBufferBindingSize: 1024 ** 3,
+  maxStorageBuffersPerShaderStage: 10,
+}
+const today = {
+  maxBufferSize: 500_000,
+  maxUniformBufferBindingSize: 192,
+  maxStorageBufferBindingSize: 500_000,
+  maxStorageBuffersPerShaderStage: 5,
+}
 
 check('a frame inside the defaults requests no limits at all',
   Object.keys(planRequiredLimits(today, adapter).requiredLimits).length === 0 &&
     planRequiredLimits(today, adapter).shortfalls.length === 0)
 
-const big = planRequiredLimits({ maxBufferSize: 512 * 1024 ** 2, maxUniformBufferBindingSize: 192 }, adapter)
+const big = planRequiredLimits({ ...today, maxBufferSize: 512 * 1024 ** 2 }, adapter)
 check('a buffer past the guaranteed size is requested, alone',
   big.requiredLimits.maxBufferSize === 512 * 1024 ** 2 &&
     !('maxUniformBufferBindingSize' in big.requiredLimits) && big.shortfalls.length === 0)
 
-const tooBig = planRequiredLimits({ maxBufferSize: 2 * 1024 ** 3, maxUniformBufferBindingSize: 192 }, adapter)
+const tooBig = planRequiredLimits({ ...today, maxBufferSize: 2 * 1024 ** 3 }, adapter)
 check('one the adapter cannot give is a shortfall with a reason, not a request',
   tooBig.shortfalls.length === 1 && nth(tooBig.shortfalls, 0).includes('maxBufferSize') &&
     Object.keys(tooBig.requiredLimits).length === 0, tooBig.shortfalls[0])
 
 check('an adapter that does not report the limit at all cannot be assumed to have it',
-  planRequiredLimits({ maxBufferSize: 512 * 1024 ** 2, maxUniformBufferBindingSize: 192 }, {}).shortfalls.length === 1)
+  planRequiredLimits({ ...today, maxBufferSize: 512 * 1024 ** 2 }, {}).shortfalls.length === 1)
+
+const storage = planRequiredLimits({ ...today, maxStorageBufferBindingSize: 200 * 1024 ** 2, maxStorageBuffersPerShaderStage: 9 }, adapter)
+check('storage buffers past the guaranteed size or number are requested the same way',
+  storage.requiredLimits.maxStorageBufferBindingSize === 200 * 1024 ** 2 &&
+    storage.requiredLimits.maxStorageBuffersPerShaderStage === 9 && Object.keys(storage.requiredLimits).length === 2)
+const tooMany = planRequiredLimits({ ...today, maxStorageBuffersPerShaderStage: 12 }, adapter)
+check('and a shortfall of them is told as a number, not in megabytes',
+  tooMany.shortfalls.join() === 'maxStorageBuffersPerShaderStage: the game needs 12 but this GPU allows 10', tooMany.shortfalls[0])
 
 // --- what the player and the console are told ---------------------------------
 
@@ -221,17 +268,19 @@ const ALL = [
   'texture-compression-bc',
   'texture-compression-astc',
   'texture-compression-etc2',
+  'indirect-first-instance',
 ]
 {
   const none = planFeatures([])
   check('an adapter with no optional features is asked for none, and every path is off',
     none.requiredFeatures.length === 0 && !none.enabled.timestampQuery && !none.enabled.shaderF16 &&
-      !none.enabled.textureCompressionBc && !none.enabled.textureCompressionAstc && !none.enabled.textureCompressionEtc2)
+      !none.enabled.textureCompressionBc && !none.enabled.textureCompressionAstc && !none.enabled.textureCompressionEtc2 &&
+      !none.enabled.indirectFirstInstance)
   const all = planFeatures([...ALL, 'float32-filterable', 'subgroups'])
   check('an adapter gets only the supported features the renderer uses',
     all.requiredFeatures.length === ALL.length && ALL.every((name) => all.requiredFeatures.includes(name as never)) &&
       all.enabled.timestampQuery && all.enabled.shaderF16 && all.enabled.textureCompressionBc &&
-      all.enabled.textureCompressionAstc && all.enabled.textureCompressionEtc2,
+      all.enabled.textureCompressionAstc && all.enabled.textureCompressionEtc2 && all.enabled.indirectFirstInstance,
     all.requiredFeatures.join(', '))
   const some = planFeatures(['timestamp-query'])
   check('a feature the adapter lacks is never requested',
@@ -319,6 +368,12 @@ const composedShaders = new Map(
   shaderNames.map((name) => [name, composeWgsl(fileURLToPath(new URL(name, shaderDir))).code] as const),
 )
 check('every shader composes', composedShaders.size >= 10, [...composedShaders.keys()].join(', '))
+check('the build ships them without their comments, every line where it was',
+  [...composedShaders.values()].every((code) => {
+    const shipped = stripWgslComments(code).split('\n')
+    return !shipped.some((line) => line.includes('//')) &&
+      code.split('\n').every((line, i) => line.replace(/\/\/.*/, '').trimEnd() === shipped[i]!.trimEnd())
+  }) && !read('src/engine/shaders/planet.wgsl').includes('/*'))
 
 for (const [name, code] of composedShaders) {
   const curves = code.match(/exp\(-1\.35 \* color\)/g)?.length ?? 0
@@ -653,6 +708,315 @@ check('water leaves positive terrain dry',
     `${range?.min}..${range?.max} covers ${cpuRange?.min}..${cpuRange?.max}`)
 }
 
+// --- what the GPU culls -----------------------------------------------------------------
+
+{
+  // The shaders' own copies of the layouts and the numbers.
+  const words = (struct: string, name: string) => {
+    const size: Record<string, number> = { f32: 1, u32: 1, vec3f: 3, vec4f: 4, vec4u: 4, 'array<vec4f, 5>': 20 }
+    const body = new RegExp(`struct ${name} \\{([\\s\\S]*?)\\n\\}`).exec(struct)?.[1] ?? ''
+    return [...withoutComments(body).matchAll(/(\w+):\s*([^\n]+),/g)].map(([, field, type]) => ({ field, size: size[type!] ?? NaN }))
+  }
+  const sum = (fields: { size: number }[]) => fields.reduce((total, { size }) => total + size, 0)
+  const cull = read('src/engine/shaders/lib/cull.wgsl')
+  const patch = read('src/engine/shaders/lib/patch.wgsl')
+  const things = read('src/engine/shaders/cull_instances.wgsl')
+  const terrain = read('src/engine/shaders/cull_terrain.wgsl')
+  check('CULL_FLOATS matches struct CullView', sum(words(cull, 'CullView')) === CULL_FLOATS &&
+    CULL.eye === 20 && CULL.sun === 24 && CULL.lens === 28)
+  check('PATCH_WORDS matches struct Patch', sum(words(patch, 'Patch')) === PATCH_WORDS &&
+    words(patch, 'Patch').map(({ field }) => field).join() === Object.keys(PATCH).join())
+  check('KIND_WORDS and KIND_COUNT match the instance cull', sum(words(things, 'Kind')) === KIND_WORDS && KIND_WORDS % 4 === 0 &&
+    things.includes(`const KINDS: u32 = ${KIND_COUNT}u;`))
+  check('the shaders switch detail at the sizes culling.ts says',
+    things.includes(`const FAR_PIXELS: f32 = ${FAR_PIXELS.toFixed(1)};`) && terrain.includes(`const QUAD_PIXELS: f32 = ${QUAD_PIXELS.toFixed(1)};`))
+  check('the index pass has an invocation for every quad of a patch',
+    read('src/engine/shaders/terrain_indices.wgsl').includes(`@workgroup_size(${PATCH_QUADS ** 2})`))
+}
+
+{
+  // How large the shaders draw things, which the spheres they are tested as
+  // have to hold.
+  const looks = [...read('src/engine/shaders/hut.wgsl').matchAll(/return KindLook\(([\d.]+), ([\d.]+),/g)]
+  check('no kind of hut is drawn larger than it is culled as', looks.length === 6 &&
+    Math.max(...looks.map(([, width]) => Number(width))) === HUT_STRETCH[0] &&
+    Math.max(...looks.map(([, , height]) => Number(height))) === HUT_STRETCH[1])
+  const follower = read('src/engine/shaders/follower.wgsl')
+  const [girth, preacher, stature] = [
+    /let girth = mix\([^\n]*, ([\d.]+), shaman\)/.exec(follower)?.[1],
+    /mix\(1\.0 \+ ([\d.]+) \* preacher/.exec(follower)?.[1],
+    /\* preacher, ([\d.]+), shaman\), 1\.0, part == PART_RING/.exec(follower)?.[1],
+  ].map(Number)
+  check('nor any follower: the shaman is the largest', girth === FOLLOWER_STRETCH[0] && stature === FOLLOWER_STRETCH[1] &&
+    1 + preacher! < stature)
+  check('and a boat rides the swell no further than that allows for',
+    Number(/let bob = ([\d.]+) \* frame\.params\.x/.exec(read('src/engine/shaders/boat.wgsl'))?.[1]) === BOAT_BOB)
+  const bound = [...composedShaders].map(([, code]) => withoutComments(code).match(/var<storage/g)?.length ?? 0)
+  check('no shader has more storage buffers bound than the device is asked for',
+    read('src/engine/renderer.ts').includes(`const STORAGE_BUFFERS = ${Math.max(...bound)}\n`), `${Math.max(...bound)}`)
+}
+
+// A world with hills and seas, and a camera over it.
+const RADIUS = 1
+const SEA = 1.002
+const world = (resolution: number) => {
+  const mesh = createPlanetMesh({ resolution, radius: RADIUS })
+  applyHeightField(mesh, (x, y, z) => Math.max(0, 0.05 * Math.sin(5 * x + 1) * Math.cos(4 * y) + 0.03 * Math.sin(9 * z)))
+  return mesh
+}
+const FOV = Math.PI / 4
+const lookFrom = (direction: Vec3, distance: number, resolution: number, options: { pixels?: number; enabled?: boolean } = {}) => {
+  const length = Math.hypot(...direction)
+  const eye = direction.map((c) => (c / length) * distance) as Vec3
+  const viewProj = mat4Multiply(mat4PerspectiveReversedZ(FOV, 4 / 3, 0.05, 100), mat4LookAt(eye, [0, 0, 0], [0, 1, 0]))
+  const view = writeCullView({
+    viewProj,
+    eye,
+    fovY: FOV,
+    pixels: options.pixels ?? 768,
+    sun: [0.6, 0.48, 0.64],
+    stepAlpha: 1,
+    planetRadius: RADIUS,
+    resolution,
+    coarsest: terrainLevels(resolution),
+    enabled: options.enabled ?? true,
+  })
+  return { eye, viewProj, view }
+}
+// Whether a point is really in sight, worked out the long way: on screen, and
+// with nothing of a ball the size of the planet's lowest ground in between.
+const inSight = ({ eye, viewProj }: { eye: Vec3; viewProj: Float32Array }, p: Vec3, ball: number) => {
+  const clip = [0, 1, 2, 3].map((r) => viewProj[r]! * p[0] + viewProj[4 + r]! * p[1] + viewProj[8 + r]! * p[2] + viewProj[12 + r]!)
+  if (Math.abs(clip[0]!) > clip[3]! || Math.abs(clip[1]!) > clip[3]! || clip[2]! > clip[3]!) return false
+  const ray = p.map((c, i) => c - eye[i]!) as Vec3
+  const a = ray.reduce((s, c) => s + c * c, 0)
+  const b = ray.reduce((s, c, i) => s + c * eye[i]!, 0)
+  const near = Math.min(1, Math.max(0, -b / a))
+  return Math.hypot(...eye.map((c, i) => c + ray[i]! * near)) >= ball
+}
+const DIRECTIONS: Vec3[] = [[0, 0, 1], [1, 0.4, 0.2], [-0.5, 0.9, 0.3], [0.1, -1, 0.2], [-0.7, -0.6, -0.7]]
+
+for (const resolution of [24, 60, 96]) {
+  const mesh = world(resolution)
+  const patches = createPatches(mesh)
+  updatePatchBounds(patches, mesh, SEA, { min: 0, max: mesh.vertexCount - 1 })
+  const { floats, words: ints, count } = patches
+  const field = (patch: number, at: number) => ints[patch * PATCH_WORDS + at]!
+  const all = Array.from({ length: count }, (_, patch) => patch)
+  const centre = (patch: number) =>
+    [0, 1, 2].map((axis) => floats[patch * PATCH_WORDS + PATCH.centre + axis]!) as Vec3
+  const reach = (patch: number) => floats[patch * PATCH_WORDS + PATCH.reach]!
+  const vertices = (patch: number) => {
+    const out: number[] = []
+    for (let y = 0; y <= field(patch, PATCH.height); y += 1) {
+      for (let x = 0; x <= field(patch, PATCH.width); x += 1) {
+        out.push(field(patch, PATCH.origin) + y * (resolution + 1) + x)
+      }
+    }
+    return out
+  }
+  const ground = (vertex: number) => [0, 1, 2].map((axis) => mesh.vertexData[vertex * VERTEX_FLOATS + axis]!) as Vec3
+  const sea = (vertex: number) => [0, 1, 2].map((axis) => mesh.directions[vertex * 3 + axis]! * SEA) as Vec3
+  const apart = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+  check(`${resolution}: setup: the world has hills and seas`, mesh.heights.some((h) => h > 0.05) &&
+    mesh.heights.filter((h) => h === 0).length > mesh.vertexCount / 5)
+  const quads = all.reduce((sum, patch) => sum + field(patch, PATCH.width) * field(patch, PATCH.height), 0)
+  check(`${resolution}: the patches cover every quad once`, quads * 2 === mesh.triangleCount, `${count} patches`)
+  check(`${resolution}: each patch has a neighbour across every edge, who has it as one`,
+    all.every((patch) => [0, 1, 2, 3].every((edge) => {
+      const other = field(patch, PATCH.neighbours + edge)
+      return other !== patch && [0, 1, 2, 3].some((back) => field(other, PATCH.neighbours + back) === patch)
+    })) || resolution % PATCH_QUADS !== 0)
+  check(`${resolution}: a patch's sphere holds all its ground, and the sea where there is any`,
+    all.every((patch) => vertices(patch).every((vertex) => apart(ground(vertex), centre(patch)) <= reach(patch) &&
+      ((field(patch, PATCH.flags) & PATCH_WET) === 0 || apart(sea(vertex), centre(patch)) <= reach(patch)))))
+  check(`${resolution}: and every patch with ground at the waterline draws the sea`,
+    all.every((patch) => ((field(patch, PATCH.flags) & PATCH_WET) !== 0) === vertices(patch).some((vertex) => mesh.heights[vertex] === 0)))
+
+  // Drawn and culled, from close, the opening distance and far.
+  for (const distance of [1.9, 3, 8]) {
+    let drawn = 0
+    let shadowed = 0
+    let lost = 0
+    for (const direction of DIRECTIONS) {
+      const camera = lookFrom(direction, distance, resolution)
+      const { view } = camera
+      for (const patch of all) {
+        const shown = cameraSees(view, ...centre(patch), reach(patch))
+        drawn += shown ? 1 : 0
+        shadowed += sunSees(view, ...centre(patch), reach(patch)) ? 1 : 0
+        if (!shown && vertices(patch).some((vertex) => inSight(camera, ground(vertex), RADIUS) || inSight(camera, sea(vertex), RADIUS))) {
+          lost += 1
+        }
+      }
+    }
+    const total = count * DIRECTIONS.length
+    check(`${resolution}: from ${distance} radii no patch in sight is culled`, lost === 0, `${lost} lost`)
+    check(`${resolution}: and a good part of the planet is`, drawn > 0 && drawn < total * (resolution === 24 ? 0.85 : 0.75) && shadowed < total,
+      `${drawn} drawn, ${total - drawn} culled of ${total}; ${shadowed} in the shadow map`)
+  }
+
+  // Editing one vertex measures its own patches again, and only them.
+  const edited = 7 * (resolution + 1) + 5
+  mesh.heights[edited] = 0.3
+  refreshVertices(mesh, [edited])
+  const measured = updatePatchBounds(patches, mesh, SEA, { min: edited, max: edited })
+  const again = createPatches(mesh)
+  updatePatchBounds(again, mesh, SEA, { min: 0, max: mesh.vertexCount - 1 })
+  check(`${resolution}: an edit measures its patches again, and leaves them as if all had been`,
+    measured !== null && measured.last - measured.first < count / 4 && ints.every((word, i) => word === again.words[i]),
+    `patches ${measured?.first}..${measured?.last}`)
+}
+
+{
+  check('the default planet has one level of detail, and is always drawn whole',
+    terrainLevels(24) === 0 && terrainLevels(COARSEST_RESOLUTION) === 0 && terrainLevels(8) === 0)
+  check('larger ones have more, none coarser than the default planet',
+    [48, 64, 96, 160, 192].map(terrainLevels).join() === '1,1,2,2,3')
+  check('a planet not cut evenly has one, since its edges could not meet', terrainLevels(60) === 0)
+
+  const levels = (distance: number, pixels: number, enabled = true) => {
+    const { view } = lookFrom([0, 0, 1], distance, 96, { pixels, enabled })
+    return patchLevel(view, 0, 0, 1, 0.05)
+  }
+  check('detail falls with distance and rises with the screen',
+    levels(2, 768) === 0 && levels(20, 768) === 2 && levels(20, 768) >= levels(20, 2160) && levels(8, 2160) === 0)
+  check('and with culling off everything is drawn in full', levels(20, 768, false) === 0 &&
+    cameraSees(lookFrom([0, 0, 1], 3, 96, { enabled: false }).view, 0, 0, -1, 0.01))
+
+  // The air's sphere: closed, whatever the level.
+  const mesh = createPlanetMesh({ resolution: 96, radius: 1 })
+  const closed = (indices: Uint32Array) => {
+    const edges = new Set<string>()
+    for (let i = 0; i < indices.length; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => mesh.weldIds[indices[i + k]!]!)
+      edges.add(`${a},${b}`).add(`${b},${c}`).add(`${c},${a}`)
+    }
+    return edges.size === indices.length && [...edges].every((edge) => edges.has(edge.split(',').reverse().join()))
+  }
+  const coarse = sphereIndices(mesh, 2)
+  check('the air is drawn over a coarser sphere, with no holes', coarse.length === mesh.indices.length / 16 && closed(coarse) &&
+    sphereIndices(mesh, 0) === mesh.indices)
+}
+
+{
+  // Followers all over the planet, tested as the GPU tests them.
+  const reach = 0.04
+  const crowd = Array.from({ length: 1024 }, (_, i): Vec3 => {
+    const y = 1 - (2 * (i + 0.5)) / 1024
+    const ring = Math.sqrt(1 - y * y)
+    return [ring * Math.cos(i * 2.399963), y, ring * Math.sin(i * 2.399963)]
+  })
+  for (const distance of [1.9, 3, 8]) {
+    const camera = lookFrom([0.3, 0.5, 0.8], distance, 96)
+    const drawn = crowd.filter((p) => cameraSees(camera.view, ...p, reach))
+    const lost = crowd.filter((p) => !cameraSees(camera.view, ...p, reach) &&
+      // Its feet, and as far up as it goes.
+      [1, 1 + reach].some((up) => inSight(camera, p.map((c) => c * up) as Vec3, RADIUS)))
+    const far = drawn.filter((p) => pixelsAcross(camera.view, ...p, 0.02) < FAR_PIXELS)
+    check(`from ${distance} radii no follower in sight is culled, and half of them are`,
+      lost.length === 0 && drawn.length > 0 && drawn.length < crowd.length * 0.65,
+      `${drawn.length} drawn (${far.length} from the far mesh), ${crowd.length - drawn.length} culled`)
+  }
+  const { view } = lookFrom([0, 0, 1], 3, 96)
+  const lit = crowd.filter((p) => sunSees(view, ...p, reach))
+  check('one in the planet\'s own shadow is left out of the shadow map', lit.length < crowd.length &&
+    crowd.every((p) => sunSees(view, ...p, reach) || p[0] * 0.6 + p[1] * 0.48 + p[2] * 0.64 < 0),
+    `${lit.length} of ${crowd.length} cast one`)
+}
+
+{
+  // The far mesh: the same vertices, fewer triangles, the same size.
+  const mesh = createFollowerMesh({ height: 1, radius: 0.4 })
+  const cell = 1 / 4
+  const coarse = coarseIndices(mesh, cell, new Set([FOLLOWER_PART_RING]))
+  const at = (vertex: number, axis: number) => mesh.vertexData[vertex * MESH_VERTEX_FLOATS + axis]!
+  const top = (vertices: Iterable<number>) => Math.max(...[...vertices].filter((v) => at(v, 6) === 0).map((v) => at(v, 1)))
+  const every = Array.from({ length: mesh.vertexCount }, (_, vertex) => vertex)
+  const ring = (vertices: Iterable<number>) => [...vertices].filter((v) => at(v, 6) === FOLLOWER_PART_RING).length
+  check('a coarse mesh is fewer of the same triangles\' vertices', coarse.length % 3 === 0 && coarse.length < mesh.vertexCount * 0.75 &&
+    coarse.every((vertex) => vertex < mesh.vertexCount), `${coarse.length / 3} of ${mesh.triangleCount} triangles`)
+  check('as tall to within a cell, with the selection ring whole', Math.abs(top(coarse) - top(every)) <= cell && ring(coarse) === ring(every))
+}
+
+{
+  // One buffer for everything and one draw a list, with and without the feature.
+  Object.assign(globalThis, {
+    GPUBufferUsage: { VERTEX: 1, COPY_DST: 2, UNIFORM: 4, INDEX: 8, STORAGE: 16, INDIRECT: 32, COPY_SRC: 64 },
+    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
+  })
+  type Fake = { label: string; bytes: Uint8Array }
+  const setUp = (indirectFirstInstance: boolean) => {
+    const buffers = new Map<string, Fake>()
+    const device = {
+      createBuffer: ({ label, size }: { label: string; size: number }) => {
+        const made = { label, bytes: new Uint8Array(size) }
+        buffers.set(label, made)
+        return made
+      },
+      createBindGroup: () => ({}),
+      queue: {
+        writeBuffer(buffer: Fake, offset: number, data: Float32Array | Uint32Array, from = 0, size = data.length - from) {
+          buffer.bytes.set(new Uint8Array(data.buffer, data.byteOffset + from * 4, size * 4), offset)
+        },
+      },
+    }
+    const factory = {
+      device,
+      material: ({ label }: { label: string }) => ({ pipeline: label, shadowPipeline: `${label}-shadow`, materialLayout: {} }),
+      compute: (_: string, __: string, entry: string) => ({ pipeline: entry, layouts: [{}, {}] }),
+    } as unknown as PipelineFactory
+    const pawn = createFollowerMesh({ height: 0.02, radius: 0.008 })
+    const tree = createTreeMesh({ height: 0.04, radius: 0.02 })
+    const kind = (label: string, mesh: InstancedKind['mesh'], rowFloats: number, capacity: number): InstancedKind =>
+      ({ label, code: '', mesh, height: 0.02, reach: meshReach(mesh), rowFloats, capacity })
+    const kinds = [kind('a', pawn, 14, 100), kind('b', tree, 8, 50), kind('c', tree, 9, 20), kind('d', tree, 16, 10)]
+    const made = createInstances(factory, kinds, { indirectFirstInstance })
+    const calls: { pipeline: string; list: number; draw: number }[] = []
+    let pipeline = ''
+    let list = -1
+    let binds = 0
+    const pass = {
+      setPipeline: (next: string) => { pipeline = next },
+      setBindGroup() {},
+      setIndexBuffer() {},
+      setVertexBuffer(slot: number, _: Fake, offset = 0) {
+        if (slot === 1) { list = offset / 4; binds += 1 }
+      },
+      drawIndexedIndirect: (_: Fake, offset: number) => calls.push({ pipeline, list, draw: offset / 20 }),
+    } as unknown as GPURenderPassEncoder
+    made.begin([70, 40, 0, 3])
+    made.draw(pass, 'scene')
+    const scene = calls.splice(0)
+    const sceneBinds = binds
+    made.draw(pass, 'shadow')
+    const args = new Uint32Array(buffers.get('instance-draws')!.bytes.buffer)
+    return { made, kinds, buffers, scene, sceneBinds, shadow: calls, args }
+  }
+  const withFeature = setUp(true)
+  const without = setUp(false)
+  const firstInstance = ({ args }: typeof withFeature) => Array.from({ length: KIND_COUNT * 3 }, (_, draw) => args[draw * 5 + 4]!)
+  check('every kind\'s rows are in one storage buffer', withFeature.buffers.get('instances')!.bytes.length === instanceBytes(withFeature.kinds) &&
+    instanceBytes(withFeature.kinds) === (100 * 14 + 50 * 8 + 20 * 9 + 10 * 16) * 4)
+  check('a frame starts with nothing drawn: the GPU counts from there',
+    withFeature.args.every((word, i) => i % 5 !== 1 || word === 0) && withFeature.args.every((word, i) => i % 5 !== 0 || word > 0))
+  check('with indirect-first-instance the list is bound once, and each draw says where its own begins',
+    withFeature.sceneBinds === 1 && withFeature.scene.every(({ list }) => list === 0) &&
+      firstInstance(withFeature).join() === '0,100,200,300,350,400,450,470,490,510,520,530', firstInstance(withFeature).join())
+  check('without it no draw does, and the list is bound at the same places instead',
+    firstInstance(without).every((first) => first === 0) && without.scene.length === withFeature.scene.length &&
+      [...without.scene, ...without.shadow].every(({ list, draw }) => list === firstInstance(withFeature)[draw]),
+    without.scene.map(({ list }) => list).join())
+  check('a kind with nobody in it is not drawn', withFeature.scene.every(({ pipeline }) => pipeline !== 'c') &&
+    withFeature.shadow.map(({ pipeline }) => pipeline).join() === 'a-shadow,b-shadow,d-shadow')
+
+  withFeature.args[1 * 5 + 1] = 30
+  const [counts] = withFeature.made.counts.read(withFeature.args.buffer as ArrayBuffer)
+  check('and what the GPU counted can be read back: drawn against uploaded', counts!.rows === 70 && counts!.near === 30 &&
+    counts!.triangles * 7 === counts!.allTriangles * 3, `${counts!.near} of ${counts!.rows}`)
+}
+
 // --- the renderer's source, for what only shows on screen ------------------------
 
 const renderer = rendererSource()
@@ -668,6 +1032,11 @@ check('render pipelines come from the material factory, not hand-built in the re
   'only the composite, which draws to the screen rather than the scene')
 check('every scene pipeline is multisampled', /multisample:\s*\{\s*count:\s*SAMPLE_COUNT\s*\}/.test(withoutComments(materials)) &&
   (withoutComments(materials).match(/fragment:/g)?.length ?? 0) === 1)
+check('what can be seen is worked out before anything is drawn, and timed',
+  /TIMED_PASSES = \['cull', 'terrain', 'compute', 'shadow', 'scene', 'post'\]/.test(renderer) &&
+    renderer.indexOf("label: 'cull', ...timed('cull')") > 0 &&
+    renderer.indexOf("label: 'cull', ...timed('cull')") < renderer.indexOf("label: 'terrain', ...timed('terrain')") &&
+    renderer.indexOf("label: 'terrain', ...timed('terrain')") < renderer.indexOf("...timed('shadow')"))
 check('the sample count is 4', /export const SAMPLE_COUNT = 4\b/.test(materials))
 check('colour and depth targets are multisampled to match',
   (withoutComments(renderer).match(/sampleCount:\s*SAMPLE_COUNT/g)?.length ?? 0) === 2)

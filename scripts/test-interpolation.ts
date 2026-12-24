@@ -196,8 +196,11 @@ check('drawn where the step left it, it would stutter: still most frames, then a
   const pose = read('src/engine/shaders/lib/pose.wgsl')
   const shader = read('src/engine/shaders/follower.wgsl') + pose
   check('follower.wgsl draws with the shared pose blend', /#include "lib\/pose\.wgsl"/.test(shader))
-  check('follower.wgsl takes both poses as instance attributes',
-    /@location\(7\)\s+previousPosition:\s*vec3f/.test(shader) && /@location\(8\)\s+previousHeading:\s*vec3f/.test(shader))
+  const takesBothPoses = (source: string) =>
+    /let currentPosition = rowVec3\(row, 0u\);/.test(source) && /let currentHeading = rowVec3\(row, 3u\);/.test(source) &&
+    /let previousPosition = rowVec3\(row, PREVIOUS\);/.test(source) && /let previousHeading = rowVec3\(row, PREVIOUS \+ 3u\);/.test(source)
+  check('follower.wgsl takes both poses from the core\'s row, the last one at the core\'s offset', takesBothPoses(shader) &&
+    pose.includes(`const PREVIOUS: u32 = ${prevOffset}u;`))
   check('and draws between them by cameraPos.w',
     /let alpha = clamp\(frame\.cameraPos\.w, 0\.0, 1\.0\)/.test(shader) &&
     /interpolatePosition\(previousPosition, currentPosition, alpha\)/.test(shader) &&
@@ -215,8 +218,7 @@ check('drawn where the step left it, it would stutter: still most frames, then a
   const boatShader = read('src/engine/shaders/boat.wgsl')
   check('boat.wgsl draws between them by cameraPos.w, with the same blend',
     /#include "lib\/pose\.wgsl"/.test(boatShader) &&
-    /@location\(7\)\s+previousPosition:\s*vec3f/.test(boatShader) &&
-    /@location\(8\)\s+previousHeading:\s*vec3f/.test(boatShader) &&
+    takesBothPoses(boatShader) &&
     /let alpha = clamp\(frame\.cameraPos\.w, 0\.0, 1\.0\)/.test(boatShader) &&
     /interpolatePosition\(previousPosition, currentPosition, alpha\)/.test(boatShader) &&
     /interpolateHeading\(previousHeading, currentHeading, alpha\)/.test(boatShader))
@@ -224,9 +226,10 @@ check('drawn where the step left it, it would stutter: still most frames, then a
   const renderer = rendererSource()
   check('the renderer hands the shader the alpha every frame',
     /frameData\.set\(\[eye\[0\], eye\[1\], eye\[2\], game\.followers\.stepAlpha\], FRAME\.cameraPos\)/.test(renderer))
-  check('and the previous pose at the core\'s offset',
-    /shaderLocation: 7, offset: FOLLOWER_PREVIOUS_OFFSET \* 4/.test(renderer) &&
-    /shaderLocation: 8, offset: FOLLOWER_PREVIOUS_OFFSET \* 4 \+ 12/.test(renderer))
+  check('and the culling pass, which tests followers and boats where they are drawn',
+    renderer.match(/previous: FOLLOWER_PREVIOUS_OFFSET/g)?.length === 2 && /stepAlpha: game\.followers\.stepAlpha/.test(renderer) &&
+    /interpolatePosition\(positionAt\(at \+ kind\.previous\), position, clamp\(view\.eye\.w, 0\.0, 1\.0\)\)/
+      .test(read('src/engine/shaders/cull_instances.wgsl')))
 }
 
 finish('interpolation')

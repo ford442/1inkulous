@@ -45,8 +45,8 @@ import { Spell } from '../../src/sim/spell'
 import { createHud } from '../../src/ui/hud'
 import { CANVAS_ASPECT } from '../../src/viewport'
 import { writeGlb } from '../glb-writer'
+import { base64, idle, type Frame } from './shared'
 
-type Frame = { name: string; width: number; height: number; rgba: string }
 type Result = {
   ok: boolean
   failures: string[]
@@ -66,30 +66,6 @@ const notes: string[] = []
 const check = (name: string, condition: boolean, detail = '') => {
   if (!condition) failures.push(detail ? `${name} — ${detail}` : name)
   else notes.push(detail ? `ok ${name} — ${detail}` : `ok ${name}`)
-}
-
-const idle = (pressed: string[] = []): InputSnapshot => ({
-  keys: new Set(),
-  pressed: new Set(pressed),
-  pointer: {
-    position: null,
-    ndc: null,
-    delta: { x: 0, y: 0 },
-    buttons: { left: false, middle: false, right: false },
-    wheel: 0,
-    dragging: false,
-    dragRect: null,
-    drags: [],
-    clicks: [],
-  },
-})
-
-const base64 = (bytes: Uint8Array) => {
-  let out = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    out += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  }
-  return btoa(out)
 }
 
 /** A box 0.5 wide and 1 tall: nothing like the pawn, so a swap shows. */
@@ -249,8 +225,8 @@ async function run(): Promise<Result> {
     check('the shipped animation loads through the manager', followerVat !== null)
   }
 
-  // The renderer's clock is the real one until the vat checks take it over, so
-  // the same pose can be drawn at chosen times.
+  // The renderer's clock is the real one, except where a check holds it still to
+  // compare two pictures, or sets it to draw a pose at a chosen time.
   let virtualMs: number | null = null
   const renderer = await createRenderer(canvas, game, {
     offscreen: true,
@@ -322,9 +298,12 @@ async function run(): Promise<Result> {
     // --- the terrain textures: the planet looks different with them ------------------
     // The golden-frame test: the same view, drawn with the procedural colours and
     // then with the four KTX2 layers transcoded to whatever this adapter reads
-    // (RGBA8 under ?features=none). The sea moves with the wall clock, so a second
-    // procedural frame is taken first, to know how much two frames of the same
-    // picture differ by themselves.
+    // (RGBA8 under ?features=none). The clock is held, because the sea moves with
+    // it and a slow machine takes many seconds between two of these captures. A
+    // second procedural frame is taken first, to know how much two frames of the
+    // same picture still differ by themselves.
+    virtualMs = performance.now()
+    await draw(1)
     const procedural = await capture('terrain-procedural')
     await draw(3)
     const proceduralAgain = await renderer.capture()
@@ -359,6 +338,7 @@ async function run(): Promise<Result> {
     const restored = count(procedural.pixels, off.pixels, 12)
     check('switching them off brings the procedural colours back', restored < changedPixels / 10, `${restored} pixels differ from the first procedural frame`)
     renderer.setTerrainTextures(true)
+    virtualMs = null
     await draw(3)
   }
 

@@ -118,6 +118,8 @@ const ids = catalog.campaign.worlds.map((world) => world.id)
 
 {
   check('a minimal world is a world', refusal(minimal()) === null)
+  check('so is one on the largest planet',
+    refusal({ ...minimal(), planet: { resolution: 96, terrain: { kind: 'flat', height: 0.02 } } }) === null)
   const cases: [string, (doc: Record<string, unknown>) => void, RegExp][] = [
     ['a misspelt field', (d) => ((d.tribes as Record<string, unknown>[])[0]!.brave = 3), /tribes\[0\]/],
     ['an unknown format', (d) => (d.format = 2), /format/],
@@ -129,6 +131,7 @@ const ids = catalog.campaign.worlds.map((world) => world.id)
     ['two shamans', (d) => (d.tribes = [{ tribe: 0, control: 'player', units: [{ role: 'shaman', at: [0, 0, 1] }] }]), /one shaman/],
     ['a direction of zeros', (d) => (d.tribes = [{ tribe: 0, control: 'player', home: [0, 0, 0] }]), /tribes\[0\]\.home/],
     ['land above 1', (d) => (d.planet = { resolution: 8, terrain: { kind: 'generated', seed: 1, land: 1.5 } }), /land must be at most 1/],
+    ['a planet past the largest', (d) => (d.planet = { resolution: 97, terrain: { kind: 'flat', height: 0.02 } }), /planet\.resolution/],
     ['an unknown terrain', (d) => (d.planet = { resolution: 8, terrain: { kind: 'lava' } }), /terrain\.kind/],
     ['a height field the wrong length', (d) => (d.planet = { resolution: 8, terrain: { kind: 'heights', encoding: 'f32-base64', data: 'AAAAAAAAAAA=' } }), /2 heights for a resolution-8 planet, which has 386 nodes/],
     ['an unlock nobody understands', (d) => (d.rules = { spells: { blast: 'soon' } }), /rules\.spells\.blast/],

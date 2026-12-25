@@ -75,10 +75,12 @@ import {
   deviceLossMessage,
   planFeatures,
   planRequiredLimits,
+  requestAdapter,
   unsupportedMessage,
   WebGpuUnavailableError,
   withheldFeatures,
 } from '../src/engine/webgpu.ts'
+import { parseFlags, worldQuery } from '../src/app/flags.ts'
 import { specializeWgsl } from '../src/engine/wgsl.ts'
 import { EFFECT_EVENTS, type GameEvent } from '../src/game/gameEvents.ts'
 import { createSpellEvents, type SpellEventSource } from '../src/game/spellEffects.ts'
@@ -300,6 +302,25 @@ const ALL = [
   check('?features=-texture-compression-bc takes the BC formats away and leaves the rest',
     withheldFeatures('-texture-compression-bc').join() === 'texture-compression-bc')
 check('no ?features= withholds nothing', withheldFeatures(null).length === 0 && withheldFeatures('').length === 0)
+}
+
+// --- which adapter is asked for ----------------------------------------------------
+
+{
+  const asked: (string | undefined)[] = []
+  const adapter = {} as GPUAdapter
+  const gpu = {
+    requestAdapter: async (options?: GPURequestAdapterOptions) => {
+      asked.push(options?.powerPreference)
+      return adapter
+    },
+  } as unknown as GPU
+  await requestAdapter(gpu)
+  await requestAdapter(gpu, 'low-power')
+  check('the high-performance adapter is asked for, unless low power is', asked.join() === 'high-performance,low-power', asked.join())
+  check('?power=low is the only value that asks for low power',
+    parseFlags('?power=low').power === 'low' && parseFlags('?power=high').power === null && parseFlags('').power === null)
+  check('and it survives a move to another world', worldQuery({ world: 'x' }, '?power=low') === 'world=x&power=low')
 }
 
 // --- GPU timings ------------------------------------------------------------------

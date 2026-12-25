@@ -73,8 +73,9 @@ export async function moveCoreToWorker(
  * difference.
  *
  * `?features=none` (or `-timestamp-query,-shader-f16`) runs the paths an
- * adapter without them would take; `?normals=cpu` keeps sculpted normals on
- * the CPU and `?culling=off` draws what cannot be seen too, for comparing.
+ * adapter without them would take; `?power=low` asks for the low-power GPU;
+ * `?normals=cpu` keeps sculpted normals on the CPU and `?culling=off` draws
+ * what cannot be seen too, for comparing.
  */
 export async function bootRenderer(canvas: HTMLCanvasElement, game: Game, assets: GameAssets, flags: Flags) {
   const followerMesh = followerMeshFromAssets(assets, {
@@ -86,6 +87,7 @@ export async function bootRenderer(canvas: HTMLCanvasElement, game: Game, assets
   const followerVat = followerVatFromAssets(assets)
   return createRenderer(canvas, game, {
     withholdFeatures: withheldFeatures(flags.features),
+    ...(flags.power === 'low' ? { powerPreference: 'low-power' as const } : {}),
     gpuNormals: flags.normals !== 'cpu',
     culling: flags.culling !== 'off',
     ...(followerMesh ? { followerMesh } : {}),

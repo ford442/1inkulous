@@ -9,6 +9,8 @@ export type Flags = {
   readonly core: 'main' | null
   /** `?features=none` (or `-timestamp-query,-shader-f16`): GPU features to withhold. */
   readonly features: string | null
+  /** `?power=low` asks for the low-power GPU, to spare a laptop's battery. */
+  readonly power: 'low' | null
   /** `?normals=cpu` keeps sculpted normals on the CPU, for comparing. */
   readonly normals: 'cpu' | 'gpu'
   /** `?culling=off` draws everything, seen or not, for comparing. */
@@ -36,7 +38,7 @@ export type Flags = {
 }
 
 /** Flags that describe how the page is run, and so survive a move to another world. */
-export const KEPT_FLAGS = ['core', 'features', 'normals', 'culling'] as const
+export const KEPT_FLAGS = ['core', 'features', 'power', 'normals', 'culling'] as const
 
 export function parseFlags(search: string): Flags {
   const params = new URLSearchParams(search)
@@ -47,6 +49,7 @@ export function parseFlags(search: string): Flags {
   return {
     core: params.get('core') === 'main' ? 'main' : null,
     features: params.get('features'),
+    power: params.get('power') === 'low' ? 'low' : null,
     normals: params.get('normals') === 'cpu' ? 'cpu' : 'gpu',
     culling: params.get('culling') === 'off' ? 'off' : 'on',
     terrain: params.get('terrain') === 'procedural' ? 'procedural' : 'textured',

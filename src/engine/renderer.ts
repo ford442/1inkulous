@@ -38,6 +38,8 @@ const STORAGE_BUFFERS = 5
 export type RendererOptions = {
   /** Optional device features to leave off even where the adapter has them. */
   withholdFeatures?: readonly string[]
+  /** Which GPU to ask for. Defaults to `high-performance`. */
+  powerPreference?: GPUPowerPreference
   /**
    * Draws the final frame into a texture of its own instead of the canvas, so
    * `capture` can read it back. For the headless check, where presenting to a
@@ -136,7 +138,10 @@ export async function createRenderer(
       maxStorageBufferBindingSize: largestBuffer,
       maxStorageBuffersPerShaderStage: STORAGE_BUFFERS,
     },
-    options.withholdFeatures ? { withhold: options.withholdFeatures } : {},
+    {
+      ...(options.withholdFeatures ? { withhold: options.withholdFeatures } : {}),
+      ...(options.powerPreference ? { powerPreference: options.powerPreference } : {}),
+    },
   )
   const outputFormat: GPUTextureFormat = options.offscreen ? 'rgba8unorm' : format
 

@@ -99,6 +99,8 @@ export function withheldFeatures(param: string | null): OptionalFeature[] {
 export type WebGpuOptions = {
   /** Optional features to leave off even where the adapter has them. */
   withhold?: readonly string[]
+  /** Which GPU to ask for. Defaults to `high-performance`. */
+  powerPreference?: GPUPowerPreference
 }
 
 export type DeviceLoss = {
@@ -250,14 +252,19 @@ function limitsRecord(limits: GPUSupportedLimits): Record<string, number> {
 }
 
 /**
- * The high-performance adapter if there is one — on a machine with both an
- * integrated and a discrete GPU that is the discrete one — otherwise whatever
- * the browser offers.
+ * The adapter for the preferred power level if there is one, otherwise whatever
+ * the browser offers. By default that is `high-performance`, which on a machine
+ * with both an integrated and a discrete GPU means the discrete one;
+ * `low-power` (`?power=low`) asks for the integrated one, to spare a laptop's
+ * battery. Either is a hint the browser may ignore.
  */
-async function requestAdapter(gpu: GPU): Promise<GPUAdapter> {
+export async function requestAdapter(
+  gpu: GPU,
+  powerPreference: GPUPowerPreference = 'high-performance',
+): Promise<GPUAdapter> {
   try {
     const adapter =
-      (await gpu.requestAdapter({ powerPreference: 'high-performance' })) ??
+      (await gpu.requestAdapter({ powerPreference })) ??
       (await gpu.requestAdapter())
     if (adapter) {
       return adapter
@@ -277,7 +284,7 @@ export async function initWebGpu(
     throw new WebGpuUnavailableError(unsupportedMessage(window.isSecureContext !== false))
   }
 
-  const adapter = await requestAdapter(navigator.gpu)
+  const adapter = await requestAdapter(navigator.gpu, options.powerPreference)
 
   const supported = limitsRecord(adapter.limits)
   // What the machine offers, once, where a bug report can find it.

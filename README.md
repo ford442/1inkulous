@@ -1,5 +1,7 @@
 # 1inkulous
-A Populous 3: The Beginning clone.
+An original god game on a spherical world: lead a small tribe and its shaman,
+reshape the ground, and win the planet. Its names, art, sound and worlds are its
+own, and new ones must be too (see [public/CREDITS.md](public/CREDITS.md#adding-an-asset)).
 
 Rendering, input and UI are TypeScript on WebGPU. The simulation is C++ compiled
 to WebAssembly and runs on its own Worker, so the heavy work — pathfinding, AI,
@@ -35,6 +37,8 @@ cpp/          simulation core: fixed-step clock, terrain and world generation, n
 ## Prerequisites
 
 - **Node** 20.19 or newer (22.13 or newer on the 22 line)
+  to run and build the game; `npm test` and the other TypeScript scripts need 22
+  or newer, as Node 20 cannot strip types
 - **CMake** 3.21 or newer
 - **Emscripten SDK**, with `emcc` and `emcmake` on `PATH`. The release the repo is
   built and tested with is pinned in `.emsdk-version` (CI installs that one too)
@@ -239,6 +243,15 @@ tree a follower is sent to; `follower_combat.cpp` health and the fight. Likewise
 `nav.cpp` builds and queries the graph and `nav_search.cpp` searches it. The
 `*_internal.hpp` headers beside them are private to those files.
 
+## Versions
+
+Releases are numbered by [Semantic Versioning](https://semver.org). The number
+lives in `package.json`, a release is the git tag `vX.Y.Z` on `main`, and
+[CHANGELOG.md](CHANGELOG.md) says what changed. A change a player or developer
+would notice adds a line under *Unreleased* in the same pull request. To
+release, rename that section to the version and date, run
+`npm version X.Y.Z --no-git-tag-version`, merge, and tag the merge commit.
+
 ## Rendering
 
 A frame is six passes:
@@ -355,6 +368,9 @@ How it is put together:
   Limits are requested only where the frame needs more than WebGPU guarantees
   (today it does not, so none are). If the GPU cannot meet a need, startup
   says which.
+- **Adapter.** The high-performance GPU is asked for. `?power=low` asks for the
+  low-power one instead, to spare a laptop's battery; either is a hint the
+  browser may ignore.
 - **Optional features**, each requested only when the adapter has it, and none
   needed:
   - `timestamp-query`: GPU time per pass in the HUD's perf line

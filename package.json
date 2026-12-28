@@ -59,6 +59,7 @@
     "test:events": "node scripts/run-ts.mjs scripts/test-events.ts",
     "test:scenarios": "node scripts/run-ts.mjs scripts/test-scenarios.ts",
     "test:bundle": "node scripts/run-ts.mjs scripts/test-bundle.mjs",
+    "test:deploy": "python3 scripts/test-deploy.py",
     "test:types": "tsc -p tsconfig.scripts.json"
   },
   "devDependencies": {

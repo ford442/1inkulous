@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -85,8 +86,24 @@ def fetch_remote_sizes(target_folder, target_site="test"):
     return {}
 
 
-def build_zip(build_path: Path, skip_sizes=None) -> bytes:
-    """Zip the contents of build_path into an in-memory archive."""
+# What Vite names after its own content: assets/index-BYEaVykz.js.
+HASHED_ASSET = re.compile(r"assets/.+-[A-Za-z0-9_-]{8}\.\w+")
+
+
+def already_there(path: str, size: int, remote_sizes: dict) -> bool:
+    """
+    Whether the server holds this very file.
+
+    A size alone does not say so: two builds' index.html differ only in the
+    hashes they name, which are always as long, and skipping it leaves the page
+    loading the old game. With a hash of the content in the name, the same name
+    is the same file, and the size says it arrived whole.
+    """
+    return HASHED_ASSET.fullmatch(path) is not None and remote_sizes.get(path) == size
+
+
+def build_zip(build_path: Path, remote_sizes=None) -> bytes:
+    """Zip what the server does not already hold of build_path, in memory."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for file in sorted(build_path.rglob("*")):
@@ -98,7 +115,7 @@ def build_zip(build_path: Path, skip_sizes=None) -> bytes:
                 continue
             rel_s = str(rel).replace("\\", "/")
             local_size = file.stat().st_size
-            if (skip_sizes or {}).get(rel_s) == local_size:
+            if already_there(rel_s, local_size, remote_sizes or {}):
                 print(f"  = {rel} ({local_size} bytes, unchanged)")
                 continue
             zf.write(file, rel_s)
@@ -120,14 +137,9 @@ def deploy_bundle(build_path: Path) -> bool:
         target_folder_for_sizes = target_folder
     target_site_for_sizes = globals().get("DEPLOY_TARGET", "test")
     print("Checking remote file sizes...")
-    skip_sizes = fetch_remote_sizes(target_folder_for_sizes, target_site_for_sizes)
-    zip_bytes = build_zip(build_path, skip_sizes)
+    remote_sizes = fetch_remote_sizes(target_folder_for_sizes, target_site_for_sizes)
+    zip_bytes = build_zip(build_path, remote_sizes)
     print(f"Archive size: {len(zip_bytes) / 1024:.1f} KB\n")
-
-    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as _zf:
-        if not _zf.namelist():
-            print("All files identical in size on the target; nothing to upload.")
-            return True
 
     print("Uploading bundle...")
     try:

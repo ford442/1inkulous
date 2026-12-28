@@ -6,6 +6,12 @@ All notable changes to this project are listed here, in the format of
 
 ## [Unreleased]
 
+### Fixed
+
+- `deploy.py` uploads `index.html`, the worlds and every other file without a
+  hash in its name each time. It skipped any file whose size had not changed,
+  which left the page loading the previous build.
+
 ## [0.1.0] - 2026-12-25
 
 The first numbered version: the game as it stood when this changelog began.
